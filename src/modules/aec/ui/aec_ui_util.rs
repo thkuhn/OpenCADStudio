@@ -111,7 +111,7 @@ pub fn linetype_field<'a>(
     )
     .size(11)
     .padding([4, 6])
-    .width(180)
+    .width(iced::Length::Fill)
     .into()
 }
 

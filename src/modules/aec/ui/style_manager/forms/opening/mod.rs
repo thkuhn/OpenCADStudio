@@ -236,8 +236,9 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
                 .width(iced::Length::FillPortion(3)),
             text(t!("Parent")).size(10).style(muted).width(55),
             button(text(parent_label).size(11))
+                .style(button::secondary)
                 .padding([4, 8])
-                .width(iced::Length::FillPortion(2))
+                .width(180)
                 .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
                     StylePickerTarget::OpeningStyleParent,
                 ))),
@@ -245,7 +246,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         .spacing(8)
         .align_y(iced::Center),
         row![
-            text(t!("Kind")).size(10).style(muted).width(48),
+            text(t!("Kind")).size(10).style(muted).width(64),
             pick_list(
                 Some(form.kind.as_str().to_string()),
                 kinds,

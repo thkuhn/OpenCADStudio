@@ -594,9 +594,11 @@ impl Default for LeafFrameDimensions {
 }
 
 impl LeafFrameDimensions {
-    /// Wall-depth coordinate of the leaf's mid-plane. The leaf sits on the
-    /// swing side of the fixed frame and overlaps it by `rebate_overlap`
-    /// across the wall; `depth_offset` is an extra manual shift.
+    /// Wall-depth coordinate of the leaf's mid-plane. With `rebate_overlap`
+    /// = 0 the leaf's back plane (opposite the opening direction) is flush
+    /// with the fixed frame's back plane; a positive value shifts the leaf by
+    /// that amount in the opening direction. `depth_offset` is an extra
+    /// manual shift.
     pub fn depth_center(
         &self,
         frame_axis_offset: f64,
@@ -608,11 +610,9 @@ impl LeafFrameDimensions {
             SwingSide::Exterior => -1.0,
             SwingSide::Interior => 1.0,
         };
-        let overlap = self
-            .rebate_overlap
-            .clamp(0.0, frame_depth.min(leaf_depth).max(0.0));
-        let face = frame_axis_offset + out * frame_depth * 0.5;
-        face - out * overlap + out * leaf_depth * 0.5 + self.depth_offset
+        let shift = self.rebate_overlap.max(0.0);
+        let back = frame_axis_offset - out * frame_depth * 0.5;
+        back + out * (shift + leaf_depth * 0.5) + self.depth_offset
     }
 }
 

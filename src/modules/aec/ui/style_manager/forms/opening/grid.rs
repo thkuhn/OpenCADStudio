@@ -158,7 +158,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                     ))
                 })
                 .text_size(11)
-                .width(130)
+                .width(200)
                 .into()
         } else {
             text(tr!("aec", "opening-cell-hinge-not-applicable"))
@@ -191,7 +191,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                 ))
             })
             .text_size(11)
-            .width(130);
+            .width(200);
         let angle_default = tr!("aec", "opening-cell-style-default");
         let angle_value = cell.cell.angle_deg.map(format_dim).unwrap_or_default();
         column![
@@ -206,7 +206,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                 .spacing(4)
                 .align_y(iced::Center),
             row![
-                text(tr!("aec", "opening-cell-angle")).size(10).width(55),
+                text(tr!("aec", "opening-cell-angle")).size(10).width(100),
                 text_input(&angle_default, &angle_value)
                 .on_input(move |value| {
                     Message::Aec(AecMessage::AecOpeningStyleManagerCellAngleChanged(
@@ -318,13 +318,18 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
             )
             .width(iced::Length::FillPortion(3))
             .height(FillLen),
-            column![
-                leaf_defaults,
-                edge_properties,
-                text(tr!("aec", "opening-division-sketch-hint")).size(10).style(muted),
-            ]
-            .spacing(8)
-            .width(iced::Length::FillPortion(2)),
+            iced::widget::scrollable(
+                column![
+                    leaf_defaults,
+                    edge_properties,
+                    text(tr!("aec", "opening-division-sketch-hint")).size(10).style(muted),
+                ]
+                .spacing(8)
+                .padding(iced::Padding { top: 0.0, right: 12.0, bottom: 0.0, left: 0.0 })
+                .width(FillLen),
+            )
+            .width(iced::Length::FillPortion(2))
+            .height(FillLen),
         ]
         .spacing(12)
         .height(FillLen),
@@ -334,7 +339,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
     container(raster_content)
         .padding(8)
         .width(FillLen)
-        .height(248)
+        .height(380)
         .style(|theme: &Theme| container::Style {
             background: Some(
                 theme

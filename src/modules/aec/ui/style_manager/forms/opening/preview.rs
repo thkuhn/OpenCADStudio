@@ -89,8 +89,9 @@ impl PreviewCamera {
         let center_x = (min_x + max_x) * 0.5;
         let center_y = (min_y + max_y) * 0.5;
 
-        let world_w = (span_x * 1.15) as f32;
-        let world_h = (span_y * 1.15) as f32;
+        let margin = if matches!(mode, AecOpeningPreviewMode::Model3D) { 1.04 } else { 1.15 };
+        let world_w = (span_x * margin) as f32;
+        let world_h = (span_y * margin) as f32;
         let avail_w = (bounds.width - 2.0 * pad).max(1.0);
         let avail_h = (bounds.height - 2.0 * pad).max(1.0);
         let scale = (avail_w / world_w).min(avail_h / world_h);

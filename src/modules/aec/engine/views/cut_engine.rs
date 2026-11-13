@@ -1005,9 +1005,9 @@ fn clip_polygon_to_bounds(
     points
 }
 
-/// Leaf frame in the construction section. The leaf sits on the swing side
-/// of the fixed frame and overlaps it across the wall by `rebate_overlap`
-/// (same rule as the 3D model); doors cut as a solid plate, windows as
+/// Leaf frame in the construction section. The leaf is flush with the back
+/// plane of the fixed frame, shifted by `rebate_overlap` in the opening
+/// direction (same rule as the 3D model); doors cut as a solid plate, windows as
 /// bottom and top rails.
 fn emit_opening_leaf_cut(
     op: &CollectedOpening,
@@ -2271,13 +2271,13 @@ mod tests {
         );
         // The leaf overlaps the fixed frame across the wall by the rebate.
         let frame_depth = style.parts.fixed_frame.wall_depth;
-        // Exterior swing, exterior at larger u: the leaf's interior edge lies
-        // `rebate_overlap` inside the frame's exterior face.
+        // Exterior swing, exterior at larger u: the leaf's back plane is the
+        // frame's interior face, shifted outward by `rebate_overlap`.
         let (u0, _, _, _) = leaf_regions[0];
-        let frame_exterior_face = 1.0 + frame_depth * 0.5;
+        let frame_back_face = 1.0 - frame_depth * 0.5;
         assert!(
-            (u0 - (frame_exterior_face - style.parts.leaf_frame.rebate_overlap)).abs() < 1e-9,
-            "leaf starts at {u0}, frame face {frame_exterior_face}"
+            (u0 - (frame_back_face + style.parts.leaf_frame.rebate_overlap)).abs() < 1e-9,
+            "leaf starts at {u0}, frame back face {frame_back_face}"
         );
 
         let mut sill_profile_style = style.clone();

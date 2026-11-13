@@ -208,6 +208,7 @@ pub(super) fn component_group_list<'a>(form: &OpeningStyleFormState<'a>) -> Elem
             button(text(opening_group_label(group)).size(11))
                 .style(if selected { button::primary } else { button::secondary })
                 .padding([4, 7])
+                .width(iced::Length::Shrink)
                 .on_press(Message::Aec(
                     AecMessage::AecOpeningStyleManagerSetEditorTab(group),
                 )),
@@ -228,7 +229,19 @@ pub(super) fn component_group_list<'a>(form: &OpeningStyleFormState<'a>) -> Elem
                     .size(13),
             );
         }
-        items.push(item.into());
+        items.push(
+            container(item)
+                .padding([1, 4])
+                .style(|theme: &Theme| container::Style {
+                    border: Border {
+                        color: theme.palette().background.base.text.scale_alpha(0.25),
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..Default::default()
+                })
+                .into(),
+        );
     }
     let list = row(items).spacing(6).align_y(iced::Center).wrap();
     column![
@@ -457,20 +470,23 @@ pub(super) fn graphics_row<'a>(
             line_color,
         ),
     ))
-    .width(160);
+    .width(FillLen);
 
-    let fields = row![
-        text(opening_look_role_label(role)).size(10).style(muted).width(130),
-        crate::modules::aec::ui::aec_ui_util::linetype_field(
-            &buffer.line_type,
-            form.linetype_items,
-            form.linetype_combo,
-            move |value| Message::Aec(AecMessage::AecOpeningStyleManagerLookLineTypeChanged(role, value)),
-        ),
-        color_field,
+    let fields = column![
+        text(opening_look_role_label(role)).size(10).style(muted),
+        row![
+            crate::modules::aec::ui::aec_ui_util::linetype_field(
+                &buffer.line_type,
+                form.linetype_items,
+                form.linetype_combo,
+                move |value| Message::Aec(AecMessage::AecOpeningStyleManagerLookLineTypeChanged(role, value)),
+            ),
+            color_field,
+        ]
+        .spacing(6)
+        .align_y(iced::Center),
     ]
-    .spacing(6)
-    .align_y(iced::Center);
+    .spacing(2);
     if form.selected_look_role == Some(role) {
         container(fields)
             .padding(4)
@@ -515,8 +531,7 @@ pub(super) fn material_row<'a>(
                 buffer.material_id.as_str()
             }
         });
-    let mut fields = row![
-        text(opening_look_role_label(role)).size(10).style(muted).width(130),
+    let mut buttons = row![
         button(text(if material_name.is_empty() {
             opening_label("opening-material-inherit")
         } else {
@@ -530,7 +545,7 @@ pub(super) fn material_row<'a>(
     .spacing(6)
     .align_y(iced::Center);
     if !buffer.material_id.is_empty() {
-        fields = fields.push(
+        buttons = buttons.push(
             button(text("×").size(11))
                 .style(button::subtle)
                 .padding([2, 6])
@@ -539,6 +554,11 @@ pub(super) fn material_row<'a>(
                 )),
         );
     }
+    let fields = column![
+        text(opening_look_role_label(role)).size(10).style(muted),
+        buttons,
+    ]
+    .spacing(2);
     if form.selected_look_role == Some(role) {
         container(fields)
             .padding(4)
