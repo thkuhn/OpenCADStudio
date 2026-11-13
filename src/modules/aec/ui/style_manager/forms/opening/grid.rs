@@ -221,18 +221,23 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
             .spacing(4)
             .align_y(iced::Center),
             {
-                let span = |label: &'static str, action: &'static str| {
-                    button(text(label).size(12)).padding([2, 8]).on_press(Message::Aec(
+                let span = |label: &'static str, action: &'static str, tip: String| {
+                    let btn = button(text(label).size(12)).padding([2, 8]).on_press(Message::Aec(
                         AecMessage::AecOpeningStyleManagerCellSpan(action.to_string()),
-                    ))
+                    ));
+                    iced::widget::tooltip(
+                        btn,
+                        text(tip).size(10),
+                        iced::widget::tooltip::Position::Bottom,
+                    )
                 };
                 row![
-                    span("\u{25c0}", "join-left"),
-                    span("\u{25b6}", "join-right"),
-                    span("\u{25b2}", "join-up"),
-                    span("\u{25bc}", "join-down"),
-                    span("\u{229f}", "split"),
-                    span("\u{229e}", "nest"),
+                    span("\u{25c0}", "join-left", tr!("aec", "opening-grid-join-left")),
+                    span("\u{25b6}", "join-right", tr!("aec", "opening-grid-join-right")),
+                    span("\u{25b2}", "join-up", tr!("aec", "opening-grid-join-up")),
+                    span("\u{25bc}", "join-down", tr!("aec", "opening-grid-join-down")),
+                    span("\u{229f}", "split", tr!("aec", "opening-grid-split")),
+                    span("\u{229e}", "nest", tr!("aec", "opening-grid-nest")),
                 ]
                 .spacing(4)
             },

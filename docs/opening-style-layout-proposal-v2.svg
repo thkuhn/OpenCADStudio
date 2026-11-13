@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" font-family="sans-serif" font-size="12">
+  <rect width="1280" height="820" fill="#23262b"/>
+  <text x="20" y="26" fill="#fff" font-size="16">Öffnungsstil-Manager — Vorschlag v2: Vorschau im Mittelpunkt</text>
+
+  <!-- Stilliste links -->
+  <rect x="10" y="40" width="200" height="700" fill="#2d3138" stroke="#555"/>
+  <text x="20" y="62" fill="#ccc">Stile (Liste, Suche)</text>
+  <text x="20" y="84" fill="#999">Standard / Projekt / Sitzung</text>
+
+  <!-- Kopf: eine kompakte Zeile + Chip-Zeile -->
+  <rect x="220" y="40" width="1050" height="74" fill="#2d3138" stroke="#555"/>
+  <text x="232" y="62" fill="#ccc">Name [____]  Basis [____]  Art [Fenster]  Form [Rechteck]</text>
+  <text x="232" y="90" fill="#ccc">B [___]  H [___]  Brüstung [___]  Winkel [___]   (Zeile 2, kein Überlauf)</text>
+
+  <!-- Vorschau gross -->
+  <rect x="220" y="124" width="600" height="440" fill="#1b1d21" stroke="#777"/>
+  <text x="232" y="146" fill="#ccc">Vorschau: [2D] [Ans] [Schn] [3D]   Isometrien nur 3D</text>
+  <text x="232" y="548" fill="#888">Mausrad = Zoom, Mindesthöhe 300 px</text>
+
+  <!-- Rechte Spalte: Tabs statt Dauerliste -->
+  <rect x="830" y="124" width="440" height="440" fill="#2d3138" stroke="#555"/>
+  <text x="842" y="146" fill="#ccc">Tabs: [Rahmen] [Flügel] [Glas] [Sims] [Looks]</text>
+  <text x="842" y="170" fill="#999">Eigenschaften nur der gewählten Komponente</text>
+  <text x="842" y="190" fill="#999">Klick auf Vorschau wählt die Komponente</text>
+
+  <!-- Raster unten -->
+  <rect x="220" y="574" width="1050" height="166" fill="#2d3138" stroke="#555"/>
+  <text x="232" y="596" fill="#ccc">Teilungsraster</text>
+  <rect x="232" y="604" width="420" height="124" fill="#1b1d21" stroke="#777"/>
+  <text x="670" y="620" fill="#ccc">Zelle: Flügelart [Dreh links ▾]  Typ [▾]</text>
+  <text x="670" y="644" fill="#ccc">[◀][▶][▲][▼] verbinden  [⊟] teilen  [⊞] verschachteln  (Tooltips)</text>
+  <text x="670" y="668" fill="#ccc">Kante: Position [__] m  [×] Linie löschen</text>
+
+  <!-- Aktionen -->
+  <rect x="10" y="750" width="1260" height="60" fill="#2d3138" stroke="#555"/>
+  <text x="20" y="785" fill="#ccc">[Speichern &amp; anwenden] [Speichern] [Duplizieren] [Löschen] [Standard] [Projekt]</text>
+</svg>

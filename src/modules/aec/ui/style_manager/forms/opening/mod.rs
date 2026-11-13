@@ -266,13 +266,13 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         ]
         .spacing(8),
         row![
-            text(t!("Width")).size(10).style(muted).width(50),
+            text(t!("Width")).size(10).style(muted).width(48),
             text_input("", form.width)
                 .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerWidthChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(95),
-            text(t!("Height")).size(10).style(muted).width(52),
+            text(t!("Height")).size(10).style(muted).width(48),
             {
                 let mut h = text_input("", form.height).size(11).padding([4, 6]).width(95);
                 if !height_locked {
@@ -280,13 +280,16 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
                 }
                 h
             },
-            text(tr!("aec", "opening-sill")).size(10).style(muted).width(55),
+        ]
+        .spacing(8),
+        row![
+            text(tr!("aec", "opening-sill")).size(10).style(muted).width(48),
             text_input("", form.sill)
                 .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerSillChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(95),
-            text(tr!("aec", "opening-angle")).size(10).style(muted).width(90),
+            text(tr!("aec", "opening-angle")).size(10).style(muted).width(100),
             text_input("", form.angle)
                 .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerAngleChanged(v)))
                 .size(11)
