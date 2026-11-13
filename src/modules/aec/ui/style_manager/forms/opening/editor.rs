@@ -193,8 +193,7 @@ pub(super) fn component_group_list<'a>(form: &OpeningStyleFormState<'a>) -> Elem
     } else {
         form.editor_tab
     };
-    let mut list = column![text(tr!("aec", "opening-components")).size(11).style(muted)]
-        .spacing(4);
+    let mut items: Vec<Element<'a, Message>> = Vec::new();
     for group in OpeningEditorGroup::all()
         .iter()
         .copied()
@@ -229,9 +228,16 @@ pub(super) fn component_group_list<'a>(form: &OpeningStyleFormState<'a>) -> Elem
                     .size(13),
             );
         }
-        list = list.push(item);
+        items.push(item.into());
     }
-    scrollable(list).height(FillLen).width(190).into()
+    let list = row(items).spacing(6).align_y(iced::Center).wrap();
+    column![
+        text(tr!("aec", "opening-components")).size(11).style(muted),
+        list.vertical_spacing(4),
+    ]
+    .spacing(4)
+    .width(FillLen)
+    .into()
 }
 
 pub(super) fn opening_group_roles(group: OpeningEditorGroup) -> &'static [OpeningLookRole] {

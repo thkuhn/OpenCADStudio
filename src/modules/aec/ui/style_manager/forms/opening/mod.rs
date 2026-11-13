@@ -474,8 +474,12 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
     let properties = scrollable(opening_editor_tab_content(&form, library))
         .id(iced::advanced::widget::Id::new(OPENING_EDITOR_SCROLL_ID))
         .height(FillLen)
-        .width(iced::Length::FillPortion(2));
-    let editor = container(row![component_group_list(&form), properties, preview_col]
+        .width(FillLen);
+    let side_col = column![component_group_list(&form), properties]
+        .spacing(8)
+        .width(iced::Length::FillPortion(2))
+        .height(FillLen);
+    let editor = container(row![preview_col, side_col]
         .spacing(12)
         .height(FillLen))
         .padding(8)
