@@ -228,13 +228,13 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
 
     let mut detail_col = column![
         row![
-            text(t!("Name")).size(10).style(muted).width(48),
+            text(t!("Name")).size(10).style(muted).width(80),
             text_input("", form.name)
                 .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerNameChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(iced::Length::FillPortion(3)),
-            text(t!("Parent")).size(10).style(muted).width(55),
+            text(t!("Parent")).size(10).style(muted).width(80),
             button(text(parent_label).size(11))
                 .style(button::secondary)
                 .padding([4, 8])
@@ -246,7 +246,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         .spacing(8)
         .align_y(iced::Center),
         row![
-            text(t!("Kind")).size(10).style(muted).width(64),
+            text(t!("Kind")).size(10).style(muted).width(80),
             pick_list(
                 Some(form.kind.as_str().to_string()),
                 kinds,
@@ -254,8 +254,8 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
             )
             .on_select(|v| Message::Aec(AecMessage::AecOpeningStyleManagerKindChanged(v)))
             .text_size(11)
-            .width(140),
-            text(tr!("aec", "opening-shape")).size(10).style(muted).width(48),
+            .width(160),
+            text(tr!("aec", "opening-shape")).size(10).style(muted).width(80),
             pick_list(
                 Some(form.shape.as_str().to_string()),
                 shapes,
@@ -263,17 +263,17 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
             )
             .on_select(|v| Message::Aec(AecMessage::AecOpeningStyleManagerShapeChanged(v)))
             .text_size(11)
-            .width(170),
+            .width(160),
         ]
         .spacing(8),
         row![
-            text(t!("Width")).size(10).style(muted).width(48),
+            text(t!("Width")).size(10).style(muted).width(80),
             text_input("", form.width)
                 .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerWidthChanged(v)))
                 .size(11)
                 .padding([4, 6])
-                .width(95),
-            text(t!("Height")).size(10).style(muted).width(48),
+                .width(50),
+            text(t!("Height")).size(10).style(muted).width(80),
             {
                 let mut h = text_input("", form.height).size(11).padding([4, 6]).width(95);
                 if !height_locked {
@@ -289,13 +289,13 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
                 .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerSillChanged(v)))
                 .size(11)
                 .padding([4, 6])
-                .width(95),
-            text(tr!("aec", "opening-angle")).size(10).style(muted).width(100),
+                .width(50),
+            text(tr!("aec", "opening-angle")).size(10).style(muted).width(80),
             text_input("", form.angle)
                 .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerAngleChanged(v)))
                 .size(11)
                 .padding([4, 6])
-                .width(95),
+                .width(50),
         ]
         .spacing(8),
     ]
@@ -476,7 +476,8 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         .id(iced::advanced::widget::Id::new(OPENING_EDITOR_SCROLL_ID))
         .height(FillLen)
         .width(FillLen);
-    let side_col = column![leaf_defaults_view(&form), component_group_list(&form), properties]
+    let leaf_defaults = leaf_defaults_view(&form);
+    let side_col = column![component_group_list(&form), properties]
         .spacing(8)
         .width(iced::Length::FillPortion(2))
         .height(FillLen);
@@ -504,7 +505,13 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
             ..Default::default()
         });
     let raster = divisions_tab(&form);
-    let detail_panel = container(detail_col)
+    let detail_panel = container(
+        row![
+            container(detail_col).width(iced::Length::FillPortion(3)),
+            container(leaf_defaults).width(iced::Length::FillPortion(2)),
+        ]
+        .spacing(12),
+    )
         .padding(8)
         .width(FillLen)
         .style(|theme: &Theme| container::Style {

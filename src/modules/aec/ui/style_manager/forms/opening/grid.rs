@@ -366,15 +366,22 @@ pub(super) fn leaf_defaults_view<'a>(form: &OpeningStyleFormState<'a>) -> Elemen
     .on_select(|value| Message::Aec(AecMessage::AecOpeningStyleManagerSwingChanged(value)))
     .text_size(10)
     .width(120);
-    row![
+    column![
         text(t!("Default")).size(10).style(muted),
-        text(opening_label("opening-cell-hinge")).size(10),
-        style_hinge,
-        text(tr!("aec", "opening-cell-swing")).size(10),
-        style_swing,
+        row![
+            text(opening_label("opening-cell-hinge")).size(10).width(70),
+            style_hinge,
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+        row![
+            text(tr!("aec", "opening-cell-swing")).size(10).width(70),
+            style_swing,
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
     ]
-    .spacing(8)
-    .align_y(iced::Center)
+    .spacing(7)
     .into()
 }
 
