@@ -476,7 +476,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         .id(iced::advanced::widget::Id::new(OPENING_EDITOR_SCROLL_ID))
         .height(FillLen)
         .width(FillLen);
-    let side_col = column![component_group_list(&form), properties]
+    let side_col = column![leaf_defaults_view(&form), component_group_list(&form), properties]
         .spacing(8)
         .width(iced::Length::FillPortion(2))
         .height(FillLen);

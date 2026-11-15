@@ -2807,7 +2807,23 @@ impl OpenCADStudio {
                     "join-right" => merge_cell_toward(level, column, row, "right"),
                     "join-up" => merge_cell_toward(level, column, row, "up"),
                     "join-down" => merge_cell_toward(level, column, row, "down"),
-                    "split" => split_cell_span(level, column, row),
+                    "split" => {
+                        split_cell_span(level, column, row) || {
+                            let horizontal_split = (cell.right - cell.left) >= (cell.top - cell.bottom);
+                            let position = if horizontal_split {
+                                (cell.left + cell.right) * 0.5
+                            } else {
+                                (cell.bottom + cell.top) * 0.5
+                            };
+                            crate::modules::aec::engine::construction_grid::insert_axis_division(
+                                level,
+                                horizontal_split,
+                                position,
+                                level_width,
+                                level_height,
+                            )
+                        }
+                    }
                     "nest" => nest_empty_grid(level, column, row),
                     _ => false,
                 }

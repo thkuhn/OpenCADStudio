@@ -222,20 +222,36 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
             .align_y(iced::Center),
             {
                 let span = |label: &'static str, action: &'static str, tip: String| {
-                    let btn = button(text(label).size(12)).padding([2, 8]).on_press(Message::Aec(
-                        AecMessage::AecOpeningStyleManagerCellSpan(action.to_string()),
-                    ));
+                    let message = if action == "nest" {
+                        AecMessage::AecOpeningStyleManagerGridEnter(selected_index)
+                    } else {
+                        AecMessage::AecOpeningStyleManagerCellSpan(action.to_string())
+                    };
+                    let btn = button(text(label).size(12))
+                        .padding([2, 8])
+                        .on_press(Message::Aec(message));
                     iced::widget::tooltip(
                         btn,
-                        text(tip).size(10),
-                        iced::widget::tooltip::Position::Bottom,
+                        container(text(tip).size(11))
+                            .padding([4, 8])
+                            .style(|theme: &Theme| container::Style {
+                                background: Some(theme.palette().background.base.color.into()),
+                                border: iced::Border {
+                                    color: theme.palette().background.base.text.scale_alpha(0.4),
+                                    width: 1.0,
+                                    radius: 4.0.into(),
+                                },
+                                text_color: Some(theme.palette().background.base.text),
+                                ..Default::default()
+                            }),
+                        iced::widget::tooltip::Position::Top,
                     )
                 };
                 row![
                     span("\u{25c0}", "join-left", tr!("aec", "opening-grid-join-left")),
                     span("\u{25b6}", "join-right", tr!("aec", "opening-grid-join-right")),
-                    span("\u{25b2}", "join-up", tr!("aec", "opening-grid-join-up")),
-                    span("\u{25bc}", "join-down", tr!("aec", "opening-grid-join-down")),
+                    span("\u{25b2}", "join-down", tr!("aec", "opening-grid-join-up")),
+                    span("\u{25bc}", "join-up", tr!("aec", "opening-grid-join-down")),
                     span("\u{229f}", "split", tr!("aec", "opening-grid-split")),
                     span("\u{229e}", "nest", tr!("aec", "opening-grid-nest")),
                 ]
@@ -268,40 +284,6 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                 .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerGridBack)),
         );
     }
-    let style_hinge = pick_list(
-        Some(form.hinge.as_str().to_string()),
-        vec!["Left".to_string(), "Right".to_string()],
-        |value: &String| value.clone(),
-    )
-    .on_select(|value| {
-        Message::Aec(AecMessage::AecOpeningStyleManagerHingeChanged(value))
-    })
-    .text_size(10)
-    .width(100);
-    let style_swing = pick_list(
-        Some(form.swing_side.as_str().to_string()),
-        vec![
-            SwingSide::Exterior.as_str().to_string(),
-            SwingSide::Interior.as_str().to_string(),
-        ],
-        |value: &String| match value.as_str() {
-            "Interior" => tr!("aec", "opening-swing-interior"),
-            _ => tr!("aec", "opening-swing-exterior"),
-        },
-    )
-    .on_select(|value| Message::Aec(AecMessage::AecOpeningStyleManagerSwingChanged(value)))
-    .text_size(10)
-    .width(120);
-    let leaf_defaults = column![
-        text(t!("Default")).size(10).style(muted),
-        row![text(opening_label("opening-cell-hinge")).size(10).width(90), style_hinge]
-            .spacing(5)
-            .align_y(iced::Center),
-        row![text(tr!("aec", "opening-cell-swing")).size(10).width(90), style_swing]
-            .spacing(5)
-            .align_y(iced::Center),
-    ]
-    .spacing(5);
     let raster_content = column![
         grid_heading,
         row![
@@ -320,7 +302,6 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
             .height(FillLen),
             iced::widget::scrollable(
                 column![
-                    leaf_defaults,
                     edge_properties,
                     text(tr!("aec", "opening-division-sketch-hint")).size(10).style(muted),
                 ]
@@ -358,6 +339,43 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
             ..Default::default()
         })
         .into()
+}
+
+pub(super) fn leaf_defaults_view<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a, Message> {
+    let style_hinge = pick_list(
+        Some(form.hinge.as_str().to_string()),
+        vec!["Left".to_string(), "Right".to_string()],
+        |value: &String| value.clone(),
+    )
+    .on_select(|value| {
+        Message::Aec(AecMessage::AecOpeningStyleManagerHingeChanged(value))
+    })
+    .text_size(10)
+    .width(100);
+    let style_swing = pick_list(
+        Some(form.swing_side.as_str().to_string()),
+        vec![
+            SwingSide::Exterior.as_str().to_string(),
+            SwingSide::Interior.as_str().to_string(),
+        ],
+        |value: &String| match value.as_str() {
+            "Interior" => tr!("aec", "opening-swing-interior"),
+            _ => tr!("aec", "opening-swing-exterior"),
+        },
+    )
+    .on_select(|value| Message::Aec(AecMessage::AecOpeningStyleManagerSwingChanged(value)))
+    .text_size(10)
+    .width(120);
+    row![
+        text(t!("Default")).size(10).style(muted),
+        text(opening_label("opening-cell-hinge")).size(10),
+        style_hinge,
+        text(tr!("aec", "opening-cell-swing")).size(10),
+        style_swing,
+    ]
+    .spacing(8)
+    .align_y(iced::Center)
+    .into()
 }
 
 pub(super) fn fill_to_kind(
