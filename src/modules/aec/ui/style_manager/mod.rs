@@ -1,4 +1,4 @@
-//! `AEC_STYLES` — unified style manager shell: tree | list | form + actions.
+//! `AEC_STYLES` — unified style manager shell: selector + list | form + actions.
 //!
 //! Every node supplies a [`StyleParts`] (list rows, form, action bar); the
 //! shell owns the layout.
@@ -30,26 +30,36 @@ pub struct StyleParts<'a> {
     pub actions: Option<Element<'a, Message>>,
 }
 
-/// Compose the window: tree on the left, list in the middle, form + action
+/// Width of the left column (kind drop-down + style list).
+const LEFT_COL_WIDTH: f32 = 220.0;
+
+/// Compose the window: kind drop-down + list on the left, form + action
 /// bar on the right.
 pub fn view<'a>(node: StylesNode, parts: Option<StyleParts<'a>>) -> Element<'a, Message> {
-    let tree = container(tree::view(node)).padding(10).height(Fill);
+    let picker = tree::kind_picker(node);
     match parts {
         Some(p) => {
+            let left = container(column![picker, rule::horizontal(1), p.list].spacing(8))
+                .padding(10)
+                .width(LEFT_COL_WIDTH)
+                .height(Fill);
             let mut right = column![container(p.form).width(Fill).height(Fill)].spacing(8);
             if let Some(a) = p.actions {
                 right = right.push(a);
             }
             row![
-                tree,
-                rule::vertical(1),
-                container(p.list).padding(10).height(Fill),
+                left,
                 rule::vertical(1),
                 container(right).padding(10).width(Fill).height(Fill),
             ]
             .into()
         }
-        None => row![tree, rule::vertical(1), container(text(node.label()).size(14)).padding(20).width(Fill).height(Fill)].into(),
+        None => row![
+            container(picker).padding(10).width(LEFT_COL_WIDTH).height(Fill),
+            rule::vertical(1),
+            container(text(node.label()).size(14)).padding(20).width(Fill).height(Fill),
+        ]
+        .into(),
     }
 }
 

@@ -1,9 +1,8 @@
-//! `AEC_STYLES` tree navigation (variant B: tree left, form right).
+//! `AEC_STYLES` kind navigation (drop-down above the style list).
 
-use iced::widget::{button, column, text};
+use iced::widget::pick_list;
 use iced::{Element, Fill};
 
-use super::super::aec_ui_util::{list_style, section_title};
 use crate::app::{AecMessage, Message};
 use crate::tr;
 
@@ -84,32 +83,24 @@ impl StylesNode {
     }
 }
 
-/// Left-hand tree with group headings and selectable leaves.
-pub fn view<'a>(selected: StylesNode) -> Element<'a, Message> {
-    let mut col = column![].spacing(2).width(190);
-    for (group, leaves) in GROUPS {
-        col = col.push(section_title(std::borrow::Cow::Owned(group.label())));
-        for leaf in *leaves {
-            let indent = if matches!(leaf, StylesNode::SlabStructural | StylesNode::FloorFinish) {
-                24.0
-            } else {
-                12.0
-            };
-            col = col.push(
-                button(text(leaf.label()).size(12))
-                    .on_press(Message::Aec(AecMessage::AecStylesSelectNode(*leaf)))
-                    .style(list_style(*leaf == selected))
-                    .padding(iced::Padding {
-                        top: 6.0,
-                        right: 12.0,
-                        bottom: 6.0,
-                        left: indent,
-                    })
-                    .width(Fill),
-            );
-        }
+impl std::fmt::Display for StylesNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label())
     }
-    col.into()
+}
+
+/// All nodes flat, in `GROUPS` order.
+pub fn all_nodes() -> Vec<StylesNode> {
+    GROUPS.iter().flat_map(|(_, l)| l.iter().copied()).collect()
+}
+
+/// Drop-down to choose the style kind.
+pub fn kind_picker<'a>(selected: StylesNode) -> Element<'a, Message> {
+    pick_list(Some(selected), all_nodes(), |n: &StylesNode| n.label())
+        .on_select(|n| Message::Aec(AecMessage::AecStylesSelectNode(n)))
+        .text_size(12)
+    .width(Fill)
+    .into()
 }
 
 #[cfg(test)]
@@ -134,4 +125,10 @@ mod tests {
         }
     }
 
+    #[test]
+    fn all_nodes_lists_each_node_once_in_group_order() {
+        let flat: Vec<StylesNode> = GROUPS.iter().flat_map(|(_, l)| l.iter().copied()).collect();
+        assert_eq!(all_nodes(), flat);
+        assert_eq!(all_nodes().len(), 8);
+    }
 }

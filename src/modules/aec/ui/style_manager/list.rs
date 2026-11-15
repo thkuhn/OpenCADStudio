@@ -163,7 +163,7 @@ pub fn view<'a>(spec: ListSpec<'a>, entries: &[ListEntry]) -> Element<'a, Messag
             .on_press(spec.on_new),
     ]
     .spacing(8)
-    .width(240)
+    .width(Fill)
     .into()
 }
 
