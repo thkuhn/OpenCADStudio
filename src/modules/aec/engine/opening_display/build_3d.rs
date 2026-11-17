@@ -392,26 +392,99 @@ pub(crate) fn build_opening_leaf_components_3d(
     };
 
     let swing_sign = swing_toward_exterior(swing);
-    let ang = match hinge.bearing() {
-        crate::modules::aec::engine::construction_grid::TrackEnd::Start => swing_sign * opening_angle_deg.to_radians(),
-        crate::modules::aec::engine::construction_grid::TrackEnd::End => -swing_sign * opening_angle_deg.to_radians(),
-    };
-    // Hinge axis on the leaf edge, at the face on the swing side, so the
-    // hinge-side edge swings away from the jamb instead of into it.
-    let pivot = [pivot_x, depth_offset + swing_sign * leaf_half_depth, 0.0];
-    let leaf = if ang.abs() > 1e-6 {
-        crate::scene::model::solid_model::turned(&leaf, 2, ang, pivot)?
-    } else {
-        leaf
-    };
-    let glass = glass.and_then(|glass| {
-        if ang.abs() > 1e-6 {
-            crate::scene::model::solid_model::turned(&glass, 2, ang, pivot)
-        } else {
-            Some(glass)
-        }
-    });
+    let motion = leaf_motion(
+        hinge,
+        swing_sign,
+        opening_angle_deg,
+        width,
+        height,
+        leaf_depth,
+        depth_offset,
+        pivot_x,
+    );
+    let leaf = apply_leaf_motion(&leaf, motion)?;
+    let glass = glass.and_then(|glass| apply_leaf_motion(&glass, motion));
     Some((leaf, glass))
+}
+
+/// How an open leaf is moved out of its closed position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum LeafMotion {
+    Still,
+    /// Rotation about a world axis (0 = X, 2 = Z) through `about`.
+    Turn { axis: usize, angle: f64, about: [f64; 3] },
+    Slide { by: [f64; 3] },
+}
+
+/// Motion of a leaf for its operation. The opening angle drives every kind:
+/// 0..90° maps to the full travel of a sliding leaf.
+pub(crate) fn leaf_motion(
+    hinge: LeafOperation,
+    swing_sign: f64,
+    opening_angle_deg: f64,
+    width: f64,
+    height: f64,
+    leaf_depth: f64,
+    depth_offset: f64,
+    pivot_x: f64,
+) -> LeafMotion {
+    use crate::modules::aec::engine::construction_grid::TrackEnd;
+    let rad = opening_angle_deg.to_radians();
+    if rad.abs() <= 1e-6 {
+        return LeafMotion::Still;
+    }
+    let fraction = (opening_angle_deg / 90.0).clamp(0.0, 1.0);
+    let sign = |end: TrackEnd| if end == TrackEnd::Start { -1.0 } else { 1.0 };
+    let half_depth = leaf_depth.max(0.001) * 0.5;
+    match hinge {
+        LeafOperation::Tilt => LeafMotion::Turn {
+            axis: 0,
+            angle: -swing_sign * opening_angle_deg.clamp(0.0, 20.0).to_radians(),
+            about: [0.0, depth_offset, 0.0],
+        },
+        LeafOperation::PivotHorizontal { axis } => LeafMotion::Turn {
+            axis: 0,
+            angle: -swing_sign * sign(axis) * rad,
+            about: [0.0, depth_offset, height * 0.5],
+        },
+        LeafOperation::Slide { direction } => LeafMotion::Slide {
+            by: [sign(direction) * fraction * width, leaf_depth.max(0.001) * 1.2, 0.0],
+        },
+        LeafOperation::SlideVertical { direction } => LeafMotion::Slide {
+            by: [0.0, leaf_depth.max(0.001) * 1.2, sign(direction) * fraction * height],
+        },
+        _ => {
+            let ang = match hinge.bearing() {
+                TrackEnd::Start => swing_sign * rad,
+                TrackEnd::End => -swing_sign * rad,
+            };
+            // Hinge axis on the leaf edge, at the face on the swing side, so
+            // the hinge-side edge swings away from the jamb.
+            LeafMotion::Turn {
+                axis: 2,
+                angle: ang,
+                about: [pivot_x, depth_offset + swing_sign * half_depth, 0.0],
+            }
+        }
+    }
+}
+
+pub(crate) fn apply_leaf_motion(
+    body: &cadkernel::brep::Body,
+    motion: LeafMotion,
+) -> Option<cadkernel::brep::Body> {
+    use crate::scene::model::solid_model;
+    match motion {
+        LeafMotion::Still => Some(body.clone()),
+        LeafMotion::Turn { axis, angle, about } => solid_model::turned(body, axis, angle, about),
+        LeafMotion::Slide { by } => solid_model::placed(
+            body,
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            by,
+        ),
+    }
 }
 
 pub(crate) fn build_opening_box_3d(

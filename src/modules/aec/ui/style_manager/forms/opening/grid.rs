@@ -419,14 +419,29 @@ pub(super) fn meter_list_editor<'a>(
                     .size(11)
                     .padding([2, 5]),
                 text("m").size(10),
-                button(text("×").size(11))
-                    .padding([2, 5])
-                    .on_press(Message::Aec(
-                        AecMessage::AecOpeningStyleManagerDivisionRemove(
-                            remove_axis.clone(),
-                            index,
-                        ),
-                    )),
+                iced::widget::tooltip(
+                    button(text("×").size(11))
+                        .padding([2, 5])
+                        .on_press(Message::Aec(
+                            AecMessage::AecOpeningStyleManagerDivisionRemove(
+                                remove_axis.clone(),
+                                index,
+                            ),
+                        )),
+                    container(text(tr!("aec", "opening-grid-line-remove")).size(11))
+                        .padding([4, 8])
+                        .style(|theme: &Theme| container::Style {
+                            background: Some(theme.palette().background.base.color.into()),
+                            border: iced::Border {
+                                color: theme.palette().background.base.text.scale_alpha(0.4),
+                                width: 1.0,
+                                radius: 4.0.into(),
+                            },
+                            text_color: Some(theme.palette().background.base.text),
+                            ..Default::default()
+                        }),
+                    iced::widget::tooltip::Position::Top,
+                ),
             ]
             .spacing(4)
             .align_y(iced::Center),

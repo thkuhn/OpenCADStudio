@@ -1603,3 +1603,28 @@ fn glazing_line_bites_into_a_rendered_bar_and_stays_flush_without_one() {
     assert!((glass_edge_into_bar(0.0, 1.0, 0.0, 0.02) - 0.0).abs() < 1e-12);
 }
 
+
+#[test]
+fn leaf_motion_depends_on_leaf_operation() {
+    use super::build_3d::{leaf_motion, LeafMotion};
+    use crate::modules::aec::engine::construction_grid::TrackEnd;
+    let m = |op| leaf_motion(op, 1.0, 90.0, 1.0, 2.0, 0.04, 0.0, -0.5);
+    assert!(matches!(m(LeafOperation::Turn { side: TrackEnd::Start }), LeafMotion::Turn { axis: 2, .. }));
+    assert!(matches!(m(LeafOperation::Tilt), LeafMotion::Turn { axis: 0, .. }));
+    assert!(matches!(
+        m(LeafOperation::PivotHorizontal { axis: TrackEnd::Start }),
+        LeafMotion::Turn { axis: 0, .. }
+    ));
+    match m(LeafOperation::Slide { direction: TrackEnd::End }) {
+        LeafMotion::Slide { by } => assert!((by[0] - 1.0).abs() < 1e-9 && by[2] == 0.0),
+        other => panic!("{other:?}"),
+    }
+    match m(LeafOperation::SlideVertical { direction: TrackEnd::End }) {
+        LeafMotion::Slide { by } => assert!((by[2] - 2.0).abs() < 1e-9 && by[0] == 0.0),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        leaf_motion(LeafOperation::Slide { direction: TrackEnd::End }, 1.0, 0.0, 1.0, 2.0, 0.04, 0.0, 0.0),
+        LeafMotion::Still
+    );
+}

@@ -7373,6 +7373,7 @@ aec =
     .opening-grid-join-down = Mit unterer Zelle verbinden
     .opening-grid-split = Zelle teilen
     .opening-grid-nest = Zelle verschachteln
+    .opening-grid-line-remove = Linie löschen
     .opening-vertical-from-left = Senkrecht, m von links
     .opening-horizontal-above-sill = Waagrecht, m über Sims
     .opening-muntins-every-cell = Sprossen, gemeinsam in jeder Zelle

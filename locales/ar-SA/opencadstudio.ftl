@@ -8470,6 +8470,7 @@ aec =
     .opening-grid-join-down = Join with cell below
     .opening-grid-split = Split cell
     .opening-grid-nest = Nest grid in cell
+    .opening-grid-line-remove = Delete line
     .opening-vertical-from-left = Vertical, m from left
     .opening-horizontal-above-sill = Horizontal, m above sill
     .opening-muntins-every-cell = Muntins, shared across every cell
