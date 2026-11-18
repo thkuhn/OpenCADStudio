@@ -4,6 +4,10 @@
 extern crate document as acadrust;
 extern crate document as codec;
 extern crate kernel as cadkernel;
+// Match the Windows application allocator in opt-in release audit tests.
+#[cfg(all(test, feature = "performance-audit", target_os = "windows"))]
+#[global_allocator]
+static AUDIT_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub mod app;
 
@@ -55,3 +59,4 @@ pub mod sys;
 pub mod sysinfo;
 pub mod ui;
 pub mod videos;
+pub(crate) mod xml_depth;

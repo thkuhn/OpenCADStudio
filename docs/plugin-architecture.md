@@ -317,6 +317,32 @@ set `needs_object_pick() -> true`; the host then calls
 XDATA/geometry via `HostApi`). Over `--serve` the pick is supplied as a hex
 handle: `run "MY_CMD 2F 30"`.
 
+A command that collects several points can take a mid-command Ctrl+Z itself
+(API v24): implement `on_undo_step` to drop the last point and return the next
+step (usually `NeedPoint`); the prompt and preview then follow the shortened
+state, as when PLINE pops its last vertex. Returning `None` (the default)
+leaves Ctrl+Z to the document undo. Plugins whose manifest declares an older
+API are never asked.
+
+### AI tools (API v25)
+
+A plugin can offer typed operations to AI clients that drive OCS over its
+MCP / automation bridge. `tools()` returns `PluginTool { name, description,
+input_schema }`, the schema being a JSON Schema of the arguments object as
+JSON text; `call_tool(host, name, arguments)` runs one and returns its result
+as JSON text, or an `Err` message. See `docs/plugin-template/src/lib.rs`
+(`add_point`).
+
+- Clients find the tools with `ocs_read` op `plugins` (each installed plugin
+  lists its `tools`) and call one with `ocs_execute` op
+  `plugin_call {plugin, tool, arguments}`. A disabled plugin's tools are not
+  callable; the Plugin Manager lists each plugin's tools on its card.
+- The host checks `arguments` against `input_schema` before the call and
+  wraps the whole call in one undo step named `<plugin id> <tool>`; the
+  plugin's own `push_undo` calls join it.
+- Only plugins whose manifest declares v25 or newer are asked; older ones
+  simply offer no tools.
+
 ### XDATA — domain persistence
 
 Store domain data on entities as XDATA (under your `xdata_apps` ids), not in a
@@ -453,16 +479,16 @@ hard-constrained drag direction), and `shape`. The declaration lifecycle:
   and a cancel discards the phase untouched. The payload is capped at 256
   entities per response (a larger set is refused with an error line); a
   response carrying only `preview` behaves exactly as before.
-- **A plugin can never freeze the host (v11.1).** Every delivery — begin,
-  move, settle, cancel — is issued WITHOUT waiting and collected at pump
-  ticks (coalescing unchanged: at most one move in flight, newest point
-  delivered next). Nested COMMAND frames (`run_command` /
-  `execute_command`) are REFUSED inside grip deliveries with an honest
-  `Err`: their execution would need the host's message loop, which a
-  delivery on the UI thread cannot pump — the freeze the consumer's
-  settle-replay wedge exhibited. Every other nested request (reads,
-  `push_undo`, direct writes, `entities_batch`) keeps its full inline
-  serving, so the settle callback stays the plugin's complete write
+- **Grip deliveries cannot freeze the host silently (v11.1).** Every
+  delivery — begin, move, settle, cancel — is issued WITHOUT waiting and
+  collected at pump ticks (coalescing unchanged: at most one move in
+  flight, newest point delivered next). Nested COMMAND frames
+  (`run_command` / `execute_command`) are REFUSED inside grip deliveries
+  with an honest `Err`: their execution would need the host's message
+  loop, which a delivery on the UI thread cannot pump — the freeze the
+  consumer's settle-replay wedge exhibited. Every other nested request
+  (reads, `push_undo`, direct writes, `entities_batch`) keeps its full
+  inline serving, so the settle callback stays the plugin's complete write
   window. A delivery that outlives its settle deadline is abandoned: the
   plugin's connection is torn down, any partially-open scope is closed
   (no dangling history), the drag ends as a cancel, and an error line
@@ -899,14 +925,28 @@ corruption cannot affect the host or other plugins. Plugin processes stay
 
 Two timeouts protect the host from a stuck runner:
 
-| Timeout | Env var | Default | Floor |
-|---|---|---|---|
-| Spawn (connection) | `OCS_PLUGIN_SPAWN_TIMEOUT_SECS` | 30 s | — |
-| Per-call | `OCS_PLUGIN_CALL_TIMEOUT_SECS` | 30 s | `GetManifest`/`GetRibbon` ≥ 5 s, `Dispatch` ≥ 10 s, interactive events/prompt/pick ≥ 2 s |
+| Timeout | Env var | Default | Floor | Cap |
+|---|---|---|---|---|
+| Spawn (connection) | `OCS_PLUGIN_SPAWN_TIMEOUT_SECS` | 90 s (a cold-start AV scan on Windows can legitimately take that long) | — | — |
+| Per-call | `OCS_PLUGIN_CALL_TIMEOUT_SECS` | 30 s | `GetManifest`/`GetRibbon` ≥ 5 s, `Dispatch` ≥ 10 s, interactive events/prompt/pick ≥ 2 s | UI-blocking preview ticks (`CursorMove`/`CustomGripMove`) ≤ 2 s, one-step interactive probes ≤ 10 s |
+| Proxy read/write (per direction) | `OCS_PLUGIN_PROXY_TIMEOUT_SECS` | 30 s | — | — |
+
+A request routed through the TCP request proxy (the external Python REPL is
+the documented consumer) is additionally bounded in TOTAL wall time: four
+times the proxy timeout (2 minutes at the default), after which it answers
+`TimedOut` ("proxy request exceeded its total deadline") instead of retrying
+forever.
 
 A call timeout covers the full round-trip, including any nested plugin→host
-requests handled inline. When it fires the host kills the runner, marks the
-plugin dead, and reports a `CallTimeout` error via the normal plugin error path.
+requests handled inline. When it fires the host kills the runner's whole
+process tree, marks the plugin dead, and reports a `CallTimeout` error via the
+normal plugin error path. Nested traffic renews the per-call deadline (a
+debugger-paused plugin answers keep-alives), so an ABSOLUTE call budget also
+applies to one request: 10× the per-call timeout by default, overridable with
+`OCS_PLUGIN_CALL_MAX_SECONDS` (`0` disables the cap). Preview ticks are
+capped at 2 s and per-step interactive probes at 10 s regardless of the
+global setting, so a slow plugin degrades a command with an honest timeout
+instead of freezing the UI for the global budget.
 
 `<config>` is `%APPDATA%` (Windows), `~/Library/Application Support` (macOS), or
 `$XDG_CONFIG_HOME` / `~/.config` (Linux).

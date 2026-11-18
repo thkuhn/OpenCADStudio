@@ -171,7 +171,15 @@ pub(super) const NAMES: &[&str] = &[
     "table_cell_warning",
     "table_cell_entry",
     "hyperlink_dialog",
+    "object_scale_dialog",
+    "mleader_style_dialog",
+    "dimstyle_dialog",
+    "anno_scale_prompt",
+    "mtext_dialog",
+    "text_style_dialog",
+    "scale_list_dialog",
     "spell_dialog",
+    "find_replace_dialog",
     "table_cell_tab",
     "command_submit",
     "command_type",
@@ -186,15 +194,31 @@ pub(super) const NAMES: &[&str] = &[
     "pc_section",
     "ribbon_tab",
     "ribbon_dropdown",
+    "plugin_install",
+    "plugin_search",
     "keytips",
     "dialog_ok",
     "dialog_answer",
+    // The attribute form's page steppers: `page=next|previous`.
+    "dialog_page",
     "dialog_discard",
     "dialog_cancel",
     "block_def_dialog",
+    // The Write Block dialog's fields: `source=block|entire|objects`,
+    // `block=<name>`, `object_mode=retain|convert|delete`,
+    // `base_point=x,y[,z]`, `file=<path>` and `unit=<code|meters|mm|feet>`.
+    "wblock_dialog",
     "table_insert_dialog",
     "table_style_dialog",
     "attdef_dialog",
+    // The enhanced attribute editor: `tab=attribute|text|properties`,
+    // `row=<n>`, `value=`, `style=`, `justify=`, `height=`, `rotation=`,
+    // `width=`, `oblique=`, `boundary=`, `backwards=0|1`, `upside_down=0|1`,
+    // `annotative=0|1`,
+    // `layer=`, `linetype=`, `color=`, `apply`, `ok`, `cancel`, `help`,
+    // `select_block`, `answer=save|discard|stay`, `dismiss`, `edit_value`,
+    // `insert_field`.
+    "attr_editor",
     "field_dialog",
     "attman_dialog",
     "sheet_set",
@@ -489,7 +513,7 @@ impl OpenCADStudio {
         let path = string(req, "path")?;
         // The export is built from the document as a save writes it: the
         // header's save stamps and the current display form of the geometry.
-        let document = self.tabs[self.active_tab].scene.document_for_save();
+        let document = self.tabs[self.active_tab].document_for_save();
         // A template base keeps its tables/styles in the exported file
         // (Catalog §2.1: clone from a .dwt/.dwg template).
         let template_base = match req["template"].as_str().filter(|t| !t.is_empty()) {
@@ -622,10 +646,41 @@ impl OpenCADStudio {
 
         // Optional plot style table: a CTB path or a folder-discovered name.
         let style = req["plot_style"].as_str().filter(|s| !s.is_empty());
+        let external_tables = req
+            .get("plot_style_files")
+            .map(|value| {
+                value
+                    .as_array()
+                    .and_then(|files| {
+                        files
+                            .iter()
+                            .map(|file| file.as_str().map(std::path::PathBuf::from))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .ok_or_else(|| {
+                        failure(
+                            "invalid_value",
+                            "plot_style_files must be an array of file paths",
+                        )
+                    })
+            })
+            .transpose()?;
+        if style.is_some() && external_tables.is_some() {
+            return Err(failure(
+                "invalid_value",
+                "Choose either plot_style or plot_style_files",
+            ));
+        }
+        let drawing_base = crate::io::drawing_dir(&self.tabs[i].scene.document);
         let loaded_style = match style {
-            Some(name) => Some(
+            // An existing file reports its own load error; anything else is
+            // looked up by name in the plot styles folder.
+            Some(name) if std::path::Path::new(name).is_file() => Some(
                 crate::io::plot_style::PlotStyleTable::load(std::path::Path::new(name))
-                    .or_else(|_| crate::io::plot_style::PlotStyleTable::load_named(name))
+                    .map_err(|e| failure("plot_style_invalid", e))?,
+            ),
+            Some(name) => Some(
+                crate::io::plot_style::PlotStyleTable::load_named_at(name, drawing_base)
                     .map_err(|e| failure("plot_style_missing", e))?,
             ),
             None => None,
@@ -650,6 +705,7 @@ impl OpenCADStudio {
             };
         }
         let explicit_scale = req.get("scale").is_some();
+        let explicit_fit = req.get("fit").is_some();
         if let Some(scale) = req["scale"].as_str().filter(|s| !s.is_empty()) {
             request.scale = scale.to_owned();
             request.fit_to_paper = false;
@@ -664,28 +720,51 @@ impl OpenCADStudio {
         if let Some(offset) = req["offset_y"].as_f64() {
             request.offset_y = offset.to_string();
         }
+        if let Some(outlines) = req["text_as_outlines"].as_bool() {
+            request.text_as_outlines = outlines;
+        }
+        if let Some(layer_attrs) = req["layer_attributes"].as_bool() {
+            request.layer_attributes = layer_attrs;
+        }
         if req.get("upside_down").is_some() {
             request.upside_down = req["upside_down"].as_bool().unwrap_or(false);
+        }
+        if let Some(shade) = req["shade"].as_str() {
+            request.shade = crate::io::plot::SHADE_PLOT_MODES
+                .iter()
+                .find(|mode| mode.eq_ignore_ascii_case(shade))
+                .ok_or_else(|| failure("invalid_value", format!("Unknown shade mode '{shade}'")))?
+                .to_string();
         }
         for (key, field) in [
             ("transparency", 0),
             ("lineweights", 1),
             ("merge_lines", 2),
             ("stamp", 3),
+            ("non_scaling_stroke", 4),
+            ("scale_lineweights", 5),
+            ("paperspace_last", 6),
+            ("apply_plot_styles", 7),
         ] {
             if let Some(flag) = req[key].as_bool() {
                 match field {
                     0 => request.transparency = flag,
                     1 => request.lineweights = flag,
                     2 => request.merge_lines = flag,
-                    _ => request.stamp = flag,
+                    3 => request.stamp = flag,
+                    4 => request.non_scaling_stroke = flag,
+                    5 => request.scale_lw = flag,
+                    6 => request.paperspace_last = flag,
+                    _ => request.apply_plot_styles = flag,
                 }
             }
         }
         if let Some(table) = &loaded_style {
             self.active_plot_style = Some(table.clone());
             request.style_name = table.name.clone();
-            request.apply_plot_styles = true;
+            // Selecting a table enables it by default, but an explicit false
+            // still wins so callers can keep the table selected without using it.
+            request.apply_plot_styles = req["apply_plot_styles"].as_bool().unwrap_or(true);
             request.style_missing = false;
         }
         let area_explicit = req.get("area").is_some();
@@ -731,6 +810,9 @@ impl OpenCADStudio {
         let original_style = self.active_plot_style.clone();
         let original_camera = self.tabs[i].scene.camera.borrow().clone();
         let original_camera_generation = self.tabs[i].scene.camera_generation;
+        // A requested table is only a fallback when the request enables it.
+        // Otherwise `page.plot_style = None` would be undone at export time.
+        let export_style = loaded_style.as_ref().filter(|_| request.apply_plot_styles);
 
         let build = |app: &mut Self| -> Result<Vec<PdfPageInput>, String> {
             let mut pages = Vec::with_capacity(targets.len());
@@ -748,6 +830,13 @@ impl OpenCADStudio {
                     if page_dialog.area == "Layout" {
                         page_dialog.area = "Extents".into();
                     }
+                    // Model has no stored page-setup load below. Honor the
+                    // API's documented default rather than a persisted non-fit
+                    // dialog preference when neither scale nor fit was
+                    // requested.
+                    if !explicit_scale && !explicit_fit {
+                        page_dialog.fit_to_paper = true;
+                    }
                 } else if let Some(page_setup) = app.tabs[i].scene.plot_settings_for(name) {
                     // Stored page setup first, then the explicit request
                     // fields on top (a layout plot's behaviour).
@@ -756,8 +845,13 @@ impl OpenCADStudio {
                     app.load_plotsettings_into_dialog(&page_setup);
                     page_dialog = app.plot_dialog.clone();
                     page_dialog.paper_space = true;
+                    // An explicit area brings its window rect (the "Window"
+                    // plot branch reads `page_dialog.window`): a named
+                    // layout's stored setup must not swallow it. Without
+                    // `area` the request's rect is the dialog's leftover.
                     if area_explicit {
                         page_dialog.area = request.area.clone();
+                        page_dialog.window = request.window;
                     }
                     if request.paper_width_mm == 0.0 && !request.paper.is_empty() {
                         page_dialog.paper = request.paper.clone();
@@ -794,17 +888,64 @@ impl OpenCADStudio {
                     if req["merge_lines"].is_boolean() {
                         page_dialog.merge_lines = request.merge_lines;
                     }
+                    if req["text_as_outlines"].is_boolean() {
+                        page_dialog.text_as_outlines = request.text_as_outlines;
+                    }
                     if req["stamp"].is_boolean() {
                         page_dialog.stamp = request.stamp;
+                    }
+                    if req["non_scaling_stroke"].is_boolean() {
+                        page_dialog.non_scaling_stroke = request.non_scaling_stroke;
+                    }
+                    if req["layer_attributes"].is_boolean() {
+                        page_dialog.layer_attributes = request.layer_attributes;
+                    }
+                    if req["scale_lineweights"].is_boolean() {
+                        page_dialog.scale_lw = request.scale_lw;
+                    }
+                    if req["paperspace_last"].is_boolean() {
+                        page_dialog.paperspace_last = request.paperspace_last;
+                    }
+                    if req["apply_plot_styles"].is_boolean() {
+                        page_dialog.apply_plot_styles = request.apply_plot_styles;
+                    }
+                    if req["shade"].is_string() {
+                        page_dialog.shade = request.shade.clone();
                     }
                     // The requested table wins over the layout's own, which
                     // the stored page setup just loaded (or failed to find).
                     if let Some(table) = &loaded_style {
                         app.active_plot_style = Some(table.clone());
                         page_dialog.style_name = table.name.clone();
-                        page_dialog.apply_plot_styles = true;
+                        page_dialog.apply_plot_styles =
+                            req["apply_plot_styles"].as_bool().unwrap_or(true);
                         page_dialog.style_missing = false;
                         page_dialog.style_error = None;
+                    }
+                }
+                if let Some(files) = &external_tables {
+                    app.active_plot_style = None;
+                    if page_dialog.apply_plot_styles && !page_dialog.style_name.is_empty() {
+                        let tab = &app.tabs[i];
+                        let document = &tab.scene.document;
+                        let named = !document.header.plotstyle_mode;
+                        let sha256 = tab
+                            .ifccad_session
+                            .as_ref()
+                            .and_then(|session| {
+                                session.plot_style_source(document, name, &page_dialog.style_name)
+                            })
+                            .and_then(|source| source.sha256.as_deref());
+                        let table = crate::io::plot_style::resolve_external_table(
+                            &page_dialog.style_name,
+                            named,
+                            sha256,
+                            files,
+                        )
+                        .map_err(|error| format!("Layout {name:?}: {error}"))?;
+                        page_dialog.style_missing = false;
+                        page_dialog.style_error = None;
+                        app.active_plot_style = Some(table);
                     }
                 }
                 app.plot_dialog = page_dialog;
@@ -831,6 +972,11 @@ impl OpenCADStudio {
                     _ => None,
                 };
                 let page = page.ok_or_else(|| format!("Layout '{name}' plot area is empty."))?;
+                if !is_svg {
+                    app.validate_geopdf_page(&page)?;
+                }
+                page.validate_plot_styles(export_style)
+                    .map_err(|error| format!("Layout {name:?}: {error}"))?;
                 pages.push(page);
             }
             Ok(pages)
@@ -878,13 +1024,13 @@ impl OpenCADStudio {
                     crate::io::svg_export::export_svg_pages(
                         std::slice::from_ref(page),
                         std::path::Path::new(&file),
-                        loaded_style.as_ref(),
+                        export_style,
                     )
                 } else {
-                    crate::io::pdf_export::export_pdf_pages(
+                    crate::io::pdf_export::export_plot_pdf_pages(
                         std::slice::from_ref(page),
                         std::path::Path::new(&file),
-                        loaded_style.as_ref(),
+                        export_style,
                     )
                 };
                 result.map_err(|e| failure("plot_failed", e))?;
@@ -900,13 +1046,13 @@ impl OpenCADStudio {
             crate::io::svg_export::export_svg_pages(
                 &pages,
                 std::path::Path::new(path),
-                loaded_style.as_ref(),
+                export_style,
             )
         } else {
-            crate::io::pdf_export::export_pdf_pages(
+            crate::io::pdf_export::export_plot_pdf_pages(
                 &pages,
                 std::path::Path::new(path),
-                loaded_style.as_ref(),
+                export_style,
             )
         };
         result.map_err(|e| failure("plot_failed", e))?;
@@ -1180,6 +1326,242 @@ impl OpenCADStudio {
         Ok(Task::batch(tasks))
     }
 
+    pub(super) fn panel_button_action(
+        controls: &[ocs_plugin_api::dialog::DialogControl],
+        control_id: &str,
+    ) -> Option<String> {
+        Self::panel_control(controls, control_id).and_then(|control| match control {
+            ocs_plugin_api::dialog::DialogControl::Button { action, .. } => action.clone(),
+            _ => None,
+        })
+    }
+
+    /// Find one registered panel control by id, descending Row / Column /
+    /// Fields containers exactly like the button-action lookup.
+    pub(super) fn panel_control<'a>(
+        controls: &'a [ocs_plugin_api::dialog::DialogControl],
+        control_id: &str,
+    ) -> Option<&'a ocs_plugin_api::dialog::DialogControl> {
+        for control in controls {
+            match control {
+                ocs_plugin_api::dialog::DialogControl::Row { controls, .. }
+                | ocs_plugin_api::dialog::DialogControl::Column { controls, .. }
+                | ocs_plugin_api::dialog::DialogControl::Fields { controls, .. } => {
+                    if let Some(found) = Self::panel_control(controls, control_id) {
+                        return Some(found);
+                    }
+                }
+                other => {
+                    let id = match other {
+                        ocs_plugin_api::dialog::DialogControl::Button { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Text { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Number { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Checkbox { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Choice { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Color { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::FilePicker { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Fields { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Table { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Label { id, .. }
+                        | ocs_plugin_api::dialog::DialogControl::Svg { id, .. } => id,
+                        _ => continue,
+                    };
+                    if id == control_id {
+                        return Some(other);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Automation: fire ONE panel control's real GUI interaction — the exact
+    /// message the rendered widget would send — so plugin behavior that has
+    /// no declared command (a plain `click` button) and typed control edits
+    /// (checkbox/choice/color drafts) stay driveable non-interactively.
+    /// No document records, edit_revision or undo state is touched here; the
+    /// resulting `PanelAction` remains the plugin's notification.
+    pub(super) fn control_panel_action(&mut self, req: &Value) -> Result<Task<Message>, Value> {
+        let panel_id = req["panel_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| failure("invalid_request", "panel_id is required"))?;
+        let control_id = req["control_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| failure("invalid_request", "control_id is required"))?;
+        let action = req["action"].as_str().unwrap_or("click");
+        let bad_kind = |expected: &str| {
+            failure(
+                "invalid_request",
+                &format!("control {control_id} needs action '{expected}'"),
+            )
+        };
+        let panel = self
+            .plugin_panels
+            .get(panel_id)
+            .ok_or_else(|| failure("panel_not_found", "The requested panel is not registered"))?;
+        let control = Self::panel_control(&panel.def.controls, control_id).ok_or_else(|| {
+            failure(
+                "panel_not_found",
+                "The requested panel control does not exist",
+            )
+        })?;
+        use ocs_plugin_api::dialog::DialogControl;
+        match (control, action) {
+            // A plain (action-less) button: its click is the plugin event
+            // itself — the host's bulk keywords and declared commands run
+            // through panel_button / dispatch instead.
+            (DialogControl::Button { action: None, .. }, "click") => Ok(
+                self.update(Message::PluginPanelButtonClick(
+                    panel_id.to_string(),
+                    control_id.to_string(),
+                    None,
+                )),
+            ),
+            (DialogControl::Button { .. }, "click") => Err(bad_kind(
+                "panel_button (this button declares a command)",
+            )),
+            (DialogControl::Button { .. }, _) => Err(bad_kind("click")),
+            (DialogControl::Checkbox { .. }, "change") => {
+                // The schema contract is the RAW shape (a plain boolean);
+                // the tagged `{"Bool": …}` DialogValue JSON is tolerated.
+                let pick = req["value"].get("Bool").unwrap_or(&req["value"]);
+                let Some(checked) = pick.as_bool() else {
+                    return Err(failure(
+                        "invalid_request",
+                        "checkbox change needs boolean `value`",
+                    ));
+                };
+                Ok(self.update(Message::PluginPanelBoolToggle(
+                    panel_id.to_string(),
+                    control_id.to_string(),
+                    checked,
+                )))
+            }
+            (DialogControl::Choice { options, .. }, "change") => {
+                // RAW: `{index, text?}`; text defaults to options[index],
+                // exactly like the rendered widget's selection. Tagged
+                // `{"Choice": …}` DialogValue JSON is tolerated.
+                let pick = req["value"].get("Choice").unwrap_or(&req["value"]);
+                let Some(index) = pick["index"].as_u64() else {
+                    return Err(failure(
+                        "invalid_request",
+                        "choice change needs {\"index\": <n> (optional \"text\")",
+                    ));
+                };
+                let Ok(index) = usize::try_from(index) else {
+                    return Err(failure("invalid_request", "index out of range"));
+                };
+                let text = match pick["text"].as_str() {
+                    Some(text) => text.to_string(),
+                    None => options.get(index).cloned().unwrap_or_default(),
+                };
+                Ok(self.update(Message::PluginPanelChoiceSelect(
+                    panel_id.to_string(),
+                    control_id.to_string(),
+                    index,
+                    text,
+                )))
+            }
+            (DialogControl::Text { .. } | DialogControl::Number { .. }, "change") => {
+                // RAW: a plain string or finite number (the widget sends
+                // the draft text); tagged `{"Text": …}` / `{"Number": …}`
+                // DialogValue JSON is tolerated.
+                let pick = req["value"]
+                    .get("Text")
+                    .or_else(|| req["value"].get("Number"))
+                    .unwrap_or(&req["value"]);
+                let text = if let Some(text) = pick.as_str() {
+                    text.to_string()
+                } else if let Some(number) = pick.as_f64().filter(|n| n.is_finite()) {
+                    format!("{number}")
+                } else {
+                    return Err(failure(
+                        "invalid_request",
+                        "text/number change needs string or finite number `value`",
+                    ));
+                };
+                Ok(self.update(Message::PluginPanelTextChange(
+                    panel_id.to_string(),
+                    control_id.to_string(),
+                    text,
+                )))
+            }
+            (DialogControl::Color { .. }, "change") => Err(bad_kind(
+                "change (colors flow through the interactive picker; use the plugin's own draft default)",
+            )),
+            _ => Err(bad_kind(action)),
+        }
+    }
+
+    /// Edit a native panel widget only. This does not touch document records,
+    /// entities, edit_revision or undo state; the normal PanelAction remains
+    /// a notification and never acquires HostApi.
+    pub(super) fn control_panel_input(&mut self, req: &Value) -> Result<Task<Message>, Value> {
+        let panel_id = req["panel_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| failure("invalid_request", "panel_id is required"))?;
+        let control_id = req["control_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| failure("invalid_request", "control_id is required"))?;
+        if !self.plugin_panels.contains_key(panel_id) {
+            return Err(failure(
+                "panel_not_found",
+                "The requested panel is not registered",
+            ));
+        }
+        let text = if let Some(text) = req["text"].as_str() {
+            text.to_string()
+        } else if let Some(value) = req["value"].as_f64().filter(|value| value.is_finite()) {
+            value.to_string()
+        } else {
+            return Err(failure(
+                "invalid_request",
+                "Supply exact text or a finite numeric value",
+            ));
+        };
+        Ok(self.update(Message::PluginPanelTextChange(
+            panel_id.to_string(),
+            control_id.to_string(),
+            text,
+        )))
+    }
+
+    /// Activate the declared action of a native panel button through the same
+    /// Message used by the actual widget. Only that declared command runs.
+    pub(super) fn control_panel_button(&mut self, req: &Value) -> Result<Task<Message>, Value> {
+        let panel_id = req["panel_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| failure("invalid_request", "panel_id is required"))?;
+        let control_id = req["control_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| failure("invalid_request", "control_id is required"))?;
+        let panel = self
+            .plugin_panels
+            .get(panel_id)
+            .ok_or_else(|| failure("panel_not_found", "The requested panel is not registered"))?;
+        let action = if control_id == "reset" {
+            "reset".to_string()
+        } else {
+            Self::panel_button_action(&panel.def.controls, control_id).ok_or_else(|| {
+                failure(
+                    "panel_action_not_found",
+                    "The requested panel button has no declared action",
+                )
+            })?
+        };
+        Ok(self.update(Message::PluginPanelButtonClick(
+            panel_id.to_string(),
+            control_id.to_string(),
+            Some(action),
+        )))
+    }
+
     /// Replay pointer events on the drawing canvas in order, as the mouse
     /// sends them: moves (canvas pixels, or a world point projected through
     /// the editing camera), button presses and releases, and wheel steps.
@@ -1416,6 +1798,8 @@ impl OpenCADStudio {
     }
     pub(super) fn control_ui_action(&mut self, req: &Value) -> Result<Task<Message>, Value> {
         let name = string(req, "name")?;
+        // The scale windows set Ctrl/Shift for one click only.
+        let modifiers = (self.ctrl_down, self.shift_down);
         // Without a prompt there is no failed open to retry.
         if name == "recovery_accept" && !self.focus_dialog(crate::app::ModalKind::RecoveryPrompt) {
             return Ok(Task::none());
@@ -1426,6 +1810,7 @@ impl OpenCADStudio {
             name,
             "dialog_ok"
                 | "dialog_answer"
+                | "dialog_page"
                 | "dialog_discard"
                 | "dialog_cancel"
                 | "pdf_dialog_ok"
@@ -1493,6 +1878,10 @@ impl OpenCADStudio {
             }
             // The Plot dialog's Plot / Export button.
             "plot_commit" => Message::PlotDlg(crate::ui::window::plot::PlotDlgMsg::Commit),
+            // The Plugin Manager's Install button for `owner/repo`.
+            "plugin_install" => Message::PluginInstall(string(req, "value")?.to_string()),
+            // The Plugin Manager's search box.
+            "plugin_search" => Message::PluginSearchInput(string(req, "value")?.to_string()),
             // The "changed outside" modal's suggested actions (D6): reload
             // the disk copy, keep the in-memory one and overwrite, save as,
             // or dismiss. Native only — the web build has no such dialog.
@@ -1955,13 +2344,163 @@ impl OpenCADStudio {
                     "objects_on_screen" => Message::BlockDefObjectsOnScreen(on),
                     "create_empty" => Message::BlockDefCreateEmpty,
                     "select_objects" => Message::BlockDefSelectObjects,
+                    "mode" => {
+                        use crate::ui::window::block_definition::BlockObjectMode;
+                        let mode = match v.to_ascii_lowercase().as_str() {
+                            "retain" => BlockObjectMode::Retain,
+                            "convert" => BlockObjectMode::Convert,
+                            "delete" => BlockObjectMode::Delete,
+                            _ => {
+                                return Err(failure(
+                                    "invalid_value",
+                                    "mode is retain, convert or delete",
+                                ))
+                            }
+                        };
+                        Message::BlockDefObjectMode(mode)
+                    }
+                    "annotative" => Message::BlockDefAnnotative(on),
+                    "match_orientation" => Message::BlockDefMatchOrientation(on),
+                    "scale_uniformly" => Message::BlockDefScaleUniformly(on),
+                    "allow_exploding" => Message::BlockDefAllowExploding(on),
+                    "unit" => {
+                        let unit = v
+                            .trim()
+                            .parse::<i16>()
+                            .or_else(|_| match v.to_ascii_lowercase().as_str() {
+                                "inch" | "inches" => Ok(1),
+                                "foot" | "feet" => Ok(2),
+                                "mm" => Ok(4),
+                                "cm" => Ok(5),
+                                "m" | "meter" | "meters" => Ok(6),
+                                _ => Err(()),
+                            })
+                            .map_err(|_| {
+                                failure("invalid_value", "unit is an insertion unit code or name")
+                            })?;
+                        Message::BlockDefUnit(unit)
+                    }
+                    "description" => Message::BlockDefDescription(v.to_string()),
+                    "hyperlink" => Message::BlockDefHyperlink,
                     _ => return Err(failure("invalid_value", "Unknown block definition field")),
+                }
+            }
+            "wblock_dialog" => {
+                if self.wblock.is_none() {
+                    return Err(failure("no_dialog", "The Write Block dialog is not open"));
+                }
+                let value = string(req, "value")?;
+                let (key, v) = value.split_once('=').unwrap_or((value, ""));
+                use crate::ui::window::wblock::{WblockObjectMode, WblockSourceMode};
+                match key {
+                    "source" => {
+                        let mode = match v.to_ascii_lowercase().as_str() {
+                            "block" => WblockSourceMode::Block,
+                            "entire" | "drawing" => WblockSourceMode::EntireDrawing,
+                            "objects" | "object" => WblockSourceMode::Objects,
+                            _ => {
+                                return Err(failure(
+                                    "invalid_value",
+                                    "source is block, entire or objects",
+                                ))
+                            }
+                        };
+                        Message::WblockSourceMode(mode)
+                    }
+                    "block" => Message::WblockBlockSelect(v.to_string()),
+                    "base_x" => Message::WblockBaseX(v.to_string()),
+                    "base_y" => Message::WblockBaseY(v.to_string()),
+                    "base_z" => Message::WblockBaseZ(v.to_string()),
+                    "object_mode" => {
+                        let mode = match v.to_ascii_lowercase().as_str() {
+                            "retain" => WblockObjectMode::Retain,
+                            "convert" => WblockObjectMode::Convert,
+                            "delete" => WblockObjectMode::Delete,
+                            _ => {
+                                return Err(failure(
+                                    "invalid_value",
+                                    "object_mode is retain, convert or delete",
+                                ))
+                            }
+                        };
+                        Message::WblockObjectMode(mode)
+                    }
+                    "file" => Message::WblockFilePath(v.to_string()),
+                    "unit" => {
+                        let unit = v
+                            .trim()
+                            .parse::<i16>()
+                            .or_else(|_| match v.to_ascii_lowercase().as_str() {
+                                "inch" | "inches" => Ok(1),
+                                "foot" | "feet" => Ok(2),
+                                "mm" => Ok(4),
+                                "cm" => Ok(5),
+                                "m" | "meter" | "meters" => Ok(6),
+                                _ => Err(()),
+                            })
+                            .map_err(|_| {
+                                failure("invalid_value", "unit is an insertion unit code or name")
+                            })?;
+                        Message::WblockUnit(unit)
+                    }
+                    _ => return Err(failure("invalid_value", "Unknown write block dialog field")),
                 }
             }
             // One field of the open attribute definition dialog: `tag=…`,
             // `prompt=…`, `default=…`, `justify=MC`, `style=…`, `height=…`,
             // `rotation=…`, `width=…`, `on_screen=0|1`, `x=…` / `y=…` / `z=…`,
             // `mode=<bit>:0|1`, `annotative=0|1`, `align_below=0|1`, `edit_value`, `dismiss`.
+            "attr_editor" if self.attr_editor_session.is_some() => {
+                use crate::ui::window::attribute_editor::{AttrAnswer, AttrTab};
+                let value = string(req, "value")?;
+                let (key, v) = value.split_once('=').unwrap_or((value, ""));
+                let idx = self.attr_editor_selected;
+                match key {
+                    "tab" => Message::AttrEditorTab(match v {
+                        "text" => AttrTab::TextOptions,
+                        "properties" => AttrTab::Properties,
+                        _ => AttrTab::Attribute,
+                    }),
+                    "row" => Message::AttrEditorSelect(
+                        v.parse::<usize>()
+                            .map_err(|_| failure("invalid_value", "row=<n>"))?,
+                    ),
+                    "value" => Message::AttrEditorInput {
+                        idx,
+                        value: v.into(),
+                    },
+                    "style" => Message::AttrEditorTextStyle(v.into()),
+                    "justify" => Message::AttrEditorJustify(v.into()),
+                    "height" => Message::AttrEditorHeight(v.into()),
+                    "rotation" => Message::AttrEditorRotation(v.into()),
+                    "width" => Message::AttrEditorWidth(v.into()),
+                    "oblique" => Message::AttrEditorOblique(v.into()),
+                    "boundary" => Message::AttrEditorBoundary(v.into()),
+                    "backwards" => Message::AttrEditorBackwards(v == "1"),
+                    "upside_down" => Message::AttrEditorUpsideDown(v == "1"),
+                    "annotative" => Message::AttrEditorAnnotative(v == "1"),
+                    "layer" => Message::AttrEditorLayer(v.into()),
+                    "linetype" => Message::AttrEditorLinetype(v.into()),
+                    "color" => Message::AttrEditorColor(v.into()),
+                    "apply" => Message::AttrEditorApply,
+                    "ok" => Message::AttrEditorOk,
+                    "cancel" => Message::AttrEditorCancel,
+                    "help" => Message::AttrEditorHelp,
+                    "select_block" => Message::AttrEditorSelectBlock,
+                    "answer" => Message::AttrEditorAnswer(match v {
+                        "save" => AttrAnswer::Save,
+                        "discard" => AttrAnswer::Discard,
+                        _ => AttrAnswer::Stay,
+                    }),
+                    "dismiss" => Message::AttrEditorDismissError,
+                    "edit_value" => Message::AttrEditorEditValue,
+                    "insert_field" => Message::AttrEditorInsertField,
+                    _ => return Err(failure("invalid_value", "Unknown attribute editor field")),
+                }
+            }
+            "attr_editor" => {
+                return Err(failure("no_dialog", "The attribute editor is not open"));
+            }
             "attdef_dialog" => {
                 use crate::ui::window::attdef_dialog::{AttdefDialogMsg as M, JustifyChoice};
                 let value = string(req, "value")?;
@@ -2541,6 +3080,75 @@ impl OpenCADStudio {
                     Message::Spell(message)
                 }
             }
+            // The Find and Replace window, one step per call: "search=<text>",
+            // "replace=<text>", "scope=drawing|space|selection", "select",
+            // "list=0|1", "more=0|1", "option=<name>,0|1" (match_case,
+            // whole_words, wildcards, xrefs, blocks, ignore_hidden,
+            // diacritics, half_full, attributes, dimensions, texts, tables,
+            // link_texts, links), "find", "replace_one", "replace_all",
+            // "row=<n>", "zoom", "select_row", "select_all", "ok", "help",
+            // "answer=keep|unlock|skip_locked|all_blocks|this_block|
+            // skip_block|this_xref|all_xrefs|skip_xref|cancel", "done", or
+            // "ribbon=<text>" (the ribbon's Find text box).
+            "find_replace_dialog" => {
+                use crate::ui::window::find_replace::{FindAnswer as A, FindMsg as F, FindOpt, FindScope};
+                // "ribbon=<text>": the ribbon's Find text box, which opens
+                // the window itself.
+                if let Some(text) = string(req, "value")?.strip_prefix("ribbon=") {
+                    self.ribbon.text_find = text.to_string();
+                    return Ok(iced::Task::done(Message::RibbonTextFindSubmit));
+                }
+                if !self.focus_dialog(crate::app::ModalKind::FindReplace) {
+                    return Err(failure("no_dialog", "The Find and Replace window is not open"));
+                }
+                let spec = string(req, "value")?;
+                let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
+                let on = value != "0";
+                let message = match key {
+                    "search" => F::Search(value.to_string()),
+                    "replace" => F::Replacement(value.to_string()),
+                    "scope" => F::Scope(match value {
+                        "space" => FindScope::Space,
+                        "selection" => FindScope::Selection,
+                        _ => FindScope::Drawing,
+                    }),
+                    "select" => F::SelectObjects,
+                    "list" => F::ListResults(on),
+                    "more" => F::MoreOptions(on),
+                    "option" => {
+                        let (name, state) = value.split_once(',').unwrap_or((value, "1"));
+                        let opt = FindOpt::ALL
+                            .into_iter()
+                            .find(|o| o.key() == name)
+                            .ok_or_else(|| failure("invalid_value", spec))?;
+                        F::Option(opt, state != "0")
+                    }
+                    "find" => F::Find,
+                    "replace_one" => F::Replace,
+                    "replace_all" => F::ReplaceAll,
+                    "row" => F::Row(value.parse().map_err(|_| failure("invalid_value", spec))?),
+                    "zoom" => F::ZoomToResult,
+                    "select_row" => F::SelectHighlighted,
+                    "select_all" => F::SelectAll,
+                    "ok" => F::Dismiss,
+                    "help" => F::Help,
+                    "done" => F::Done,
+                    "answer" => F::Answer(match value {
+                        "keep" => A::KeepLocked,
+                        "unlock" => A::Unlock,
+                        "skip_locked" => A::SkipLocked,
+                        "all_blocks" => A::AllBlocks,
+                        "this_block" => A::ThisBlock,
+                        "skip_block" => A::SkipBlock,
+                        "this_xref" => A::ThisXref,
+                        "all_xrefs" => A::AllXrefs,
+                        "skip_xref" => A::SkipXref,
+                        _ => A::Cancel,
+                    }),
+                    _ => return Err(failure("invalid_value", spec)),
+                };
+                Message::Find(message)
+            }
             // The Inspection Dimension window, one field per call:
             // "shape=round|angular|none", "label_on=0|1", "label=<text>",
             // "rate_on=0|1", "rate=<text>", "select", "remove", "ok" or
@@ -2700,6 +3308,785 @@ impl OpenCADStudio {
                             ))
                         }
                     })
+                }
+            }
+            // The Multileader Style window, one field per call. Manager:
+            // "select=<style>", "filter=all|used", "set_current", "new",
+            // "modify", "delete", "delete_yes", "delete_no", "help", "close".
+            // New: "name=<text>", "start=<style>", "annotative=0|1",
+            // "continue", "create_cancel", "notice_close". Modify:
+            // "tab=0|1|2", "value=<field>:<text>" (arrowhead_size, break_gap,
+            // max_points, landing_distance, scale_factor, text_height,
+            // landing_gap, block_scale, line_color, text_color, block_color),
+            // "toggle=<field>" (enable_landing, enable_dogleg, annotative,
+            // text_frame, text_always_left, extend_leader),
+            // "set=<field>:<code>" (path_type, content_type, text_angle_type,
+            // text_attachment_direction, text_*_attachment,
+            // block_content_connection, first_seg_angle, second_seg_angle),
+            // "handle=<field>:<name|other>" (line_type_handle,
+            // arrowhead_handle, text_style_handle, block_content_handle),
+            // "lineweight=<1/100 mm|-1|-2|-3>", "constraint=<key>:0|1",
+            // "scale_layout=0|1", "color_list=<field>" (line_color,
+            // text_color, block_color, line_type, line_weight),
+            // "pick=<name>", "pick_ok", "pick_cancel", "pick_load",
+            // "load_file", "load_path=<.lin path>", "load_toggle=<linetype>",
+            // "load_ok", "load_cancel",
+            // "reload=this|all|skip|skip_rest|cancel",
+            // "default_text",
+            // "text_styles", "ok", "cancel".
+            "mleader_style_dialog" => {
+                if !self.focus_dialog(crate::app::ModalKind::MLeaderStyle) {
+                    return Err(failure(
+                        "no_dialog",
+                        "The Multileader Style window is not open",
+                    ));
+                }
+                use crate::ui::style::mleaderstyle::MlsMsg as M;
+                let spec = string(req, "value")?;
+                let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
+                let (field, arg) = value.split_once(':').unwrap_or((value, ""));
+                let known = |names: &[&'static str]| -> Result<&'static str, Value> {
+                    names
+                        .iter()
+                        .find(|name| **name == field)
+                        .copied()
+                        .ok_or_else(|| failure("invalid_value", "Unknown Multileader Style field"))
+                };
+                let dlg = Message::MLeaderStyleDlg;
+                match key {
+                    "select" => dlg(M::Select(value.to_string())),
+                    "filter" => dlg(M::ListFilter(value == "used")),
+                    "set_current" => dlg(M::SetCurrent),
+                    "new" => dlg(M::New),
+                    "modify" => dlg(M::Modify),
+                    "delete" => dlg(M::Delete),
+                    "delete_yes" => dlg(M::DeleteAnswer(true)),
+                    "delete_no" => dlg(M::DeleteAnswer(false)),
+                    "help" => dlg(M::Help),
+                    "close" => Message::CloseModal,
+                    "name" => dlg(M::CreateName(value.to_string())),
+                    "start" => dlg(M::CreateStart(value.to_string())),
+                    "annotative" => dlg(M::CreateAnnotative(value == "1")),
+                    "continue" => dlg(M::CreateContinue),
+                    "create_cancel" => dlg(M::CreateCancel),
+                    "notice_close" => dlg(M::NoticeClose),
+                    "tab" => dlg(M::Tab(value.parse().unwrap_or(0))),
+                    "value" => Message::MLeaderStyleEdit {
+                        field: known(&[
+                            "arrowhead_size",
+                            "break_gap",
+                            "max_points",
+                            "landing_distance",
+                            "scale_factor",
+                            "text_height",
+                            "landing_gap",
+                            "block_scale",
+                            "line_color",
+                            "text_color",
+                            "block_color",
+                        ])?,
+                        value: arg.to_string(),
+                    },
+                    "toggle" => Message::MLeaderStyleToggle(known(&[
+                        "enable_landing",
+                        "enable_dogleg",
+                        "annotative",
+                        "text_frame",
+                        "text_always_left",
+                        "extend_leader",
+                    ])?),
+                    "set" => Message::MLeaderStyleSetEnum {
+                        field: known(&[
+                            "path_type",
+                            "content_type",
+                            "text_angle_type",
+                            "text_attachment_direction",
+                            "text_left_attachment",
+                            "text_right_attachment",
+                            "text_top_attachment",
+                            "text_bottom_attachment",
+                            "block_content_connection",
+                            "first_seg_angle",
+                            "second_seg_angle",
+                        ])?,
+                        value: arg.to_string(),
+                    },
+                    "handle" => Message::MLeaderStyleSetHandle {
+                        field: known(&[
+                            "line_type_handle",
+                            "arrowhead_handle",
+                            "text_style_handle",
+                            "block_content_handle",
+                        ])?,
+                        value: if arg == "other" {
+                            crate::ui::style::mleaderstyle::OTHER.to_string()
+                        } else {
+                            arg.to_string()
+                        },
+                    },
+                    "lineweight" => Message::MLeaderStyleLineWeightChanged(
+                        document::types::LineWeight::from_value(value.parse().unwrap_or(-2)),
+                    ),
+                    "constraint" => dlg(M::Constraint(
+                        known(&["max_points", "first_angle", "second_angle"])?,
+                        arg == "1",
+                    )),
+                    "scale_layout" => dlg(M::ScaleToLayout(value == "1")),
+                    "color_list" => Message::MLeaderColorMore(known(&[
+                        "line_color",
+                        "text_color",
+                        "block_color",
+                        "line_type",
+                        "line_weight",
+                    ])?),
+                    "pick" => dlg(M::PickChoice(value.to_string())),
+                    "pick_ok" => dlg(M::PickOk),
+                    "pick_cancel" => dlg(M::PickCancel),
+                    "pick_load" => dlg(M::PickLoad),
+                    "load_file" => dlg(M::LoadFile),
+                    // The file Load Linetypes' File… would pick, by path.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    "load_path" => dlg(M::LoadFileChosen(Some(
+                        crate::io::PickedLinetypeFile::read(std::path::Path::new(value))
+                            .map_err(|error| failure("invalid_value", error.to_string()))?,
+                    ))),
+                    "load_toggle" => dlg(M::LoadToggle(value.to_string())),
+                    "load_ok" => dlg(M::LoadOk),
+                    "load_cancel" => dlg(M::LoadCancel),
+                    "reload" => {
+                        use crate::ui::style::mleaderstyle::Reload;
+                        dlg(M::ReloadAnswer(match value {
+                            "this" => Reload::This,
+                            "all" => Reload::All,
+                            "skip" => Reload::Skip,
+                            "skip_rest" => Reload::SkipRest,
+                            "cancel" => Reload::Cancel,
+                            _ => {
+                                return Err(failure(
+                                    "invalid_value",
+                                    "reload is this, all, skip, skip_rest or cancel",
+                                ))
+                            }
+                        }))
+                    }
+                    "default_text" => dlg(M::DefaultText),
+                    "text_styles" => dlg(M::TextStyles),
+                    "ok" => dlg(M::Ok),
+                    "cancel" => dlg(M::Cancel),
+                    _ => return Err(failure("invalid_value", "Unknown Multileader Style field")),
+                }
+            }
+            // The Dimension Style window, one field per call. Manager:
+            // "select=<style>", "overrides", "filter=all|used",
+            // "hide_xrefs=0|1", "context=<style>", "rename=<style>",
+            // "rename_to=<text>", "rename_ok", "set_current", "new",
+            // "modify", "override", "compare", "delete=<style>",
+            // "delete_yes", "delete_no", "save_overrides", "discard_yes",
+            // "discard_no", "help", "close" ("overrides" also names the
+            // overrides entry in context/rename/delete). New: "name=<text>",
+            // "start=<style>", "annotative=0|1", "use_for=0..6", "continue",
+            // "create_cancel", "notice_close". Settings: "tab=0..6",
+            // "text=<field>:<value>", "set=<field>:<code>",
+            // "toggle=<field>:0|1", "color=<field>:<aci|bylayer|byblock>",
+            // "color_more=<field>", "list=<field>",
+            // "arrow=<0|1|2>:<name|other>", "linetype=<field>:<name|other>",
+            // "lineweight=<field>:<1/100 mm|-1|-2|-3>", "pick=<name>",
+            // "pick_ok", "pick_cancel", "pick_load", "load_file",
+            // "load_path=<.lin path>", "load_toggle=<linetype>", "load_ok",
+            // "load_cancel", "reload=this|all|skip|skip_rest|cancel",
+            // "text_styles", "ok", "cancel". Compare:
+            // "first=<style>", "second=<style|none>", "copy", "compare_close".
+            // The annotation scale question: "pick=<scale>", "dont_ask=0|1",
+            // "ok".
+            "anno_scale_prompt" => {
+                use crate::ui::window::anno_scale_prompt::AnnoScaleMsg as A;
+                if !self.focus_dialog(crate::app::ModalKind::AnnotationScalePrompt) {
+                    return Err(failure(
+                        "no_dialog",
+                        "The annotation scale question is not open",
+                    ));
+                }
+                let spec = string(req, "value")?;
+                let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
+                Message::AnnoScalePrompt(match key {
+                    "pick" => A::Pick(value.to_string()),
+                    "dont_ask" => A::DontAsk(value == "1"),
+                    "ok" => A::Ok,
+                    _ => return Err(failure("invalid_value", spec)),
+                })
+            }
+            // A window of the Text Editor tab, one step per call:
+            // "first=<n>", "hanging=<n>", "right=<n>", "tab=<kind>:<n>"
+            // (left, center, right, decimal), "align=<l|c|r|j|d>",
+            // "before=<n>", "after=<n>", "line=<exactly|atleast|multiple>:<n>",
+            // "columns=<auto|manual|static|none>", "number=<n>",
+            // "height=<n>", "width=<n>", "gutter=<n>", "mask=0|1",
+            // "factor=<n>", "background=0|1", "color=<1..7>", "find=<text>",
+            // "replace=<text>", "match_case=0|1", "whole=0|1", "wild=0|1",
+            // "diacritics=0|1", "half_full=0|1", "notice_ok", "next",
+            // "replace_one", "replace_all", "ok", "cancel".
+            // Character set "charset=<code>"; style question "style_always=0|1",
+            // "style_yes", "style_no"; lists question "lists_always=0|1",
+            // "lists_continue"; dictionaries "dict_language=<tag>",
+            // "dict_source=<n>|none", "dict_word=<text>", "dict_add",
+            // "dict_select=<n>", "dict_delete", "dict_manage=0|1",
+            // "dict_file=<path>" (adds a file), "dict_new=<path>",
+            // "dict_remove"; spelling "spell_option=<capitalized|mixed|upper|
+            // numbers|punctuation>:0|1"; "highlight=<r>,<g>,<b>",
+            // "highlight_theme"; stack "stack_upper=<text>",
+            // "stack_lower=<text>", "stack_style=h|d|t|dec",
+            // "stack_position=top|center|bottom", "stack_size=<n>%",
+            // "stack_defaults=save|restore", "autostack_open";
+            // AutoStack "auto_enabled=0|1", "auto_diagonal=0|1",
+            // "auto_trim=0|1", "auto_back". "import=<path>" puts a .txt or
+            // .rtf file in at the caret and "select=<from>,<to>" makes a
+            // pointer selection (Match takes it); no window is needed for
+            // either.
+            "mtext_dialog" => {
+                use crate::ui::window::mtext_dialogs::{
+                    Align, ColumnKind, LineMode, MTextDialogMsg as D, TabKind,
+                };
+                use crate::ui::window::mtext_tool_dialogs::{StackPosition, StackStyle};
+                let spec = string(req, "value")?;
+                if let Some(path) = spec.strip_prefix("import=") {
+                    if self.mtext_editor.is_none() {
+                        return Err(failure("no_editor", "No multiline text is edited"));
+                    }
+                    Message::MTextImport(path.to_string())
+                } else if let Some(range) = spec.strip_prefix("select=") {
+                    if self.mtext_editor.is_none() {
+                        return Err(failure("no_editor", "No multiline text is edited"));
+                    }
+                    let (from, to) = range
+                        .split_once(',')
+                        .and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)))
+                        .ok_or_else(|| failure("invalid_value", spec))?;
+                    let _ = self.update(Message::MTextSelStart(from));
+                    let _ = self.update(Message::MTextSelTo(to));
+                    Message::MTextSelEnd
+                } else {
+                if !self.focus_dialog(crate::app::ModalKind::MTextDialog) {
+                    return Err(failure("no_dialog", "No Text Editor window is open"));
+                }
+                let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
+                let on = value == "1";
+                let invalid = || failure("invalid_value", spec);
+                let step = |app: &mut Self, message: D| {
+                    let _ = app.update(Message::MTextDialog(message));
+                };
+                match key {
+                    "first" => Message::MTextDialog(D::FirstLine(value.into())),
+                    "hanging" => Message::MTextDialog(D::Hanging(value.into())),
+                    "right" => Message::MTextDialog(D::Right(value.into())),
+                    "tab" => {
+                        let (kind, position) = value.split_once(':').ok_or_else(invalid)?;
+                        step(
+                            self,
+                            D::TabKind(match kind {
+                                "center" => TabKind::Center,
+                                "right" => TabKind::Right,
+                                "decimal" => TabKind::Decimal,
+                                _ => TabKind::Left,
+                            }),
+                        );
+                        step(self, D::TabPosition(position.into()));
+                        Message::MTextDialog(D::TabAdd)
+                    }
+                    "align" => {
+                        step(self, D::AlignOn(true));
+                        Message::MTextDialog(D::Align(match value {
+                            "c" => Align::Center,
+                            "r" => Align::Right,
+                            "j" => Align::Justified,
+                            "d" => Align::Distributed,
+                            _ => Align::Left,
+                        }))
+                    }
+                    "before" | "after" => {
+                        step(self, D::SpacingOn(true));
+                        Message::MTextDialog(if key == "before" {
+                            D::Before(value.into())
+                        } else {
+                            D::After(value.into())
+                        })
+                    }
+                    "line" => {
+                        let (mode, at) = value.split_once(':').ok_or_else(invalid)?;
+                        step(self, D::LineOn(true));
+                        step(
+                            self,
+                            D::LineMode(match mode {
+                                "exactly" => LineMode::Exactly,
+                                "atleast" => LineMode::AtLeast,
+                                _ => LineMode::Multiple,
+                            }),
+                        );
+                        Message::MTextDialog(D::LineAt(at.into()))
+                    }
+                    "columns" => Message::MTextDialog(D::ColumnKind(match value {
+                        "auto" => ColumnKind::DynamicAuto,
+                        "manual" => ColumnKind::DynamicManual,
+                        "static" => ColumnKind::Static,
+                        _ => ColumnKind::None,
+                    })),
+                    "number" => Message::MTextDialog(D::ColumnNumber(value.into())),
+                    "height" => Message::MTextDialog(D::ColumnHeight(value.into())),
+                    "width" => Message::MTextDialog(D::ColumnWidth(value.into())),
+                    "gutter" => Message::MTextDialog(D::ColumnGutter(value.into())),
+                    "mask" => Message::MTextDialog(D::MaskOn(on)),
+                    "factor" => Message::MTextDialog(D::MaskFactor(value.into())),
+                    "background" => Message::MTextDialog(D::MaskBackground(on)),
+                    "color" => Message::MTextDialog(D::MaskColor(document::types::Color::Index(
+                        value.parse().map_err(|_| invalid())?,
+                    ))),
+                    "find" => Message::MTextDialog(D::Find(value.into())),
+                    "replace" => Message::MTextDialog(D::Replace(value.into())),
+                    "match_case" => Message::MTextDialog(D::MatchCase(on)),
+                    "whole" => Message::MTextDialog(D::WholeWords(on)),
+                    "wild" => Message::MTextDialog(D::Wildcards(on)),
+                    "diacritics" => Message::MTextDialog(D::Diacritics(on)),
+                    "half_full" => Message::MTextDialog(D::HalfFull(on)),
+                    "notice_ok" => Message::MTextDialog(D::DismissNotice),
+                    "next" => Message::MTextDialog(D::FindNext),
+                    "replace_one" => Message::MTextDialog(D::ReplaceOne),
+                    "replace_all" => Message::MTextDialog(D::ReplaceAll),
+                    "charset" => Message::MTextDialog(D::Charset(
+                        value.parse().map_err(|_| invalid())?,
+                    )),
+                    "style_always" => Message::MTextDialog(D::StyleAlways(on)),
+                    "style_yes" => Message::MTextDialog(D::StyleYes),
+                    "style_no" => Message::MTextDialog(D::StyleNo),
+                    "lists_always" => Message::MTextDialog(D::ListsAlways(on)),
+                    "lists_continue" => Message::MTextDialog(D::ListsContinue),
+                    "dict_language" => Message::MTextDialog(D::DictLanguage(value.into())),
+                    "dict_source" => Message::MTextDialog(D::DictSource(value.parse().ok())),
+                    "dict_word" => Message::MTextDialog(D::DictWord(value.into())),
+                    "dict_add" => Message::MTextDialog(D::DictAdd),
+                    "dict_select" => Message::MTextDialog(D::DictSelect(
+                        value.parse().map_err(|_| invalid())?,
+                    )),
+                    "dict_delete" => Message::MTextDialog(D::DictDelete),
+                    "dict_manage" => Message::MTextDialog(D::DictManage(on)),
+                    "dict_file" => Message::MTextDialog(D::DictFilePicked(value.into(), false)),
+                    "dict_new" => Message::MTextDialog(D::DictFilePicked(value.into(), true)),
+                    "dict_remove" => Message::MTextDialog(D::DictRemoveFile),
+                    "dict_manage_select" => Message::MTextDialog(D::DictManageSelect(
+                        value.parse().map_err(|_| invalid())?,
+                    )),
+                    "spell_option" => {
+                        use crate::ui::window::spell_dialog::SpellSetting as S;
+                        let (name, state) = value.split_once(':').ok_or_else(invalid)?;
+                        let setting = match name {
+                            "capitalized" => S::IgnoreCapitalized,
+                            "mixed" => S::IgnoreMixed,
+                            "upper" => S::IgnoreUpper,
+                            "numbers" => S::IgnoreNumbers,
+                            "punctuation" => S::IgnorePunctuation,
+                            _ => return Err(invalid()),
+                        };
+                        Message::MTextDialog(D::SpellOption(setting, state == "1"))
+                    }
+                    "highlight" => {
+                        let parts: Vec<&str> = value.split(',').collect();
+                        let [r, g, b] = parts[..] else {
+                            return Err(invalid());
+                        };
+                        step(self, D::HighlightR(r.into()));
+                        step(self, D::HighlightG(g.into()));
+                        Message::MTextDialog(D::HighlightB(b.into()))
+                    }
+                    "highlight_theme" => Message::MTextDialog(D::HighlightTheme),
+                    "stack_upper" => Message::MTextDialog(D::StackUpper(value.into())),
+                    "stack_lower" => Message::MTextDialog(D::StackLower(value.into())),
+                    "stack_style" => Message::MTextDialog(D::StackStyleSet(match value {
+                        "d" => StackStyle::Diagonal,
+                        "t" => StackStyle::Tolerance,
+                        "dec" => StackStyle::Decimal,
+                        _ => StackStyle::Horizontal,
+                    })),
+                    "stack_position" => Message::MTextDialog(D::StackPositionSet(match value {
+                        "top" => StackPosition::Top,
+                        "bottom" => StackPosition::Bottom,
+                        _ => StackPosition::Center,
+                    })),
+                    "stack_size" => Message::MTextDialog(D::StackSize(value.into())),
+                    "stack_defaults" => Message::MTextDialog(D::StackDefaults(value == "save")),
+                    "autostack_open" => Message::MTextDialog(D::AutoStackOpen),
+                    "auto_enabled" => Message::MTextDialog(D::AutoEnabled(on)),
+                    "auto_diagonal" => Message::MTextDialog(D::AutoDiagonal(on)),
+                    "auto_trim" => Message::MTextDialog(D::AutoTrim(on)),
+                    "auto_back" => Message::MTextDialog(D::AutoBack),
+                    "ok" => Message::MTextDialog(D::Ok),
+                    "cancel" => Message::CloseModal,
+                    _ => return Err(invalid()),
+                }
+                }
+            }
+            // The Text Style window, one step per call: "select=<name>",
+            // "context=<name>" (right click),
+            // "in_use=0|1", "set_current", "new", "name=<text>", "new_ok",
+            // "new_cancel", "notice_close", "delete", "delete_yes",
+            // "delete_no", "modified_yes", "modified_no", "rename=<old>:<new>",
+            // "font=<SHX file or TrueType family>", "big_font=<SHX file>",
+            // "toggle=backward|upside_down|vertical|annotative|orientation|
+            // use_big_font", "height|width|oblique=<text>", "apply" or
+            // "close".
+            "text_style_dialog" => {
+                use crate::ui::font_picker::{FontChoice, FontPickerEvent as F};
+                use crate::ui::style::textstyle::CardMsg as C;
+                if !self.focus_dialog(crate::app::ModalKind::TextStyle) {
+                    return Err(failure("no_dialog", "The Text Style window is not open"));
+                }
+                let spec = string(req, "value")?;
+                let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
+                const TOGGLES: &[&str] = &[
+                    "backward",
+                    "upside_down",
+                    "vertical",
+                    "annotative",
+                    "orientation",
+                    "use_big_font",
+                ];
+                match key {
+                    "select" => Message::TextStyleDialogSelect(value.to_string()),
+                    "context" => Message::TextStyleContext(value.to_string()),
+                    "in_use" => Message::TextStyleInUseFilter(value == "1"),
+                    "set_current" => Message::TextStyleDialogSetCurrent,
+                    "new" => Message::TextStyleDialogNew,
+                    "name" => Message::TextStyleCard(C::NewName(value.to_string())),
+                    "new_ok" => Message::TextStyleCard(C::NewOk),
+                    "new_cancel" => Message::TextStyleCard(C::NewCancel),
+                    "notice_close" => Message::TextStyleCard(C::NoticeClose),
+                    "delete" => Message::TextStyleDialogDelete,
+                    "delete_yes" => Message::TextStyleCard(C::DeleteAnswer(true)),
+                    "delete_no" => Message::TextStyleCard(C::DeleteAnswer(false)),
+                    "modified_yes" => Message::TextStyleCard(C::ModifiedAnswer(true)),
+                    "modified_no" => Message::TextStyleCard(C::ModifiedAnswer(false)),
+                    "rename" => {
+                        let (old, new) = value
+                            .split_once(':')
+                            .ok_or_else(|| failure("invalid_value", spec))?;
+                        let _ = self.update(Message::StyleRenameStart(
+                            crate::app::StyleKind::Text,
+                            old.to_string(),
+                        ));
+                        if self.style_rename.is_some() {
+                            let _ = self.update(Message::StyleRenameEdit(new.to_string()));
+                            Message::StyleRenameCommit(crate::app::StyleKind::Text)
+                        } else {
+                            Message::TextStyleDialogSelect(old.to_string())
+                        }
+                    }
+                    "font" => Message::TextStyleFont(F::Pick(FontChoice::of_name(value))),
+                    "big_font" => Message::TextStyleBigFont(F::Pick(FontChoice::Stroke(
+                        value.to_string(),
+                    ))),
+                    "toggle" => match TOGGLES.iter().find(|name| **name == value) {
+                        Some(name) => Message::TextStyleToggle(name),
+                        None => return Err(failure("invalid_value", spec)),
+                    },
+                    "height" | "width" | "oblique" => Message::TextStyleEdit {
+                        field: match key {
+                            "height" => "height",
+                            "width" => "width",
+                            _ => "oblique",
+                        },
+                        value: value.to_string(),
+                    },
+                    "apply" => Message::TextStyleApply,
+                    "close" => Message::CloseModal,
+                    _ => return Err(failure("invalid_value", spec)),
+                }
+            }
+            "dimstyle_dialog" => {
+                if !self.focus_dialog(crate::app::ModalKind::DimStyle) {
+                    return Err(failure(
+                        "no_dialog",
+                        "The Dimension Style window is not open",
+                    ));
+                }
+                use crate::ui::style::dimstyle::{DsMsg as M, OTHER, OVERRIDES};
+                let spec = string(req, "value")?;
+                let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
+                let (field, arg) = value.split_once(':').unwrap_or((value, ""));
+                // The fields of the settings face, as the window names them.
+                const FIELDS: &[&str] = &[
+                    "dimdle",
+                    "dimdli",
+                    "dimexe",
+                    "dimexo",
+                    "dimfxl",
+                    "dimasz",
+                    "dimcen",
+                    "dimbreak",
+                    "dimjogang",
+                    "dimjag",
+                    "dimtxt",
+                    "dimtfac",
+                    "dimgap",
+                    "dimscale",
+                    "dimrnd",
+                    "prefix",
+                    "suffix",
+                    "dimlfac",
+                    "dimmzf",
+                    "dimmzs",
+                    "dimaltf",
+                    "dimaltrnd",
+                    "alt_prefix",
+                    "alt_suffix",
+                    "dimaltmzf",
+                    "dimaltmzs",
+                    "dimtp",
+                    "dimtm",
+                    "dimtxsty",
+                    "center",
+                    "dimarcsym",
+                    "dimtad",
+                    "dimjust",
+                    "dimtxtdirection",
+                    "text_align",
+                    "fit",
+                    "dimtmove",
+                    "scale_mode",
+                    "dimlunit",
+                    "dimdec",
+                    "dimfrac",
+                    "dimdsep",
+                    "dimaunit",
+                    "dimadec",
+                    "dimaltu",
+                    "dimaltd",
+                    "dimalttd",
+                    "alt_place",
+                    "tol_method",
+                    "dimtdec",
+                    "dimtolj",
+                    "dimtaln",
+                    "dimsd1",
+                    "dimsd2",
+                    "dimse1",
+                    "dimse2",
+                    "dimfxlon",
+                    "frame",
+                    "annotative",
+                    "dimsoxd",
+                    "dimupt",
+                    "dimtofl",
+                    "dimalt",
+                    "layout_only",
+                    "dimazin.lead",
+                    "dimazin.trail",
+                    "dimzin.lead",
+                    "dimzin.trail",
+                    "dimzin.feet",
+                    "dimzin.inch",
+                    "dimaltz.lead",
+                    "dimaltz.trail",
+                    "dimaltz.feet",
+                    "dimaltz.inch",
+                    "dimtzin.lead",
+                    "dimtzin.trail",
+                    "dimtzin.feet",
+                    "dimtzin.inch",
+                    "dimalttz.lead",
+                    "dimalttz.trail",
+                    "dimalttz.feet",
+                    "dimalttz.inch",
+                    "dimclrd",
+                    "dimclre",
+                    "dimclrt",
+                    "fill",
+                    "dimltype",
+                    "dimltex1",
+                    "dimltex2",
+                    "dimlwd",
+                    "dimlwe",
+                ];
+                let known = |name: &str| -> Result<&'static str, Value> {
+                    FIELDS
+                        .iter()
+                        .find(|known| **known == name)
+                        .copied()
+                        .ok_or_else(|| failure("invalid_value", "Unknown Dimension Style field"))
+                };
+                let other = |name: &str| {
+                    if name == "other" {
+                        OTHER.to_string()
+                    } else {
+                        name.to_string()
+                    }
+                };
+                let dlg = Message::DimStyleDlg;
+                let entry = |name: &str| {
+                    if name == "overrides" {
+                        OVERRIDES.to_string()
+                    } else {
+                        name.to_string()
+                    }
+                };
+                match key {
+                    "select" => dlg(M::Select(value.to_string())),
+                    "overrides" => dlg(M::SelectOverrides),
+                    "filter" => dlg(M::ListFilter(value == "used")),
+                    "hide_xrefs" => dlg(M::HideXrefs(value == "1")),
+                    "context" => dlg(M::Context(Some(entry(value)))),
+                    "rename" => dlg(M::RenameStart(entry(value))),
+                    "rename_to" => dlg(M::RenameInput(value.to_string())),
+                    "rename_ok" => dlg(M::RenameCommit),
+                    "set_current" => dlg(M::SetCurrent),
+                    "new" => dlg(M::New),
+                    "modify" => dlg(M::Modify),
+                    "override" => dlg(M::Override),
+                    "compare" => dlg(M::Compare),
+                    "delete" => dlg(M::Delete(entry(value))),
+                    "delete_yes" => dlg(M::DeleteAnswer(true)),
+                    "delete_no" => dlg(M::DeleteAnswer(false)),
+                    "save_overrides" => dlg(M::SaveOverrides),
+                    "reload" => {
+                        use crate::ui::style::mleaderstyle::Reload;
+                        dlg(M::ReloadAnswer(match value {
+                            "this" => Reload::This,
+                            "all" => Reload::All,
+                            "skip" => Reload::Skip,
+                            "skip_rest" => Reload::SkipRest,
+                            "cancel" => Reload::Cancel,
+                            _ => {
+                                return Err(failure(
+                                    "invalid_value",
+                                    "reload is this, all, skip, skip_rest or cancel",
+                                ))
+                            }
+                        }))
+                    }
+                    "discard_yes" => dlg(M::DiscardAnswer(true)),
+                    "discard_no" => dlg(M::DiscardAnswer(false)),
+                    "help" => dlg(M::Help),
+                    "close" => Message::CloseModal,
+                    "name" => dlg(M::CreateName(value.to_string())),
+                    "start" => dlg(M::CreateStart(value.to_string())),
+                    "annotative" => dlg(M::CreateAnnotative(value == "1")),
+                    "use_for" => dlg(M::CreateUse(value.parse().unwrap_or(0))),
+                    "continue" => dlg(M::CreateContinue),
+                    "create_cancel" => dlg(M::CreateCancel),
+                    "notice_close" => dlg(M::NoticeClose),
+                    "tab" => dlg(M::Tab(value.parse().unwrap_or(0))),
+                    "text" => dlg(M::Text(known(field)?, arg.to_string())),
+                    "set" => dlg(M::Set(known(field)?, arg.to_string())),
+                    "toggle" => dlg(M::Toggle(known(field)?, arg == "1")),
+                    "color" => dlg(M::Color(
+                        known(field)?,
+                        match arg.to_ascii_lowercase().as_str() {
+                            "bylayer" => document::types::Color::ByLayer,
+                            "byblock" => document::types::Color::ByBlock,
+                            index => document::types::Color::from_index(index.parse().unwrap_or(7)),
+                        },
+                    )),
+                    "color_more" => dlg(M::ColorMore(known(value)?)),
+                    "list" => dlg(M::OpenList(known(value)?)),
+                    "arrow" => dlg(M::Arrow(field.parse().unwrap_or(0), other(arg))),
+                    "linetype" => dlg(M::Linetype(known(field)?, other(arg))),
+                    "lineweight" => dlg(M::Lineweight(
+                        known(field)?,
+                        document::types::LineWeight::from_value(arg.parse().unwrap_or(-2)),
+                    )),
+                    "pick" => dlg(M::PickChoice(value.to_string())),
+                    "pick_ok" => dlg(M::PickOk),
+                    "pick_cancel" => dlg(M::PickCancel),
+                    "pick_load" => dlg(M::PickLoad),
+                    "load_file" => dlg(M::LoadFile),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    "load_path" => dlg(M::LoadFileChosen(Some(
+                        crate::io::PickedLinetypeFile::read(std::path::Path::new(value))
+                            .map_err(|error| failure("invalid_value", error.to_string()))?,
+                    ))),
+                    "load_toggle" => dlg(M::LoadToggle(value.to_string())),
+                    "load_ok" => dlg(M::LoadOk),
+                    "load_cancel" => dlg(M::LoadCancel),
+                    "text_styles" => dlg(M::TextStyles),
+                    "ok" => dlg(M::Ok),
+                    "cancel" => dlg(M::Cancel),
+                    "first" => dlg(M::CompareFirst(value.to_string())),
+                    "second" => dlg(M::CompareSecond(if value == "none" {
+                        crate::tr!("dim-style", "none-style")
+                    } else {
+                        value.to_string()
+                    })),
+                    "copy" => dlg(M::CompareCopy),
+                    "compare_close" => dlg(M::CompareClose),
+                    _ => return Err(failure("invalid_value", "Unknown Dimension Style field")),
+                }
+            }
+            // The Annotation Object Scale window, one field per call:
+            // "select=<scale>", "ctrl=<scale>" (adds or drops it),
+            // "shift=<scale>" (the run from the last clicked one),
+            // "common=0|1", "add", "delete", "ok" or "cancel".
+            "object_scale_dialog" => {
+                if !self.focus_dialog(crate::app::ModalKind::AnnoObjectScale) {
+                    return Err(failure(
+                        "no_dialog",
+                        "The Annotation Object Scale window is not open",
+                    ));
+                }
+                let spec = string(req, "value")?;
+                let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
+                self.ctrl_down = key == "ctrl";
+                self.shift_down = key == "shift";
+                match key {
+                    "select" | "ctrl" | "shift" => {
+                        Message::AnnoObjectScaleSelect(value.to_string())
+                    }
+                    "common" => Message::AnnoObjectScaleCommon(value == "1"),
+                    "add" => Message::AnnoObjectScaleAdd,
+                    "delete" => Message::AnnoObjectScaleDelete,
+                    "ok" => Message::AnnoObjectScaleOk,
+                    "cancel" => Message::CloseModal,
+                    _ => {
+                        return Err(failure(
+                            "invalid_value",
+                            "Unknown Annotation Object Scale field",
+                        ))
+                    }
+                }
+            }
+            // The scale list window, one field per call: "select=<scale>",
+            // "ctrl=<scale>", "shift=<scale>", "add", "edit", "name=<text>",
+            // "paper=<n>", "drawing=<n>", "apply", "back" (closes the card),
+            // "delete", "delete_yes", "delete_no", "up", "down",
+            // "reset=metric|imperial|both|cancel", "ok" or "cancel".
+            "scale_list_dialog" => {
+                if !self.focus_dialog(crate::app::ModalKind::ScaleManager) {
+                    return Err(failure("no_dialog", "The scale list window is not open"));
+                }
+                let spec = string(req, "value")?;
+                let (key, value) = spec.split_once('=').unwrap_or((spec, ""));
+                self.ctrl_down = key == "ctrl";
+                self.shift_down = key == "shift";
+                match key {
+                    "select" | "ctrl" | "shift" => Message::ScaleManagerSelect(value.to_string()),
+                    "add" => Message::ScaleManagerNew,
+                    "edit" => Message::ScaleManagerEdit,
+                    "name" => Message::ScaleRenameEdit(value.to_string()),
+                    "paper" => Message::ScaleManagerPaperBuf(value.to_string()),
+                    "drawing" => Message::ScaleManagerDrawingBuf(value.to_string()),
+                    "apply" => Message::ScaleRenameCommit,
+                    "back" => Message::ScaleManagerEditCancel,
+                    "delete" => Message::ScaleManagerDelete,
+                    "delete_yes" => Message::ScaleManagerDeleteChoice(true),
+                    "delete_no" => Message::ScaleManagerDeleteChoice(false),
+                    "up" => Message::ScaleManagerMove(-1),
+                    "down" => Message::ScaleManagerMove(1),
+                    "reset" => match value {
+                        "" => Message::ScaleManagerReset,
+                        "metric" => Message::ScaleManagerResetChoice(0),
+                        "imperial" => Message::ScaleManagerResetChoice(1),
+                        "both" => Message::ScaleManagerResetChoice(2),
+                        "cancel" => Message::ScaleManagerResetChoice(3),
+                        _ => return Err(failure("invalid_value", spec)),
+                    },
+                    "ok" => Message::ScaleManagerOk,
+                    "cancel" => Message::CloseModal,
+                    _ => return Err(failure("invalid_value", "Unknown scale list field")),
                 }
             }
             // The Insert / Edit Hyperlink window, one field per call:
@@ -3345,6 +4732,19 @@ impl OpenCADStudio {
                         _ => return Err(bad()),
                     }),
                     "explode" => I::DgnExplode(on(value)?),
+                    // V7 text code page given as its Windows number (1252 or
+                    // "default" = the plain 1252 default).
+                    "code_page" => {
+                        use crate::scene::model::underlay_vector::code_page_supported;
+                        let page = match value {
+                            "1252" | "default" | "off" | "none" => None,
+                            page => match page.parse::<u16>() {
+                                Ok(page) if code_page_supported(page) => Some(page),
+                                _ => return Err(bad()),
+                            },
+                        };
+                        I::DgnCodePage(crate::modules::insert::dgn_import::code_page_label(page))
+                    }
                     "references" => I::DgnReferences(match value {
                         "translate" => crate::modules::insert::dgn_import::ReferenceMode::Translate,
                         "ignore" => crate::modules::insert::dgn_import::ReferenceMode::Ignore,
@@ -3535,6 +4935,8 @@ impl OpenCADStudio {
             // The open dialog's OK button.
             "dialog_ok" => match self.active_modal {
                 Some(crate::app::ModalKind::Unsaved) => Message::UnsavedDialogSave,
+                Some(crate::app::ModalKind::BlockEditChanges) => Message::BlockEditChangesSave,
+                Some(crate::app::ModalKind::WriteBlock) => Message::WblockApply,
                 Some(crate::app::ModalKind::XrefAttach) => {
                     Message::XrefAttach(crate::ui::window::xref_attach::XrefAttachMsg::Apply)
                 }
@@ -3591,6 +4993,16 @@ impl OpenCADStudio {
                     ),
                 )
             }
+            "dialog_page" if self.active_modal == Some(crate::app::ModalKind::InsertAttributes) => {
+                Message::InsertAttrDialog(match string(req, "page")? {
+                    "next" => crate::ui::window::insert_attr_dialog::InsertAttrMsg::Next,
+                    "previous" => crate::ui::window::insert_attr_dialog::InsertAttrMsg::Previous,
+                    _ => return Err(failure("invalid_value", "page is next or previous")),
+                })
+            }
+            "dialog_page" => {
+                return Err(failure("no_dialog", "The attribute form is not open"));
+            }
             // The attribute form's Cancel is the plain decline of the parked
             // placement, so it is the modal closing itself.
             "dialog_cancel" if self.focus_dialog(crate::app::ModalKind::InsertAttributes) => {
@@ -3602,6 +5014,13 @@ impl OpenCADStudio {
                         Message::UnsavedDialogDiscard
                     } else {
                         Message::UnsavedDialogCancel
+                    }
+                }
+                Some(crate::app::ModalKind::BlockEditChanges) => {
+                    if name == "dialog_discard" {
+                        Message::BlockEditChangesDiscard
+                    } else {
+                        Message::BlockEditChangesCancel
                     }
                 }
                 _ => return Err(failure("no_dialog", "No dialog with that button is open")),
@@ -3716,6 +5135,8 @@ impl OpenCADStudio {
                 ))
             }
         };
-        Ok(self.update(msg))
+        let task = self.update(msg);
+        (self.ctrl_down, self.shift_down) = modifiers;
+        Ok(task)
     }
 }

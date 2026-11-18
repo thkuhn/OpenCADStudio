@@ -600,6 +600,16 @@ impl OpenCADStudio {
             self.tabs[tab_index].dirty = true;
             return;
         }
+        // Idle and no axis layer yet: nothing to restore, and creating it
+        // here would add an unrecorded layer to drawings without walls.
+        if !self.tabs[tab_index]
+            .scene
+            .document
+            .layers
+            .contains(crate::modules::aec::engine::wall_regen::AEC_WALL_AXIS_LAYER)
+        {
+            return;
+        }
         let axis_kind = crate::modules::aec::engine::display_component::WallComponentKind::Axis;
         let (active_name, _) = self.aec_tab_display_state(tab_index);
         let axis_visible = active_name.as_deref().and_then(|name| {

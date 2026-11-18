@@ -14,7 +14,7 @@ use kernel::brep::{
     Body, Coedge, Curve3, Edge, EdgeKey, Face, Loop, Lump, Provenance, Shell, Surface, Vertex,
     VertexKey,
 };
-use kernel::space::Vec3;
+use kernel::space::{Plane, Vec3};
 
 /// A face as the file gives it: its surface, whether its outward normal
 /// agrees with the surface's, and its loops — the outer one first — as
@@ -163,6 +163,29 @@ impl Builder {
         }))
     }
 
+    /// The seam of a whole sphere: the meridian through the frame's x
+    /// direction, from the south pole to the north, once each way.
+    fn sphere_seam(&mut self, sphere: &kernel::brep::Sphere) -> Option<Vec<(EdgeKey, bool)>> {
+        let frame = &sphere.frame;
+        let c = Vec3::from(frame.origin);
+        let x = Vec3::from(frame.x_axis).normalize()?;
+        let z = Vec3::from(frame.normal()?);
+        // Its plane's second axis is the pole axis: normal x × z.
+        let meridian = Plane::orthonormal(c.to_array(), x.to_array(), x.cross(z).to_array())?;
+        let r = sphere.radius;
+        let south = self.vertex((c - z * r).to_array());
+        let north = self.vertex((c + z * r).to_array());
+        let seam = self.edge(
+            Curve3::Circle(kernel::brep::Circle3 {
+                plane: meridian,
+                radius: r,
+            }),
+            south,
+            north,
+        )?;
+        Some(vec![(seam, true), (seam, false)])
+    }
+
     /// A lump of shells — the outer one first, then voids — each a list of
     /// faces. `None` when a face has no surface or an edge has gone.
     pub fn lump(&mut self, shells: Vec<Vec<FaceSpec>>) -> Option<()> {
@@ -190,6 +213,19 @@ impl Builder {
                     },
                     other => (other, spec.forward),
                 };
+                // A whole sphere bounded only by a vertex loop (one vertex at
+                // a pole) gets the seam a closed sphere face needs.
+                let mut loops = spec.loops;
+                if let Surface::Sphere(sphere) = &surface {
+                    if !loops.is_empty() && loops.iter().all(Vec::is_empty) {
+                        loops = vec![self.sphere_seam(sphere)?];
+                    }
+                }
+                // A vertex loop bounds nothing; only a sphere, cone or torus
+                // keeps one, as the point its surface closes to.
+                if !matches!(surface, Surface::Sphere(_) | Surface::Cone(_) | Surface::Torus(_)) {
+                    loops.retain(|ring| !ring.is_empty());
+                }
                 let surface = self.body.surfaces.insert(surface);
                 let face = self.body.faces.insert(Face {
                     surface,
@@ -198,7 +234,7 @@ impl Builder {
                     owner: shell,
                     provenance: Provenance::Synthesized,
                 });
-                for ring in spec.loops {
+                for ring in loops {
                     let key = self.body.loops.insert(Loop {
                         coedges: Vec::new(),
                         owner: face,
@@ -225,5 +261,29 @@ impl Builder {
         }
         self.body.roots.push(lump);
         Some(())
+    }
+
+    /// Sews faces whose boundaries meet within `tolerance` (the file's; a
+    /// ten-millionth of the body's size when it states none) into shared
+    /// edges, growing it while a solid's shell stays open, and puts the loops
+    /// of a body that is still flawed in order.
+    pub fn heal(&mut self, tolerance: Option<f64>, solid: bool) {
+        let tolerance = tolerance
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .or_else(|| {
+                let bounds = kernel::brep::body_bounds(&self.body)?;
+                Some(1e-7 * (Vec3::from(bounds.max) - Vec3::from(bounds.min)).length())
+            });
+        let Some(tolerance) = tolerance.filter(|t| *t > 0.0) else {
+            return;
+        };
+        if solid {
+            kernel::brep::heal::sew_into_solid(&mut self.body, tolerance);
+        } else {
+            kernel::brep::heal::sew(&mut self.body, tolerance);
+        }
+        if !self.body.validate().is_empty() {
+            kernel::brep::heal::fix_loops(&mut self.body);
+        }
     }
 }

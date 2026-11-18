@@ -85,8 +85,9 @@ const WEB_ALIAS_KEY: &str = "opencadstudio.aliases";
 /// version 11 IO (INSERTOBJ); version 12 DLU (DATALINKUPDATE); version 13 SP
 /// (SPELL); version 14 the multileader set (MLE, LEAD; LE and MLA retargeted,
 /// MLR / MLAL / QL dropped); version 15 TS (TABLESTYLE) and CT (CTABLESTYLE);
-/// version 16 dropped WO (WIPEOUT has no alias).
-const DEFAULT_ALIASES_VERSION: u32 = 16;
+/// version 16 dropped WO (WIPEOUT has no alias); version 17 DDLTYPE
+/// (LINETYPE).
+const DEFAULT_ALIASES_VERSION: u32 = 18;
 
 #[cfg(target_arch = "wasm32")]
 const WEB_ALIAS_VERSION_KEY: &str = "opencadstudio.aliases.version";
@@ -124,6 +125,7 @@ fn introduced_at(version: u32) -> &'static [(&'static str, &'static str)] {
         13 => &[("SP", "SPELL")],
         14 => &[("MLE", "MLEADEREDIT"), ("LEAD", "LEADER")],
         15 => &[("TS", "TABLESTYLE"), ("CT", "CTABLESTYLE")],
+        17 => &[("DDLTYPE", "LINETYPE")],
         _ => &[],
     }
 }
@@ -141,6 +143,7 @@ fn retargeted_at(version: u32) -> &'static [(&'static str, &'static str, &'stati
             ("QL", "QLEADER", ""),
         ],
         16 => &[("WO", "WIPEOUT", "")],
+        18 => &[("T", "TEXT", "MTEXT")],
         _ => &[],
     }
 }
@@ -375,17 +378,27 @@ impl OpenCADStudio {
     /// unchanged. Keyed uppercase so lowercase aliases from scripts/plugins
     /// (which bypass the command line's verb-uppercasing) still resolve.
     pub(super) fn resolve_alias(&self, cmd: &str) -> Option<String> {
-        if self.command_aliases.is_empty() {
-            return None;
-        }
         let (verb, rest) = match cmd.split_once(char::is_whitespace) {
             Some((v, r)) => (v, Some(r)),
             None => (cmd, None),
         };
-        let canon = self.command_aliases.get(&verb.to_uppercase())?;
+        let upper = verb.to_uppercase();
+        let canon = match self.command_aliases.get(&upper) {
+            Some(canon) => canon.clone(),
+            // Localized command names (LINEA, CIRCULO, -CAPA…) type straight in,
+            // keeping any `_` / `.` prefix for the dispatch below.
+            None => {
+                let name = upper.trim_start_matches(['_', '.']);
+                let english = pgp::canonical(name);
+                if english == name {
+                    return None;
+                }
+                format!("{}{english}", &upper[..upper.len() - name.len()])
+            }
+        };
         Some(match rest {
             Some(r) => format!("{canon} {r}"),
-            None => canon.clone(),
+            None => canon,
         })
     }
 

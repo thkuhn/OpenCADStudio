@@ -728,7 +728,11 @@ impl Scene {
             return;
         }
         let aspect = self.active_camera_aspect();
-        self.camera.borrow_mut().fit_to_bounds(min, max, aspect);
+        let mut camera = self.camera.borrow_mut();
+        let known = camera.known_depth_bounds();
+        camera.fit_to_bounds(min, max, aspect);
+        camera.keep_depth_bounds(known);
+        drop(camera);
         self.projection_bounds_epoch.set(self.geometry_epoch);
         self.camera_generation += 1;
     }
@@ -779,9 +783,11 @@ impl Scene {
         }
         let aspect = self.active_camera_aspect();
         let pixels = self.active_camera_pixels();
-        self.camera
-            .borrow_mut()
-            .fit_to_bounds_bordered_f32(min, max, aspect, pixels);
+        let mut camera = self.camera.borrow_mut();
+        let known = camera.known_depth_bounds();
+        camera.fit_to_bounds_bordered_f32(min, max, aspect, pixels);
+        camera.keep_depth_bounds(known);
+        drop(camera);
         self.projection_bounds_epoch.set(self.geometry_epoch);
         self.camera_generation += 1;
         true
@@ -790,7 +796,7 @@ impl Scene {
     /// Bring one rendered entity into view: centre on it, keeping zoom
     /// distance, orientation and viewport scale, or with `zoom` also fit the
     /// view around it with room for its surroundings.
-    pub fn focus_camera_on_entity(&mut self, handle: Handle, zoom: bool) -> bool {
+    pub fn focus_camera_on_entity(&mut self, handle: Handle, zoom: FindZoom) -> bool {
         let fallback_z = self.active_camera_target().z;
         let wires = self.wire_models_for(&[handle]);
         let Some(bounds) = rendered_wire_bounds(&wires, fallback_z) else {
@@ -802,16 +808,26 @@ impl Scene {
     fn focus_active_camera_on(
         &mut self,
         (min, max): (glam::DVec3, glam::DVec3),
-        zoom: bool,
+        zoom: FindZoom,
     ) -> bool {
         let center = (min + max) * 0.5;
-        if !zoom {
-            return self.center_active_camera_on(center);
+        match zoom {
+            FindZoom::Center => self.center_active_camera_on(center),
+            // The view is 24 text heights tall, centred on the text.
+            FindZoom::TextHeight(height) => {
+                let half = glam::DVec3::new(0.0, 12.0 * height.max(1e-6), 0.0);
+                self.fit_active_view(center - half, center + half)
+            }
+            // An object without a text height (a hyperlink): a view 20 times
+            // its size, the object in the upper part where the link's tip
+            // leaves room below it.
+            FindZoom::Object => {
+                let size = (max - min).max_element().max(0.5);
+                let at = center - glam::DVec3::new(0.0, 5.0 * size, 0.0);
+                let half = glam::DVec3::new(0.0, 10.0 * size, 0.0);
+                self.fit_active_view(at - half, at + half)
+            }
         }
-        // Three times the object's size keeps a short text readable while
-        // the drawing around it still shows where it is.
-        let half = ((max - min) * 1.5).max(glam::DVec3::splat(0.5));
-        self.fit_active_view(center - half, center + half)
     }
 
     /// Focus on one concrete attribute value attached to an INSERT rather
@@ -820,7 +836,7 @@ impl Scene {
         &mut self,
         insert: Handle,
         index: usize,
-        zoom: bool,
+        zoom: FindZoom,
     ) -> bool {
         let (attribute, fallback) = {
             let Some(EntityType::Insert(entity)) = self.document.get_entity(insert) else {
@@ -849,7 +865,7 @@ impl Scene {
         &mut self,
         insert: Handle,
         entity: Handle,
-        zoom: bool,
+        zoom: FindZoom,
     ) -> bool {
         let (source, transform) = {
             let Some(EntityType::Insert(insert_entity)) = self.document.get_entity(insert) else {
@@ -1100,6 +1116,7 @@ impl Scene {
             // fills it in from $EXTMIN/$EXTMAX right after, so the near/far tracks
             // the eye direction once the view is orbited.
             model_bounds: None,
+            stale_bounds: None,
         })
     }
 
@@ -1609,6 +1626,17 @@ impl Scene {
     /// Restore the camera from the file's saved view (called once on open).
     /// Falls back to fit_all() if no saved view is available.
     pub fn restore_saved_camera(&mut self) {
+        self.restore_saved_camera_inner(true);
+    }
+
+    /// Restore only camera/view state for automation's layout activation.
+    /// Unlike an interactive first open, this never initializes a page setup,
+    /// creates a viewport, or consumes the layout's unopened marker.
+    pub fn restore_saved_camera_view_only(&mut self) {
+        self.restore_saved_camera_inner(false);
+    }
+
+    fn restore_saved_camera_inner(&mut self, initialize_layout: bool) {
         let restored = if self.current_layout == "Model" {
             // Tiled-layout restore takes precedence — it sets the camera too.
             // Single-tile files fall through to the *Active branch.
@@ -1622,14 +1650,16 @@ impl Scene {
             // with no paper), or it was created in this session and not
             // opened yet. Its page setup is initialized and, with
             // LAYOUTCREATEVIEWPORT, it gets its first viewport.
-            let unopened = self.unopened_layouts.remove(&layout);
-            let initialized = self.initialize_layout_page_setup(&layout);
-            if unopened && !initialized {
-                self.fit_layout_sheet(&layout);
-            }
-            self.ensure_sheet_viewport(&layout);
-            if unopened || initialized {
-                self.add_layout_default_viewport(&layout);
+            if initialize_layout {
+                let unopened = self.unopened_layouts.remove(&layout);
+                let initialized = self.initialize_layout_page_setup(&layout);
+                if unopened && !initialized {
+                    self.fit_layout_sheet(&layout);
+                }
+                self.ensure_sheet_viewport(&layout);
+                if unopened || initialized {
+                    self.add_layout_default_viewport(&layout);
+                }
             }
             self.apply_sheet_viewport_camera()
         };
@@ -1646,7 +1676,11 @@ impl Scene {
     }
 
     /// Size the camera's near/far from the drawing's own recorded extent,
-    /// leaving its pose alone.
+    /// leaving its pose alone. The recorded extent is that of the space the
+    /// camera shows: model space's `$EXTMIN`/`$EXTMAX`, or the current
+    /// layout's own extents. A sheet holds objects far off its plane (a
+    /// legend or a block placed at Z = -6040) that the model's extent knows
+    /// nothing about, and sizing a layout by the model clipped them away.
     ///
     /// `$EXTMIN`/`$EXTMAX` is untrustworthy for *positioning* — stale after an
     /// edit, or the 1e20 sentinel when the writer never computed it (see the
@@ -1659,20 +1693,34 @@ impl Scene {
         // Same bound `model_space_extents`'s header fallback uses; rejects the
         // sentinel and any garbage that would blow the range up.
         const SANE_EXTENT: f64 = 1.0e16;
+        let sane = |lo: document::types::Vector3, hi: document::types::Vector3| {
+            (lo.x <= hi.x
+                && lo.y <= hi.y
+                && lo.z <= hi.z
+                && [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]
+                    .iter()
+                    .all(|v| v.is_finite() && v.abs() < SANE_EXTENT))
+            .then(|| {
+                (
+                    glam::DVec3::new(lo.x, lo.y, lo.z),
+                    glam::DVec3::new(hi.x, hi.y, hi.z),
+                )
+            })
+        };
         let h = &self.document.header;
-        let (lo, hi) = (h.model_space_extents_min, h.model_space_extents_max);
-        let ok = lo.x <= hi.x
-            && lo.y <= hi.y
-            && lo.z <= hi.z
-            && [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]
-                .iter()
-                .all(|v| v.is_finite() && v.abs() < SANE_EXTENT);
-        if !ok {
-            return;
+        let model = sane(h.model_space_extents_min, h.model_space_extents_max);
+        // A layout that never recorded its extents (the sentinel, or an
+        // empty box at the origin) keeps the model's as before.
+        let extents = if self.current_layout == "Model" {
+            model
+        } else {
+            sane(h.paper_space_extents_min, h.paper_space_extents_max)
+                .filter(|(min, max)| min.x < max.x || min.y < max.y)
+                .or(model)
+        };
+        if let Some((min, max)) = extents {
+            self.camera.borrow_mut().fit_depth_to_bounds_f64(min, max);
         }
-        let min = glam::DVec3::new(lo.x, lo.y, lo.z);
-        let max = glam::DVec3::new(hi.x, hi.y, hi.z);
-        self.camera.borrow_mut().fit_depth_to_bounds_f64(min, max);
     }
 
     fn fit_paper_space_extents(&mut self) {
@@ -1793,7 +1841,7 @@ impl Scene {
     /// refused to reach it. `SANE_EXTENT` and the finite test are the only
     /// filters now; the ±1e6 display segments that motivated the old heuristic
     /// come from XLine / Ray, which are handled explicitly below.
-    pub(super) fn visible_block_bounds(&self, block: Handle) -> Option<(glam::DVec3, glam::DVec3)> {
+    pub(crate) fn visible_block_bounds(&self, block: Handle) -> Option<(glam::DVec3, glam::DVec3)> {
         if block.is_null() {
             return None;
         }
@@ -2315,4 +2363,15 @@ mod far_view_center_tests {
             cam.target
         );
     }
+}
+
+/// How Find and Replace brings a match into view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FindZoom {
+    /// Keep the zoom, centre on the match.
+    Center,
+    /// Zoom to a text of this height.
+    TextHeight(f64),
+    /// Zoom to an object that has no text height.
+    Object,
 }

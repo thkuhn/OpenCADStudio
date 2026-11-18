@@ -30,11 +30,17 @@ mod dim_leader_render_check;
 #[path = "dim_line_color_roundtrip.rs"]
 mod dim_line_color_roundtrip;
 
+#[path = "entity_transform_regression.rs"]
+mod entity_transform_regression;
+
 #[path = "explode_regression.rs"]
 mod explode_regression;
 
 #[path = "flatten_regression.rs"]
 mod flatten_regression;
+
+#[path = "geodata_roundtrip.rs"]
+mod geodata_roundtrip;
 
 #[path = "hatch_shader_lod.rs"]
 mod hatch_shader_lod;
@@ -56,6 +62,9 @@ mod pdf_export_text_check;
 
 #[path = "presspull_curved_boundary.rs"]
 mod presspull_curved_boundary;
+
+#[path = "scale_list_nan.rs"]
+mod scale_list_nan;
 
 #[path = "section_plane_roundtrip.rs"]
 mod section_plane_roundtrip;

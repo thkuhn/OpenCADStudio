@@ -125,6 +125,32 @@ pub enum HostRequest {
     GetModalDialog {
         command_id: u64,
     },
+    /// V19 (additive): an event (choice change, button, toggle, table row)
+    /// inside the interactive command's open modal dialog. The runner answers
+    /// with [`HostResponse::DialogAction`] carrying the command's
+    /// `on_dialog_action` result, so out-of-process plugins can replace,
+    /// submit or close their dialog like in-process ones.
+    DialogAction {
+        command_id: u64,
+        event: crate::dialog::DialogEvent,
+    },
+    /// V24 (additive): mid-command Ctrl+Z. The runner answers with
+    /// [`HostResponse::UndoStep`] carrying the command's `on_undo_step`
+    /// result. A v23 runner cannot decode this request: the host sends it
+    /// only to plugins whose manifest declares v24 or newer.
+    UndoStep {
+        command_id: u64,
+    },
+    /// V25 (additive): the plugin's AI tools. The runner answers with
+    /// [`HostResponse::Tools`]; sent only to plugins declaring v25 or newer.
+    ListTools,
+    /// V25 (additive): run one AI tool on the given tab. The runner answers
+    /// with [`HostResponse::ToolResult`].
+    CallTool {
+        tab_index: usize,
+        name: String,
+        arguments: String,
+    },
 }
 
 /// Responses the plugin runner sends back for `HostRequest`.
@@ -142,6 +168,16 @@ pub enum HostResponse {
     /// preview wire set that replaces its previous live preview.
     CustomGrip(CustomGripResponse),
     ModalDialog(Option<crate::dialog::DialogDef>),
+    /// V19 (additive): answer to [`HostRequest::DialogAction`].
+    DialogAction(crate::dialog::DialogActionResponse),
+    /// V24 (additive): answer to [`HostRequest::UndoStep`]; `None` when the
+    /// command leaves Ctrl+Z to the document undo.
+    UndoStep(Option<Box<CommandStep>>),
+    /// V25 (additive): answer to [`HostRequest::ListTools`].
+    Tools(Vec<crate::host::PluginTool>),
+    /// V25 (additive): answer to [`HostRequest::CallTool`]: the result as
+    /// JSON text, or the plugin's error message.
+    ToolResult(Result<String, String>),
 }
 
 /// Requests the plugin runner sends to the host.
@@ -382,6 +418,16 @@ pub enum PluginRequest {
         chain: crate::host::ParametricChain,
         tolerance: f64,
     },
+    /// Additive: read the current state of an owned dock panel.
+    PanelSnapshot {
+        panel_id: String,
+    },
+    /// V22 (additive): create or update the model-space GEODATA object.
+    SetGeoLocation {
+        location: crate::host::GeoLocation,
+    },
+    /// V22 (additive): remove the model-space GEODATA object.
+    RemoveGeoLocation,
 }
 
 /// Responses the host sends back for `PluginRequest`.
@@ -472,6 +518,12 @@ pub enum PluginResponse {
     },
     /// Additive: outcome of pure parametric-chain validation.
     ValidateParametricChainResult(Result<(), String>),
+    /// Additive: current state of an owned dock panel.
+    PanelSnapshot(Result<crate::dialog::PanelSnapshot, String>),
+    /// V22 (additive): the GEODATA handle written by `SetGeoLocation`.
+    GeoLocationSet(Result<crate::host::Handle, String>),
+    /// V22 (additive): whether `RemoveGeoLocation` removed an object.
+    GeoLocationRemoved(Result<bool, String>),
 }
 
 /// Messages sent from the host to the plugin runner.
@@ -526,6 +578,130 @@ impl OwnedPluginManifest {
     pub fn api_version(&self) -> ApiVersion {
         ApiVersion {
             major: self.api_version,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn discriminant_of<T: Serialize>(value: &T) -> u32 {
+        let bytes = bincode::serialize(value).expect("serialize");
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+    }
+
+    #[test]
+    fn plugin_request_v14_to_v16_discriminants_are_preserved() {
+        assert_eq!(
+            discriminant_of(&PluginRequest::ShowDialog(crate::dialog::DialogDef::new("T"))),
+            50
+        );
+        assert_eq!(
+            discriminant_of(&PluginRequest::RegisterPanel(
+                crate::dialog::PanelDef::new("id", "T")
+            )),
+            51
+        );
+        assert_eq!(
+            discriminant_of(&PluginRequest::UpdatePanel {
+                panel_id: "id".into(),
+                values: Default::default(),
+            }),
+            52
+        );
+        assert_eq!(
+            discriminant_of(&PluginRequest::TogglePanel {
+                panel_id: "id".into(),
+                show: None,
+            }),
+            53
+        );
+        assert_eq!(
+            discriminant_of(&PluginRequest::BeginUndoGroup {
+                label: "group".into(),
+            }),
+            54
+        );
+        assert_eq!(discriminant_of(&PluginRequest::EndUndoGroup), 55);
+        assert_eq!(
+            discriminant_of(&PluginRequest::QueryEntities {
+                query: "{}".into(),
+            }),
+            56
+        );
+        assert_eq!(
+            discriminant_of(&PluginRequest::RegisterQuadPanels { panels: vec![] }),
+            57
+        );
+        assert_eq!(
+            discriminant_of(&PluginRequest::UnregisterQuadPanels { panel_ids: vec![] }),
+            58
+        );
+        assert_eq!(
+            discriminant_of(&HostRequest::GetModalDialog { command_id: 1 }),
+            14
+        );
+        assert_eq!(
+            discriminant_of(&HostRequest::DialogAction {
+                command_id: 1,
+                event: crate::dialog::DialogEvent {
+                    control_id: String::new(),
+                    action: String::new(),
+                    value: None,
+                    current_values: Default::default(),
+                },
+            }),
+            15
+        );
+        assert_eq!(
+            discriminant_of(&HostRequest::UndoStep { command_id: 1 }),
+            16
+        );
+        assert_eq!(discriminant(&HostResponse::UndoStep(None)), 11);
+    }
+
+    fn discriminant<T: serde::Serialize>(value: &T) -> u32 {
+        let bytes = bincode::serialize(value).expect("serialize IPC variant");
+        u32::from_le_bytes(bytes[..4].try_into().expect("bincode enum discriminant"))
+    }
+
+    #[test]
+    fn panel_snapshot_variants_append_without_shifting_discriminants() {
+        let request = PluginRequest::PanelSnapshot {
+            panel_id: "alignment".to_owned(),
+        };
+        let response = PluginResponse::PanelSnapshot(Err("unsupported".to_owned()));
+
+        assert_eq!(discriminant(&PluginRequest::PushInfo(String::new())), 0);
+        assert_eq!(
+            discriminant(&PluginRequest::ValidateParametricChain {
+                chain: crate::host::ParametricChain {
+                    plane: crate::host::ParametricPlane::Plan,
+                    segments: Vec::new(),
+                    layer: String::new(),
+                },
+                tolerance: 1e-3,
+            }),
+            59
+        );
+        assert_eq!(discriminant(&request), 60);
+        assert_eq!(discriminant(&PluginResponse::Ok), 0);
+        assert_eq!(
+            discriminant(&PluginResponse::ValidateParametricChainResult(Ok(()))),
+            45
+        );
+        assert_eq!(discriminant(&response), 46);
+
+        let bytes = bincode::serialize(&request).expect("serialize panel snapshot request");
+        match bincode::deserialize::<PluginRequest>(&bytes).expect("deserialize request") {
+            PluginRequest::PanelSnapshot { panel_id } => assert_eq!(panel_id, "alignment"),
+            other => panic!("unexpected: {other:?}"),
+        }
+        let bytes = bincode::serialize(&response).expect("serialize panel snapshot response");
+        match bincode::deserialize::<PluginResponse>(&bytes).expect("deserialize response") {
+            PluginResponse::PanelSnapshot(Err(error)) => assert_eq!(error, "unsupported"),
+            other => panic!("unexpected: {other:?}"),
         }
     }
 }

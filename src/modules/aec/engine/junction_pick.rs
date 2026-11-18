@@ -157,6 +157,8 @@ pub fn wall_layer_highlight_hatch(
     let mut fill = color;
     fill[3] = if color[3] < 0.99 { color[3] } else { 0.32 };
     Some(HatchModel {
+        entity: None,
+        effective_layer: None,
         pattern_origin: None,
         render_instance: None,
         world_origin: origin,

@@ -146,6 +146,8 @@ pub(super) fn solid_hatch_from_ring(ring: &[(f64, f64)]) -> Option<HatchModel> {
         .map(|(x, y)| [(*x - origin[0]) as f32, (*y - origin[1]) as f32])
         .collect();
     Some(HatchModel {
+        entity: None,
+        effective_layer: None,
         pattern_origin: None,
         render_instance: None,
         world_origin: origin,

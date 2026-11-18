@@ -56,14 +56,6 @@
 
 Open CAD Studio is a cross-platform application for technical drawing, layout work, and solid modeling. It reads and writes DWG and DXF drawings natively, with a shared editing core across the desktop and browser versions.
 
-The experimental **IFCCAD** format choice exchanges supported CAD drawings in
-`.ifccad` files. Existing `.ifcx` drawings remain readable. General IFCX BIM
-models are not supported by this drawing route.
-This alpha functionality is for testing only: later versions may not reopen
-these files, and backward compatibility or migration is not guaranteed. Keep
-original drawings and separate DWG/DXF copies. See the
-[IFCCAD workflow and compatibility guide](docs/ifccad.md).
-
 The project is under active development. Keep backups of important production drawings and report reproducible problems through [GitHub Issues](https://github.com/HakanSeven12/OpenCADStudio/issues).
 
 ## Highlights
@@ -90,7 +82,7 @@ The project is under active development. Keep backups of important production dr
 | SVG / SVGZ | Import vector shapes as a block (`SVGIN`, or `IMPORT`) |
 | LandXML | Import `CgPoint` survey points |
 | STL | Export 3D mesh data |
-| STEP AP203 | Export 3D mesh data |
+| STEP AP203 / AP214 / AP242 | Import B-rep solids; export solids as exact B-reps |
 | PDF | Plot layouts and selected geometry on desktop |
 | CSV | Extract entity property data |
 | CTB / STB | Load and edit plot style tables |

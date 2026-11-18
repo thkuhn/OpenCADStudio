@@ -50,6 +50,12 @@ pub struct Scaffold<'a, 'b> {
     /// Referenced styles may be copied but not changed, renamed, deleted, or
     /// made current.
     pub read_only: bool,
+    /// A locked entry can still be made current and Apply stays on: ByLayer
+    /// and the like are read only but are ordinary choices of current.
+    pub locked_keeps_actions: bool,
+    /// Told where the list has scrolled, for a manager whose arrow keys
+    /// keep the selection in view.
+    pub on_list_scroll: Option<fn(iced::widget::scrollable::Viewport) -> Message>,
     /// "Styles in use" list filter: whether it is on and the message that
     /// sets it. `None` for managers without one.
     pub in_use_filter: Option<(bool, fn(bool) -> Message)>,
@@ -63,6 +69,21 @@ pub struct Scaffold<'a, 'b> {
     /// A narrow window: the toolbar shows its icons only, each name as a
     /// hint.
     pub compact: bool,
+    /// Apply has something to write; off, the button waits for a change.
+    pub apply_pending: bool,
+    /// Delete stays on for a style objects use; the manager answers why it
+    /// stays instead.
+    pub delete_in_use: bool,
+    /// A right click on a style (the text style list's actions).
+    pub on_context: Option<fn(String) -> Message>,
+    /// The style whose actions show under it, and those actions.
+    pub context_menu: Option<(&'b str, Vec<(Cow<'static, str>, Option<Message>)>)>,
+    /// A manager whose list nests entries (family members, overrides)
+    /// draws its own; it replaces the plain rows and the in-use filter.
+    pub list: Option<Element<'a, Message>>,
+    /// Manager-specific actions after New / Copy / Delete (Override…,
+    /// Compare…); `None` leaves one off.
+    pub extra_actions: Vec<(Cow<'static, str>, Option<Message>)>,
     pub editor: Element<'a, Message>,
 }
 
@@ -72,6 +93,8 @@ pub struct Scaffold<'a, 'b> {
 pub struct StyleRow {
     pub count: usize,
     pub locked: bool,
+    /// An annotative style, marked in the list.
+    pub annotative: bool,
 }
 
 const NEW: &[u8] = include_bytes!("../../../assets/icons/ui/doc_new.svg");
@@ -80,6 +103,11 @@ const DELETE: &[u8] = include_bytes!("../../../assets/icons/ui/trash.svg");
 const IMPORT: &[u8] = include_bytes!("../../../assets/icons/ui/import.svg");
 const SET_CURRENT: &[u8] = include_bytes!("../../../assets/icons/ui/set_current.svg");
 const APPLY: &[u8] = include_bytes!("../../../assets/icons/ui/check.svg");
+
+/// The Linetype Manager's list, scrolled to follow its arrow keys.
+pub fn linetype_list_id() -> iced::widget::Id {
+    iced::widget::Id::new("linetype-manager-list")
+}
 
 pub fn view<'a, 'b>(s: Scaffold<'a, 'b>) -> Element<'a, Message> {
     let width = s.sizing.width;
@@ -97,7 +125,7 @@ pub fn view<'a, 'b>(s: Scaffold<'a, 'b>) -> Element<'a, Message> {
         .is_some_and(|row| row.count > 0);
     let can_delete = editable
         && !s.read_only
-        && !in_use
+        && (s.delete_in_use || !in_use)
         && !s.selected.eq_ignore_ascii_case("Standard")
         && s.current != Some(s.selected);
     // ── Toolbar: New / Copy / Delete | … | Set Current / Apply ────────────
@@ -127,6 +155,9 @@ pub fn view<'a, 'b>(s: Scaffold<'a, 'b>) -> Element<'a, Message> {
             compact,
         ));
     }
+    for (caption, message) in s.extra_actions {
+        bar = bar.push(tb_button_maybe(caption, message.filter(|_| editable), false));
+    }
     let mut bar = bar.push(Space::new().width(width));
     if let Some(reason) = s.apply_blocked {
         bar = bar.push(
@@ -139,14 +170,15 @@ pub fn view<'a, 'b>(s: Scaffold<'a, 'b>) -> Element<'a, Message> {
         .push(tool_button(
             SET_CURRENT,
             t!("Set Current"),
-            (!s.read_only).then_some(s.on_set_current),
+            (!s.read_only || s.locked_keeps_actions).then_some(s.on_set_current),
             false,
             compact,
         ))
         .push(tool_button(
             APPLY,
             t!("Apply"),
-            (!s.read_only && editable).then_some(s.on_apply),
+            ((!s.read_only || s.locked_keeps_actions) && editable && s.apply_pending)
+                .then_some(s.on_apply),
             true,
             compact,
         ))
@@ -168,7 +200,7 @@ pub fn view<'a, 'b>(s: Scaffold<'a, 'b>) -> Element<'a, Message> {
         .map(|(index, name)| {
             let is_sel = name.as_str() == s.selected;
             let is_current = s.current == Some(name.as_str());
-            crate::ui::style::style_list::item(
+            let entry = crate::ui::style::style_list::item(
                 name,
                 is_current,
                 is_sel,
@@ -178,7 +210,30 @@ pub fn view<'a, 'b>(s: Scaffold<'a, 'b>) -> Element<'a, Message> {
                 s.rename_buf,
                 !(s.read_only && is_sel),
                 s.rows.and_then(|rows| rows.get(index).copied()),
-            )
+                s.on_context.map(|on_context| on_context(name.clone())),
+            );
+            match &s.context_menu {
+                Some((target, actions)) if *target == name.as_str() => {
+                    let buttons: Vec<Element<'_, Message>> = actions
+                        .iter()
+                        .map(|(caption, message)| {
+                            crate::ui::style::form::dialog_button_styled_opt(
+                                caption.to_string(),
+                                message.clone(),
+                                iced::widget::button::secondary,
+                            )
+                            .into()
+                        })
+                        .collect();
+                    iced::widget::column![
+                        entry,
+                        container(iced::widget::row(buttons).spacing(4).wrap())
+                            .padding([4, 20])
+                    ]
+                    .into()
+                }
+                _ => entry,
+            }
         })
         .collect();
 
@@ -191,40 +246,54 @@ pub fn view<'a, 'b>(s: Scaffold<'a, 'b>) -> Element<'a, Message> {
             .into(),
         None => Space::new().height(0).into(),
     };
-    let list_panel = container(
-        column![
-            text(t!("Styles")).size(10).style(muted_text_style),
-            filter,
-            // The scrollbar gets its own gutter instead of covering the counts.
-            container(
-                scrollable(column(rows).spacing(1))
-                    .spacing(2)
-                    .height(height)
-            )
-            .style(|theme: &Theme| {
-                let palette = theme.palette();
-                container::Style {
-                    background: Some(Background::Color(palette.background.weak.color)),
-                    border: Border {
-                        color: palette.background.neutral.color,
-                        width: 1.0,
-                        radius: 3.0.into(),
-                    },
-                    ..Default::default()
-                }
-            })
-            .width(width)
-            .height(height)
-            .padding(2),
-            text(t!("Double-click a name to rename it."))
-                .size(10)
-                .style(muted_text_style),
-        ]
-        .spacing(4)
-        .height(height),
-    )
-    // A list with counts needs room for a name and the count beside it.
-    .width(if s.rows.is_some() { 240 } else { 170 })
+    let custom_list = s.list.is_some();
+    let list_panel = if let Some(list) = s.list {
+        container(
+            column![text(t!("Styles")).size(10).style(muted_text_style), list]
+                .spacing(4)
+                .height(height),
+        )
+    } else {
+        container(
+            column![
+                text(t!("Styles")).size(10).style(muted_text_style),
+                filter,
+                // The scrollbar gets its own gutter instead of covering the counts.
+                container({
+                    let list = scrollable(column(rows).spacing(1))
+                        .spacing(2)
+                        .height(height);
+                    match s.on_list_scroll {
+                        Some(on_scroll) => list.id(linetype_list_id()).on_scroll(on_scroll),
+                        None => list,
+                    }
+                })
+                .style(|theme: &Theme| {
+                    let palette = theme.palette();
+                    container::Style {
+                        background: Some(Background::Color(palette.background.weak.color)),
+                        border: Border {
+                            color: palette.background.neutral.color,
+                            width: 1.0,
+                            radius: 3.0.into(),
+                        },
+                        ..Default::default()
+                    }
+                })
+                .width(width)
+                .height(height)
+                .padding(2),
+                text(t!("Double-click a name to rename it."))
+                    .size(10)
+                    .style(muted_text_style),
+            ]
+            .spacing(4)
+            .height(height),
+        )
+    }
+    // A list with counts, or a manager's own list, needs room for a name and
+    // what it shows beside it.
+    .width(if s.rows.is_some() || custom_list { 240 } else { 170 })
     .height(height)
     .padding(iced::Padding {
         top: 12.0,
@@ -424,6 +493,20 @@ pub(crate) fn tb_button(
     let pad = if accent { [4, 14] } else { [4, 10] };
     button(text(label.into()).size(11))
         .on_press(msg)
+        .style(btn_s(accent))
+        .padding(pad)
+        .into()
+}
+
+/// `tb_button` that is greyed out without a message.
+pub(crate) fn tb_button_maybe(
+    label: impl Into<Cow<'static, str>>,
+    msg: Option<Message>,
+    accent: bool,
+) -> Element<'static, Message> {
+    let pad = if accent { [4, 14] } else { [4, 10] };
+    button(text(label.into()).size(11))
+        .on_press_maybe(msg)
         .style(btn_s(accent))
         .padding(pad)
         .into()

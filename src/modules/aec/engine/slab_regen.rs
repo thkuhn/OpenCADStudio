@@ -485,6 +485,8 @@ pub fn regenerate_slab_representation(
         );
 
         let hatch_model = HatchModel {
+            entity: None,
+            effective_layer: None,
             pattern_origin: None,
             render_instance: None,
             boundary: std::sync::Arc::new(rel.clone()),

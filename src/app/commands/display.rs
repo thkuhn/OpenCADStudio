@@ -933,17 +933,23 @@ impl OpenCADStudio {
                 // the interactive command gathers any number of profiles.
                 let selected: Vec<_> = self.tabs[i].scene.selected_entities().into_iter().collect();
                 let color = self.tabs[i].scene.layer_color(&self.tabs[i].active_layer);
+                let ucs = self.tabs[i].ucs_xform().working_plane();
                 if !selected.is_empty() {
                     let mut cmd = ExtrudeCommand::new_named(cmd, color);
-                    let first_curve = selected
+                    cmd.set_working_plane(ucs);
+                    let anchor = selected
                         .iter()
-                        .find_map(|(_, entity)| crate::entities::curve::entity_curve(entity));
-                    let anchor = first_curve
-                        .as_ref()
+                        .find_map(|(_, entity)| crate::entities::curve::entity_curve(entity))
                         .map(|curve| glam::DVec3::from_array(curve.plane.origin))
                         .unwrap_or(glam::DVec3::ZERO);
-                    let direction = first_curve
-                        .and_then(|curve| curve.plane.normal())
+                    let direction = selected
+                        .iter()
+                        .find_map(|(_, entity)| {
+                            crate::scene::model::sweep_model::extrusion_axis(
+                                entity,
+                                ucs.z.to_array(),
+                            )
+                        })
                         .map(glam::DVec3::from_array);
                     cmd.set_preselection(
                         selected
@@ -961,7 +967,8 @@ impl OpenCADStudio {
                     self.command_line.push_info(&cmd.prompt());
                     self.tabs[i].active_cmd = Some(Box::new(cmd));
                 } else {
-                    let cmd = ExtrudeCommand::new_named(cmd, color);
+                    let mut cmd = ExtrudeCommand::new_named(cmd, color);
+                    cmd.set_working_plane(ucs);
                     self.command_line.push_info(&cmd.wire_density_line(
                         crate::entities::solid3d::clamp_header_isolines(
                             self.tabs[i].scene.document.header.isolines,
@@ -1111,8 +1118,25 @@ impl OpenCADStudio {
                 return Some(Task::done(Message::FbxExport));
             }
 
-            // STEPOUT — export 3D meshes to STEP AP214 format
-            "STEPOUT" | "EXPORTSTEP" | "STPOUT" => {
+            // STEPOUT [AP203|AP214|AP242] — export the drawing's 3D objects
+            // to STEP, exact B-reps where they have one (AP214 by default).
+            cmd if ["STEPOUT", "EXPORTSTEP", "STPOUT"]
+                .contains(&cmd.split_whitespace().next().unwrap_or("")) =>
+            {
+                let keyword = cmd.split_whitespace().nth(1);
+                match keyword.map(crate::io::step::parse_schema) {
+                    None => self.step_schema = crate::io::step::Schema::Ap214,
+                    Some(Some(schema)) => self.step_schema = schema,
+                    Some(None) => {
+                        let error = format!(
+                            "unknown schema {} (AP203, AP214 or AP242)",
+                            keyword.unwrap_or("")
+                        );
+                        self.command_line
+                            .push_error(crate::tf!("STEPOUT: {error}").as_ref());
+                        return Some(Task::none());
+                    }
+                }
                 return Some(Task::done(Message::StepExport));
             }
 
@@ -1161,6 +1185,24 @@ impl OpenCADStudio {
             }
             "EXPORT" => {
                 return Some(Task::done(Message::PlotExport));
+            }
+            // PNGOUT / JPGOUT / BMPOUT / TIFOUT — the selected objects as an
+            // image file.
+            "PNGOUT" | "JPGOUT" | "BMPOUT" | "TIFOUT" => {
+                let handles: Vec<_> = self.tabs[i]
+                    .scene
+                    .selected_entities()
+                    .into_iter()
+                    .map(|(h, _)| h)
+                    .collect();
+                if handles.is_empty() {
+                    use crate::modules::draw::select::SelectObjectsCommand;
+                    let select = SelectObjectsCommand::new(cmd);
+                    self.command_line.push_info(&select.prompt());
+                    self.tabs[i].active_cmd = Some(Box::new(select));
+                } else {
+                    return Some(self.raster_out(cmd, &handles));
+                }
             }
             // PREVIEW [path] — render the plot page to SVG through the plot
             // pipeline, including the plot style, and report its paper size and
@@ -2399,13 +2441,7 @@ impl OpenCADStudio {
                 let write = args.starts_with('W');
                 let scope = args.get(2..).unwrap_or("").trim();
                 let document = &self.tabs[i].scene.document;
-                let link_of = |table: &document::entities::Table| {
-                    table
-                        .rows
-                        .iter()
-                        .flat_map(|row| row.cells.iter())
-                        .find_map(|cell| cell.data_link_handle)
-                };
+                use super::extraction_eval::{LinkUpdate, LinkedCellRange};
                 let wanted_link = scope.strip_prefix("NAME ").and_then(|name| {
                     crate::app::annotation_data::data_link_entries(document)
                         .into_iter()
@@ -2422,26 +2458,45 @@ impl OpenCADStudio {
                 } else {
                     Vec::new()
                 };
-                let jobs: Vec<(document::Handle, document::Handle)> = document
-                    .entities()
-                    .filter_map(|entity| match entity {
-                        document::EntityType::Table(table) => {
-                            link_of(table).map(|link| (entity.common().handle, link))
-                        }
-                        _ => None,
-                    })
-                    .filter(|(table, link)| match scope {
-                        "SEL" => selected.contains(table),
-                        "ALL" => true,
-                        _ => Some(*link) == wanted_link,
-                    })
-                    .collect();
+                let mut jobs = Vec::new();
+                for entity in document.entities() {
+                    let document::EntityType::Table(table) = entity else {
+                        continue;
+                    };
+                    let handle = table.common.handle;
+                    if scope == "SEL" && !selected.contains(&handle) {
+                        continue;
+                    }
+                    let anchors = table.rows.iter().enumerate().flat_map(|(row, entry)| {
+                        entry
+                            .cells
+                            .iter()
+                            .enumerate()
+                            .filter_map(move |(column, cell)| {
+                                let link = cell.data_link_handle?;
+                                Some((
+                                    link,
+                                    LinkedCellRange {
+                                        row,
+                                        column,
+                                        rows: cell.data_link_rows.max(1) as usize,
+                                        columns: cell.data_link_columns.max(1) as usize,
+                                    },
+                                ))
+                            })
+                    });
+                    let limit = if write { 1 } else { usize::MAX };
+                    jobs.extend(anchors.take(limit).filter_map(|(link, range)| {
+                        (matches!(scope, "ALL" | "SEL") || Some(link) == wanted_link)
+                            .then_some((handle, link, range))
+                    }));
+                }
                 self.command_line
                     .push_output(crate::tf!("{} object(s) found.", jobs.len()).as_ref());
                 if write {
                     let mut refused = 0usize;
                     let mut written = 0usize;
-                    for (table_handle, link_handle) in &jobs {
+                    for (table_handle, link_handle, _) in &jobs {
                         let document = &self.tabs[i].scene.document;
                         if !crate::app::annotation_data::data_link_allows_write(
                             document,
@@ -2483,26 +2538,30 @@ impl OpenCADStudio {
                 }
                 let mut updates = Vec::new();
                 let mut failed = 0usize;
-                for (table_handle, link_handle) in &jobs {
+                for (table_handle, link_handle, range) in jobs {
                     let document = &self.tabs[i].scene.document;
                     // An extraction table is refreshed by running its saved
                     // extraction again, under its title row.
-                    let (read, first_linked_row) =
-                        match crate::app::annotation_data::extraction_table_rows(
-                            document,
-                            self.tabs[i].current_path.as_deref(),
-                            *table_handle,
-                            *link_handle,
-                        ) {
-                            Some(rows) => (rows, 1),
-                            None => (
-                                crate::app::annotation_data::read_data_link(document, *link_handle),
-                                0,
-                            ),
-                        };
+                    let (read, range) = match crate::app::annotation_data::extraction_table_rows(
+                        document,
+                        self.tabs[i].current_path.as_deref(),
+                        table_handle,
+                        link_handle,
+                    ) {
+                        Some(rows) => (rows, None),
+                        None => (
+                            crate::app::annotation_data::read_data_link(document, link_handle),
+                            Some(range),
+                        ),
+                    };
                     match read {
                         Ok(rows) if !rows.is_empty() => {
-                            updates.push((*table_handle, *link_handle, rows, first_linked_row))
+                            updates.push(LinkUpdate {
+                                table: table_handle,
+                                link: link_handle,
+                                rows,
+                                range,
+                            });
                         }
                         _ => failed += 1,
                     }
@@ -3102,12 +3161,14 @@ mod tests {
     fn stale_mesh() -> crate::scene::model::mesh_model::MeshLodSet {
         crate::scene::model::mesh_model::MeshLodSet {
             lods: Vec::new(),
+            effective_layer: None,
             material: None,
             face_materials: Default::default(),
             visual_style: None,
             complete: true,
             edge_verts: Vec::new(),
             edge_verts_low: Vec::new(),
+            edge_vert_colors: Vec::new(),
             curved_gens: Vec::new(),
             metrics: Default::default(),
             world_aabb: [0.0; 4],
@@ -3118,6 +3179,7 @@ mod tests {
             instance_color: None,
             edge_color: None,
             instance_aabb: None,
+            display_lods: Default::default(),
         }
     }
 }

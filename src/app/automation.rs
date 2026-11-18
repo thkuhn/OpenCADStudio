@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 #[cfg(not(target_arch = "wasm32"))]
 use sha2::{Digest, Sha256};
 
+use super::control::{layout_listing, page_setup_read};
 use super::OpenCADStudio;
 
 impl OpenCADStudio {
@@ -355,15 +356,15 @@ pub(crate) fn entity_type_matches(entity: &document::EntityType, requested: &str
 /// through a block definition so a reference reports what it draws rather than
 /// where it was placed.
 ///
-/// `custom_label` is the plugin-declared class label for the entity's XDATA
-/// class identity, if a live declaring plugin provides one; it surfaces as
-/// `display_type` ("`<Label>` (`<Native>`)"), while `type` stays the raw
-/// native name so existing scripts and filters keep working.
+/// `custom_label` is the plugin-declared class façade for the entity's XDATA
+/// identity, if a live declaring plugin provides one; it surfaces as
+/// `display_type`, while `type` stays the raw native name so existing scripts
+/// and filters keep working.
 pub(crate) fn entity_json(
     document: &document::Document,
     e: &document::EntityType,
     detail: &str,
-    custom_label: Option<String>,
+    custom_label: Option<crate::plugin::entity_labels::CustomEntityClassLabel>,
 ) -> Value {
     use document::EntityType as E;
     let c = e.common();
@@ -485,6 +486,38 @@ pub(crate) fn entity_json(
                 })
                 .collect();
             map.insert("attribute_children".into(), Value::Array(children));
+        }
+        E::MultiLeader(multileader) => {
+            let leaders: Vec<Value> = multileader
+                .context
+                .leader_roots
+                .iter()
+                .flat_map(|root| {
+                    root.lines.iter().map(move |line| {
+                        json!({
+                            "index": line.index,
+                            "root": root.leader_index,
+                            "points": line.points.iter().map(|point| v3(*point)).collect::<Vec<_>>(),
+                        })
+                    })
+                })
+                .collect();
+            map.insert("leader_count".into(), json!(leaders.len()));
+            map.insert("leaders".into(), json!(leaders));
+        }
+        E::Dimension(dimension) => {
+            map.insert("measurement".into(), json!(dimension.measurement()));
+            map.insert("style".into(), json!(dimension.base().style_name));
+            // A text override replaces the measured value in the display;
+            // reporting it lets a caller tell an edited dimension from a
+            // plain one without reading the entity record.
+            let text = &dimension.base().text;
+            if !text.is_empty() {
+                map.insert(
+                    "text".into(),
+                    json!(crate::entities::text_support::resolve_dxf_special_chars(text)),
+                );
+            }
         }
         _ => {}
     }
@@ -731,6 +764,11 @@ fn audit_ascii_dxf_references(path: &std::path::Path) -> Result<Value, String> {
     // Only a record's first 5/105 is its own handle; SORTENTSTABLE stores its
     // sort handles under 5 as well (#2211).
     let mut record_has_handle = false;
+    // A reactor only notifies its target; one left pointing at an erased
+    // object (common in drawings from other CAD) is an AUDIT warning there,
+    // not a broken file, so it is reported apart and does not fail the save.
+    let mut in_reactors = false;
+    let mut reactors = Vec::new();
     for pair in lines.chunks_exact(2) {
         let Ok(code) = pair[0].trim().parse::<i32>() else {
             return Ok(
@@ -745,8 +783,14 @@ fn audit_ascii_dxf_references(path: &std::path::Path) -> Result<Value, String> {
             version = Some(value.clone());
             variable = None;
         }
+        if code == 102 {
+            in_reactors = value == "{ACAD_REACTORS";
+        }
         if code == 0 {
             record_has_handle = false;
+            in_reactors = false;
+        } else if code == 330 && in_reactors {
+            reactors.push(value);
         } else if code == 5 || code == 105 {
             if !std::mem::replace(&mut record_has_handle, true) && !declared.insert(value.clone()) {
                 duplicate.insert(value.clone());
@@ -756,6 +800,10 @@ fn audit_ascii_dxf_references(path: &std::path::Path) -> Result<Value, String> {
         }
     }
     let dangling: std::collections::BTreeSet<String> = references
+        .into_iter()
+        .filter(|handle| !declared.contains(handle))
+        .collect();
+    let dangling_reactors: std::collections::BTreeSet<String> = reactors
         .into_iter()
         .filter(|handle| !declared.contains(handle))
         .collect();
@@ -850,6 +898,7 @@ fn audit_ascii_dxf_references(path: &std::path::Path) -> Result<Value, String> {
         "declared_handles":declared.len() - 1,
         "duplicate_handles":duplicate,
         "dangling_handles":dangling,
+        "dangling_reactors":dangling_reactors,
         "orphaned_objects":orphaned_objects,
         "declared_version":version,
     }))
@@ -959,7 +1008,7 @@ impl OpenCADStudio {
                 self.tabs[i].is_start = false;
                 // A fresh document became resident (API v9): the post-op
                 // boundary announces `DocumentOpened`.
-                self.tabs[i].note_document_loaded();
+                self.tabs[i].note_document_loaded(None);
                 self.entity_summary()
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -983,6 +1032,10 @@ impl OpenCADStudio {
                         let i = self.active_tab;
                         self.tabs[i].scene.clear();
                         self.tabs[i].scene.document = doc;
+                        self.tabs[i].xref_unloaded =
+                            crate::io::xref_model::UnloadSet::from_document(
+                                &self.tabs[i].scene.document,
+                            );
                         self.tabs[i].scene.sync_annotation_scale_from_header();
                         self.tabs[i].scene.bump_layout_epoch();
                         self.tabs[i].scene.bump_scale_epoch();
@@ -1004,7 +1057,7 @@ impl OpenCADStudio {
                         self.tabs[i].scene.rebuild_derived_caches();
                         // The opened document settled (API v9): the post-op
                         // boundary announces `DocumentOpened` once for this load.
-                        self.tabs[i].note_document_loaded();
+                        self.tabs[i].note_document_loaded(None);
                         // DXEVAL: an open through automation compares the
                         // extraction tables as an open from the GUI does.
                         let _ = self.evaluate_extraction_tables(
@@ -1083,6 +1136,13 @@ impl OpenCADStudio {
             "records" => self.record_query(&req),
             "record_schema" => self.record_schema(&req),
             "capabilities" => self.record_capabilities(),
+            "layouts" => layout_listing(&self.tabs[self.active_tab].scene),
+            "xrefs" => self.control_xrefs(&req),
+            "page_setup_get" => page_setup_read(
+                &self.tabs[self.active_tab].scene,
+                req["layout"].as_str().unwrap_or(""),
+            )
+            .unwrap_or_else(|error| error),
             "layers" => {
                 let i = self.active_tab;
                 let offset = req["offset"].as_u64().unwrap_or(0) as usize;
@@ -1281,6 +1341,16 @@ impl OpenCADStudio {
                 let Some(path) = path else {
                     return err("save: no \"path\" and the document has none");
                 };
+                if let Some(session) = &self.tabs[i].ifccad_session {
+                    if let Err(error) = session.check_destination(
+                        &self.tabs[i].scene.document,
+                        path.extension()
+                            .and_then(|ext| ext.to_str())
+                            .unwrap_or_default(),
+                    ) {
+                        return err(format!("save: {error}"));
+                    }
+                }
                 // A .dwt target is written as DWG bytes through a hidden
                 // scratch file and renamed afterwards — DWT is a DWG-family
                 // file, and the plain io path keeps no locks on the scratch.
@@ -1293,7 +1363,7 @@ impl OpenCADStudio {
                         path.file_name().unwrap().to_string_lossy()
                     ));
                     self.tabs[i].scene.update_fields(2, None);
-                    let document = self.tabs[i].scene.document_for_save();
+                    let document = self.tabs[i].document_for_save();
                     if let Err(e) = crate::io::save(&document, &scratch) {
                         return err(format!("save: {e}"));
                     }
@@ -1322,7 +1392,7 @@ impl OpenCADStudio {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 let result =
-                    self.save_tab_synchronously_protected_as(i, path.clone(), version, true);
+                    self.save_tab_synchronously_protected_as(i, path.clone(), version, true, false);
                 #[cfg(target_arch = "wasm32")]
                 let result = crate::io::save(&self.tabs[i].scene.document, &path)
                     .map_err(crate::io::SaveFailure::other);
@@ -1375,7 +1445,11 @@ impl OpenCADStudio {
                 }
                 Some(iced_runtime::Action::Widget(_))
                 | Some(iced_runtime::Action::Tick)
-                | Some(iced_runtime::Action::Reload) => {}
+                | Some(iced_runtime::Action::Reload)
+                // Raising a window is for the person at the screen.
+                | Some(iced_runtime::Action::Window(
+                    iced_runtime::window::Action::GainFocus(_),
+                )) => {}
                 Some(action) => return Err(format!("GUI runtime required for {action:?}")),
                 None => {
                     streams.pop();
@@ -1545,9 +1619,21 @@ impl OpenCADStudio {
             {
                 continue;
             }
+            let to_json = || {
+                entity_json(
+                    &tab.scene.document,
+                    e,
+                    detail,
+                    crate::plugin::entity_labels::custom_entity_class_label(
+                        &self.disabled_plugins,
+                        e,
+                    ),
+                )
+            };
+            let entity = req["where"].as_array().map(|_| to_json());
             if let Some(filters) = req["where"].as_array() {
-                // Filters address  with RFC 6901 pointers, the
-                // same contract as the records op.
+                // Resolve against the record at the requested detail first,
+                // then raw properties for legacy paths such as /common/layer.
                 let properties = serde_json::to_value(e).ok().and_then(|wrapper| {
                     wrapper
                         .as_object()
@@ -1559,9 +1645,14 @@ impl OpenCADStudio {
                     let actual = if path.is_empty() {
                         properties.as_ref()
                     } else {
-                        properties
+                        entity
                             .as_ref()
-                            .and_then(|properties| properties.pointer(path))
+                            .and_then(|record| record.pointer(path))
+                            .or_else(|| {
+                                properties
+                                    .as_ref()
+                                    .and_then(|properties| properties.pointer(path))
+                            })
                     };
                     match crate::app::record_api::compare(
                         actual,
@@ -1614,12 +1705,7 @@ impl OpenCADStudio {
             if near.is_some() && nearest.is_none() {
                 continue;
             }
-            let mut entity = entity_json(
-                &tab.scene.document,
-                e,
-                detail,
-                crate::plugin::entity_labels::custom_entity_class_label(&self.disabled_plugins, e),
-            );
+            let mut entity = entity.unwrap_or_else(to_json);
             entity.as_object_mut().expect("entity JSON object").insert(
                 "space".into(),
                 space_names
@@ -1644,10 +1730,9 @@ impl OpenCADStudio {
             matched.push((nearest.map(|nearest| nearest.distance), entity));
         }
         if near.is_some() {
-            matched.sort_by(|left, right| {
-                left.0
-                    .partial_cmp(&right.0)
-                    .unwrap_or(std::cmp::Ordering::Equal)
+            matched.sort_by(|left, right| match (left.0, right.0) {
+                (Some(left), Some(right)) => left.total_cmp(&right),
+                (left, right) => left.is_some().cmp(&right.is_some()),
             });
         }
         let count = matched.len();
@@ -1867,6 +1952,16 @@ impl OpenCADStudio {
                 json!({"ok":false,"code":"temporary_document","error":"Test Block is temporary and cannot be saved."}),
             );
         }
+        if self.tabs[i]
+            .ifccad_session
+            .as_ref()
+            .is_some_and(ocs_save::IfccadSession::has_native_context)
+        {
+            return Err(json!({
+                "ok": false, "status": "failed", "code": "unsupported_format",
+                "error": "This drawing has retained IFCCAD content. Use Save as .ifccad.",
+            }));
+        }
         let Some(raw_path) = req["path"].as_str() else {
             return Err(
                 json!({"ok":false,"status":"failed","code":"path_required","error":"save_verified requires an explicit absolute path"}),
@@ -1920,7 +2015,7 @@ impl OpenCADStudio {
         self.prepare_native_save(i);
         // The same snapshot a normal save writes: display-only overrides and
         // resolved xref content stay out of the file.
-        let snapshot = self.tabs[i].scene.document_for_save();
+        let snapshot = self.tabs[i].document_for_save();
         // Bake simulation: save_as_version mints *D geometry blocks on its
         // private clone, so the reopened manifest always contains baked
         // sub-entities. Compare against the same baked view or every new
@@ -2239,6 +2334,7 @@ mod tests {
                 path.clone(),
                 document,
                 caches,
+                None,
             )),
         ));
 
@@ -2532,7 +2628,7 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&path);
         let version = app.tabs[i].scene.document.version;
-        app.save_tab_synchronously_protected_as(i, path.clone(), version, true)
+        app.save_tab_synchronously_protected_as(i, path.clone(), version, true, false)
             .expect("initial protected save");
 
         let result = app
@@ -2617,6 +2713,69 @@ mod tests {
         assert_eq!(audit["ok"], false, "{audit}");
         assert_eq!(audit["dangling_handles"], serde_json::json!(["2"]));
         let _ = std::fs::remove_file(path);
+    }
+
+    /// A reactor naming an object that is gone (as drawings from other CAD
+    /// carry) is reported, but the file is sound; an owner that is gone is not.
+    #[test]
+    fn raw_dxf_audit_reports_dangling_reactors_without_failing() {
+        let path =
+            std::env::temp_dir().join(format!("ocs_dangling_reactor_{}.dxf", std::process::id()));
+        std::fs::write(
+            &path,
+            "  0
+LINE
+  5
+1
+102
+{ACAD_REACTORS
+330
+DEAD
+102
+}
+330
+1
+",
+        )
+        .unwrap();
+        let audit = super::audit_ascii_dxf_references(&path).unwrap();
+        assert_eq!(audit["ok"], true, "{audit}");
+        assert_eq!(audit["dangling_reactors"], serde_json::json!(["DEAD"]));
+        assert_eq!(audit["dangling_handles"], serde_json::json!([]));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// The same through save_verified: a line whose reactor names a missing
+    /// object saves as DXF, as it already did as DWG.
+    #[test]
+    fn save_verified_dxf_tolerates_a_dangling_entity_reactor() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        app.automation_op(r#"{"op":"run","cmd":"LINE 0,0 10,0"}"#);
+        {
+            let document = &mut app.tabs[app.active_tab].scene.document;
+            let handle = document.entities().next().unwrap().common().handle;
+            document
+                .get_entity_mut(handle)
+                .unwrap()
+                .common_mut()
+                .reactors
+                .push(document::Handle::new(0xDEAD0));
+        }
+        for format in ["dwg", "dxf"] {
+            let path = std::env::temp_dir().join(format!(
+                "ocs_dangling_reactor_save_{}.{format}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_file(&path);
+            let result = app
+                .save_verified_request(&serde_json::json!({
+                    "path":path,"target_format":format,"target_version":"AC1027","overwrite":true,
+                }))
+                .unwrap_or_else(|error| panic!("{format}: {error}"));
+            assert_eq!(result["verified"], true, "{format}: {result}");
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// SORTENTSTABLE keeps its sort handles under code 5 after its own; they
@@ -3430,6 +3589,51 @@ mod tests {
     }
 
     #[test]
+    fn query_where_resolves_summary_and_full_record_paths() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let created = mutate(
+            &mut app,
+            r#"{"protocol":1,"op":"entities_create","request_id":"where-record-paths","document_id":{doc},"entities":[
+                {"type":"Line","start":[0,0],"end":[10,0],"color":1},
+                {"type":"Solid","corners":[[0,0,0],[2,0,0],[0,2,0]],"color":1},
+                {"type":"Solid","corners":[[3,0,0],[5,0,0],[3,2,0]],"color":2}
+            ]}"#,
+        );
+        assert_eq!(created["ok"], true, "{created}");
+
+        for detail in ["summary", "geometry", "full"] {
+            let q = app.automation_op(&format!(
+                r#"{{"op":"query","type":"Line","detail":"{detail}","where":[{{"path":"/layer","op":"eq","value":"0"}}]}}"#
+            ));
+            assert_eq!(q["ok"], true, "{q}");
+            assert_eq!(q["count"], 1, "{q}");
+            assert_eq!(q["entities"][0]["layer"], "0");
+        }
+
+        let q = app.automation_op(
+            r#"{"op":"query","type":"Solid","detail":"full","where":[{"path":"/properties/common/color/Index","op":"eq","value":1}]}"#,
+        );
+        assert_eq!(q["ok"], true, "{q}");
+        assert_eq!(q["count"], 1, "{q}");
+        assert_eq!(
+            q["entities"][0]["properties"]["common"]["color"]["Index"],
+            1
+        );
+
+        let q = app.automation_op(
+            r#"{"op":"query","detail":"full","where":[{"path":"/type","op":"eq","value":"Solid"},{"path":"/properties/common/color/Index","op":"eq","value":1}]}"#,
+        );
+        assert_eq!(q["ok"], true, "{q}");
+        assert_eq!(q["count"], 1, "{q}");
+
+        let q = app.automation_op(
+            r#"{"op":"query","type":"Solid","detail":"full","where":[{"path":"properties/common/color/Index","op":"eq","value":1}]}"#,
+        );
+        assert_eq!(q["ok"], false, "{q}");
+    }
+
+    #[test]
     fn text_entities_expose_plain_text_and_usable_bounds() {
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -3468,6 +3672,26 @@ mod tests {
         assert_eq!(caps["operations"]["xdata_set"], true);
         assert_eq!(caps["operations"]["xdata_get"], true);
         assert_eq!(caps["operations"]["view_focus"], true);
+        assert_eq!(caps["operations"]["entities_set"], true);
+        assert_eq!(caps["operations"]["dgn_import"], true);
+        for operation in [
+            "layouts",
+            "page_setup_get",
+            "layout_create",
+            "layout_rename",
+            "layout_activate",
+            "layout_delete",
+            "page_setup_set",
+            "xrefs",
+            "xref_reload",
+            "xref_unload",
+            "xref_detach",
+            "xref_bind",
+            "xref_set_path",
+            "xref_set_type",
+        ] {
+            assert_eq!(caps["operations"][operation], true, "{operation}");
+        }
     }
 
     // ---------- entity operations (P0) ----------
@@ -3485,6 +3709,74 @@ mod tests {
             r#"{{"op":"query","type":"{kind}","detail":"summary"}}"#
         ));
         q["count"].as_u64().unwrap()
+    }
+
+    fn entities_set_core(app: &mut OpenCADStudio, request: Value) -> Value {
+        match app.entities_set_for_test(&request) {
+            Ok(result) => json!({"ok":true,"result":result}),
+            Err(error) => error,
+        }
+    }
+
+    fn add_common_test_line(
+        app: &mut OpenCADStudio,
+        color: document::types::Color,
+    ) -> document::Handle {
+        let mut entity = document::EntityType::Line(document::entities::Line::from_points(
+            document::types::Vector3::new(0.0, 0.0, 0.0),
+            document::types::Vector3::new(10.0, 0.0, 0.0),
+        ));
+        entity.common_mut().color = color;
+        let i = app.active_tab;
+        app.tabs[i].scene.add_entity(entity)
+    }
+
+    fn add_test_layer(app: &mut OpenCADStudio, name: &str) -> document::Handle {
+        let i = app.active_tab;
+        let document = &mut app.tabs[i].scene.document;
+        let mut layer = document::tables::Layer::new(name);
+        layer.handle = document.allocate_handle();
+        let handle = layer.handle;
+        document.layers.add(layer).unwrap();
+        handle
+    }
+
+    fn add_test_linetype(app: &mut OpenCADStudio, name: &str) -> document::Handle {
+        let i = app.active_tab;
+        let document = &mut app.tabs[i].scene.document;
+        if let Some(existing) = document.line_types.get(name) {
+            return existing.handle;
+        }
+        let mut linetype = document::tables::LineType::new(name);
+        linetype.handle = document.allocate_handle();
+        let handle = linetype.handle;
+        document.line_types.add(linetype).unwrap();
+        handle
+    }
+
+    fn handle_text(handle: document::Handle) -> String {
+        format!("{:X}", handle.value())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn add_bulk_test_lines(
+        app: &mut OpenCADStudio,
+        count: usize,
+        mut color: impl FnMut(usize) -> document::types::Color,
+    ) -> Vec<document::Handle> {
+        let entities = (0..count)
+            .map(|index| {
+                let x = index as f64 * 0.01;
+                let mut entity = document::EntityType::Line(document::entities::Line::from_points(
+                    document::types::Vector3::new(x, 0.0, 0.0),
+                    document::types::Vector3::new(x + 0.005, 0.0, 0.0),
+                ));
+                entity.common_mut().color = color(index);
+                entity
+            })
+            .collect();
+        let i = app.active_tab;
+        app.tabs[i].scene.add_entities(entities)
     }
 
     #[test]
@@ -3645,6 +3937,832 @@ mod tests {
             r#"{"protocol":1,"op":"entities_create","request_id":"d8-style-ok","document_id":{doc},"entities":[{"type":"MText","value":"x","position":[0,0],"style":"OCSM_GB"}]}"#,
         );
         assert_eq!(created["ok"], true, "{created}");
+    }
+
+    #[test]
+    fn entities_set_applies_mixed_fields_and_all_color_forms() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let wall_handle = add_test_layer(&mut app, "Walls");
+        let dash_handle = add_test_linetype(&mut app, "DASHED");
+        let first = add_common_test_line(&mut app, document::types::Color::Index(1));
+        let second = add_common_test_line(&mut app, document::types::Color::Index(2));
+        let i = app.active_tab;
+        {
+            let common = app.tabs[i]
+                .scene
+                .document
+                .get_entity_mut(first)
+                .unwrap()
+                .common_mut();
+            common.color_name = Some("BOOK$OLD".into());
+            common.color_book_handle = Some(document::Handle::new(0xABCD));
+        }
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let request = json!({
+            "op":"entities_set",
+            "request_id":"mixed-common-properties",
+            "document_id":app.tabs[i].id,
+            "revision":app.tabs[i].edit_revision,
+            "geometry_revision":app.tabs[i].scene.geometry_epoch,
+            "camera_revision":app.tabs[i].scene.camera_generation,
+            "selection":[],
+            "client_id":"test",
+            "steps":[],
+            "protocol":1,
+            "session_id":"test-session",
+            "token":"test-token",
+            "active_only":false,
+            // A batch transport may leave resolved binding metadata on the
+            // dispatched step. It is transport data, not an editable field.
+            "bindings":{"handles":{"step":0,"path":"/result/handles"}},
+            "handles":[handle_text(first),handle_text(second)],
+            "layer":"wAlLs",
+            "color":{"Rgb":{"r":24,"g":0,"b":0}},
+            "linetype":"dAsHeD",
+            "linetype_scale":2.5,
+            "invisible":true,
+        });
+        let result = entities_set_core(&mut app, request);
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(
+            result["result"],
+            json!({"requested":2,"written":2,"unchanged":0})
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+        assert_eq!(
+            app.tabs[i].history.undo_stack.last().unwrap().label(),
+            "ENTITIESSET"
+        );
+        let layer_handle = app.tabs[i]
+            .scene
+            .document
+            .get_entity(first)
+            .unwrap()
+            .common()
+            .layer_handle;
+        for handle in [first, second] {
+            let common = app.tabs[i]
+                .scene
+                .document
+                .get_entity(handle)
+                .unwrap()
+                .common();
+            assert_eq!(common.layer, "Walls");
+            assert_eq!(common.layer_handle, Some(wall_handle));
+            assert_eq!(
+                common.color,
+                document::types::Color::Rgb { r: 24, g: 0, b: 0 }
+            );
+            assert_eq!(common.color_name, None);
+            assert_eq!(common.color_book_handle, None);
+            assert_eq!(common.linetype, "DASHED");
+            assert_eq!(common.linetype_handle, Some(dash_handle));
+            assert_eq!(common.linetype_scale, 2.5);
+            assert!(common.invisible);
+        }
+        assert_eq!(layer_handle, Some(wall_handle));
+
+        let color_cases = [
+            (json!("ByLayer"), document::types::Color::ByLayer, 1),
+            (json!("ByBlock"), document::types::Color::ByBlock, 1),
+            (json!(0), document::types::Color::ByBlock, 0),
+            (json!(1), document::types::Color::Index(1), 1),
+            (json!(256), document::types::Color::ByLayer, 1),
+            (json!({"Index":0}), document::types::Color::ByBlock, 1),
+            (json!({"Index":256}), document::types::Color::ByLayer, 1),
+            (json!({"Index":5}), document::types::Color::Index(5), 1),
+            (
+                json!({"Rgb":{"r":24,"g":0,"b":0}}),
+                document::types::Color::Rgb { r: 24, g: 0, b: 0 },
+                1,
+            ),
+            (
+                json!({"rgb":[0,128,255]}),
+                document::types::Color::Rgb {
+                    r: 0,
+                    g: 128,
+                    b: 255,
+                },
+                1,
+            ),
+        ];
+        for (color, expected, written) in color_cases {
+            let result = entities_set_core(
+                &mut app,
+                json!({"handles":[handle_text(first)],"color":color}),
+            );
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(result["result"]["written"], written);
+            assert_eq!(result["result"]["unchanged"], 1 - written);
+            let common = app.tabs[i]
+                .scene
+                .document
+                .get_entity(first)
+                .unwrap()
+                .common();
+            assert_eq!(common.color, expected);
+            assert_eq!(common.color_name, None);
+            assert_eq!(common.color_book_handle, None);
+        }
+
+        let by_block = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(first)],"linetype":"byblock"}),
+        );
+        assert_eq!(by_block["result"]["written"], 1);
+        let by_layer = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(first)],"linetype":"BYLAYER"}),
+        );
+        assert_eq!(by_layer["result"]["written"], 1);
+        let common = app.tabs[i]
+            .scene
+            .document
+            .get_entity(first)
+            .unwrap()
+            .common();
+        assert_eq!(common.linetype, "");
+        assert_eq!(common.linetype_handle, None);
+        let repeated = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(first)],"linetype":"ByLayer","invisible":false}),
+        );
+        assert_eq!(repeated["result"]["written"], 1);
+        assert!(
+            !app.tabs[i]
+                .scene
+                .document
+                .get_entity(first)
+                .unwrap()
+                .common()
+                .invisible
+        );
+        let exact_false = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(first)],"invisible":false}),
+        );
+        assert_eq!(exact_false["result"]["written"], 0);
+        assert_eq!(exact_false["result"]["unchanged"], 1);
+    }
+
+    #[test]
+    fn entities_set_rejects_bad_handle_unknown_field_and_locked_layer_atomically() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        add_test_layer(&mut app, "Walls");
+        let locked_handle = add_test_layer(&mut app, "Locked");
+        let first = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let second = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let i = app.active_tab;
+        app.tabs[i].dirty = false;
+        let first_before = app.tabs[i]
+            .scene
+            .document
+            .get_entity(first)
+            .unwrap()
+            .clone();
+        let second_before = app.tabs[i]
+            .scene
+            .document
+            .get_entity(second)
+            .unwrap()
+            .clone();
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let revision_before = app.tabs[i].edit_revision;
+        let geometry_before = app.tabs[i].scene.geometry_epoch;
+
+        let missing = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(first),"FFFFFFFFFFFFFFFF"],"color":1}),
+        );
+        assert_eq!(missing["ok"], false);
+        assert_eq!(missing["code"], "entity_absent");
+        let unknown = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(first),handle_text(second)],"layer":"Walls","colour":1}),
+        );
+        assert_eq!(unknown["ok"], false);
+        assert_eq!(unknown["code"], "unknown_entity_field");
+        for handle in [first, second] {
+            assert_eq!(
+                app.tabs[i].scene.document.get_entity(handle).unwrap(),
+                if handle == first {
+                    &first_before
+                } else {
+                    &second_before
+                }
+            );
+        }
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+        assert_eq!(app.tabs[i].edit_revision, revision_before);
+        assert_eq!(app.tabs[i].scene.geometry_epoch, geometry_before);
+        assert!(!app.tabs[i].dirty);
+
+        {
+            let document = &mut app.tabs[i].scene.document;
+            let common = document.get_entity_mut(second).unwrap().common_mut();
+            common.layer = "Locked".into();
+            common.layer_handle = Some(locked_handle);
+            document.layers.get_mut("Locked").unwrap().flags.locked = true;
+        }
+        let second_locked = app.tabs[i]
+            .scene
+            .document
+            .get_entity(second)
+            .unwrap()
+            .clone();
+        let locked = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(first),handle_text(second)],"layer":"Walls","color":3}),
+        );
+        assert_eq!(locked["ok"], false);
+        assert_eq!(locked["code"], "layer_locked");
+        assert_eq!(
+            app.tabs[i].scene.document.get_entity(first).unwrap(),
+            &first_before
+        );
+        assert_eq!(
+            app.tabs[i].scene.document.get_entity(second).unwrap(),
+            &second_locked
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+        assert_eq!(app.tabs[i].edit_revision, revision_before);
+        assert_eq!(app.tabs[i].scene.geometry_epoch, geometry_before);
+        assert!(!app.tabs[i].dirty);
+    }
+
+    #[test]
+    fn entities_set_strictly_validates_values_without_writing() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let handle = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let i = app.active_tab;
+        app.tabs[i].dirty = false;
+        let before = app.tabs[i]
+            .scene
+            .document
+            .get_entity(handle)
+            .unwrap()
+            .clone();
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let geometry_before = app.tabs[i].scene.geometry_epoch;
+        let text = handle_text(handle);
+        let cases = [
+            ("invalid_layer", json!({"layer":null})),
+            ("invalid_color", json!({"color":null})),
+            ("invalid_color", json!({"color":257})),
+            ("invalid_color", json!({"color":{"Index":257}})),
+            ("invalid_color", json!({"color":1.0})),
+            ("invalid_color", json!({"color":{"Index":5,"extra":true}})),
+            (
+                "invalid_color",
+                json!({"color":{"Rgb":{"r":1,"g":2,"b":3,"extra":0}}}),
+            ),
+            ("invalid_color", json!({"color":{"rgb":[1,2]}})),
+            ("invalid_linetype", json!({"linetype":null})),
+            ("invalid_linetype_scale", json!({"linetype_scale":0})),
+            ("invalid_linetype_scale", json!({"linetype_scale":"1"})),
+            ("invalid_invisible", json!({"invisible":null})),
+            ("invalid_invisible", json!({"invisible":0})),
+            ("invalid_label", json!({"color":1,"label":null})),
+            ("invalid_label", json!({"color":1,"label":""})),
+            ("layer_missing", json!({"layer":"NO_SUCH_LAYER"})),
+            ("linetype_missing", json!({"linetype":"NO_SUCH_LINETYPE"})),
+            ("unknown_entity_field", json!({"color":1,"stray":true})),
+        ];
+        for (code, patch) in cases {
+            let mut request = json!({"op":"entities_set","handles":[text.clone()]});
+            for (key, value) in patch.as_object().unwrap() {
+                request[key.as_str()] = value.clone();
+            }
+            let result = entities_set_core(&mut app, request);
+            assert_eq!(result["ok"], false, "{result}");
+            assert_eq!(result["code"], code, "{result}");
+            assert_eq!(
+                app.tabs[i].scene.document.get_entity(handle).unwrap(),
+                &before
+            );
+            assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+            assert_eq!(app.tabs[i].scene.geometry_epoch, geometry_before);
+            assert!(!app.tabs[i].dirty);
+        }
+
+        for (code, request) in [
+            ("handles_required", json!({"handles":[],"color":1})),
+            (
+                "duplicate_handle",
+                json!({"handles":[text.clone(),text.clone()],"color":1}),
+            ),
+            (
+                "properties_required",
+                json!({"handles":[text.clone()],"label":"label alone"}),
+            ),
+        ] {
+            let result = entities_set_core(&mut app, request);
+            assert_eq!(result["code"], code, "{result}");
+            assert_eq!(
+                app.tabs[i].scene.document.get_entity(handle).unwrap(),
+                &before
+            );
+            assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+            assert_eq!(app.tabs[i].scene.geometry_epoch, geometry_before);
+            assert!(!app.tabs[i].dirty);
+        }
+    }
+
+    #[test]
+    fn entities_set_all_noop_and_repeated_request_leave_no_history_or_dirty_state() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let handle = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let i = app.active_tab;
+        app.tabs[i].dirty = false;
+        let before = app.tabs[i]
+            .scene
+            .document
+            .get_entity(handle)
+            .unwrap()
+            .clone();
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let redo_before = app.tabs[i].history.redo_stack.len();
+        let revision_before = app.tabs[i].edit_revision;
+        let geometry_before = app.tabs[i].scene.geometry_epoch;
+        let request = json!({
+            "op":"entities_set",
+            "request_id":"replayed-noop",
+            "handles":[handle_text(handle)],
+            "color":"ByLayer",
+        });
+        let first = entities_set_core(&mut app, request.clone());
+        let replay = entities_set_core(&mut app, request);
+        for result in [first, replay] {
+            assert_eq!(result["ok"], true, "{result}");
+            assert_eq!(
+                result["result"],
+                json!({"requested":1,"written":0,"unchanged":1})
+            );
+        }
+        assert_eq!(
+            app.tabs[i].scene.document.get_entity(handle).unwrap(),
+            &before
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+        assert_eq!(app.tabs[i].history.redo_stack.len(), redo_before);
+        assert!(app.tabs[i].history.pending.is_none());
+        assert_eq!(app.tabs[i].edit_revision, revision_before);
+        assert_eq!(app.tabs[i].scene.geometry_epoch, geometry_before);
+        assert!(!app.tabs[i].dirty);
+    }
+
+    #[test]
+    fn entities_set_is_one_custom_labelled_undo_and_redo_step() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let handle = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let i = app.active_tab;
+        app.tabs[i].dirty = false;
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let result = entities_set_core(
+            &mut app,
+            json!({
+                "handles":[handle_text(handle)],
+                "color":{"Index":5},
+                "invisible":true,
+                "label":"Parcel cleanup",
+            }),
+        );
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+        assert_eq!(
+            app.tabs[i].history.undo_stack.last().unwrap().label(),
+            "Parcel cleanup"
+        );
+        assert!(app.tabs[i].dirty);
+
+        app.undo_active_tab();
+        let common = app.tabs[i]
+            .scene
+            .document
+            .get_entity(handle)
+            .unwrap()
+            .common();
+        assert_eq!(common.color, document::types::Color::ByLayer);
+        assert!(!common.invisible);
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+        assert_eq!(app.tabs[i].history.redo_stack.len(), 1);
+        assert!(!app.tabs[i].dirty);
+
+        app.redo_active_tab();
+        let common = app.tabs[i]
+            .scene
+            .document
+            .get_entity(handle)
+            .unwrap()
+            .common();
+        assert_eq!(common.color, document::types::Color::Index(5));
+        assert!(common.invisible);
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+        assert!(app.tabs[i].history.redo_stack.is_empty());
+        assert!(app.tabs[i].dirty);
+    }
+
+    #[test]
+    fn entities_set_protocol_envelope_replays_without_a_second_write() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let handle = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let i = app.active_tab;
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let request = format!(
+            r#"{{"protocol":1,"op":"entities_set","request_id":"entities-set-protocol","document_id":{{doc}},"handles":["{}"],"color":{{"Index":5}},"label":"Protocol cleanup"}}"#,
+            handle_text(handle)
+        );
+        let first = mutate(&mut app, &request);
+        assert_eq!(first["ok"], true, "{first}");
+        assert_eq!(first["result"]["written"], 1);
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+        let replay = mutate(&mut app, &request);
+        assert_eq!(replay, first);
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+
+        let changed = mutate(
+            &mut app,
+            &format!(
+                r#"{{"protocol":1,"op":"entities_set","request_id":"entities-set-protocol","document_id":{{doc}},"handles":["{}"],"color":2}}"#,
+                handle_text(handle)
+            ),
+        );
+        assert_eq!(changed["code"], "request_id_reused");
+        assert_eq!(
+            app.tabs[i]
+                .scene
+                .document
+                .get_entity(handle)
+                .unwrap()
+                .common()
+                .color,
+            document::types::Color::Index(5)
+        );
+        let missing = mutate(
+            &mut app,
+            &format!(
+                r#"{{"protocol":1,"op":"entities_set","request_id":"entities-set-missing","document_id":{{doc}},"handles":["{}","FFFFFFFFFFFFFFFF"],"color":1}}"#,
+                handle_text(handle)
+            ),
+        );
+        assert_eq!(missing["code"], "entity_absent");
+        assert_eq!(
+            app.tabs[i]
+                .scene
+                .document
+                .get_entity(handle)
+                .unwrap()
+                .common()
+                .color,
+            document::types::Color::Index(5)
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+    }
+
+    #[test]
+    fn entities_set_preserves_construction_styling_and_refuses_plugin_owned_writes() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        add_test_layer(&mut app, "Walls");
+        add_test_linetype(&mut app, "DASHED");
+        let construction = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let ordinary = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let restricted = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let i = app.active_tab;
+        {
+            let common = app.tabs[i]
+                .scene
+                .document
+                .get_entity_mut(construction)
+                .unwrap()
+                .common_mut();
+            let mut record = document::xdata::ExtendedDataRecord::new("OCS_BLOCK_CONSTRUCTION");
+            record.add_value(document::xdata::XDataValue::Integer16(1));
+            record.add_value(document::xdata::XDataValue::Integer16(0));
+            common.extended_data.add_record(record);
+            common.invisible = true;
+        }
+        app.tabs[i].dirty = false;
+        let construction_before = app.tabs[i]
+            .scene
+            .document
+            .get_entity(construction)
+            .unwrap()
+            .clone();
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let geometry_before = app.tabs[i].scene.geometry_epoch;
+        let unchanged = entities_set_core(
+            &mut app,
+            json!({
+                "handles":[handle_text(construction)],
+                "layer":"Walls",
+                "color":2,
+                "linetype":"DASHED",
+                "invisible":false,
+            }),
+        );
+        assert_eq!(unchanged["result"]["written"], 0);
+        assert_eq!(unchanged["result"]["unchanged"], 1);
+        assert_eq!(
+            app.tabs[i].scene.document.get_entity(construction).unwrap(),
+            &construction_before
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+        assert_eq!(app.tabs[i].scene.geometry_epoch, geometry_before);
+        assert!(!app.tabs[i].dirty);
+
+        let ordinary_before = app.tabs[i]
+            .scene
+            .document
+            .get_entity(ordinary)
+            .unwrap()
+            .clone();
+        app.tabs[i]
+            .scene
+            .set_reference_only_membership(restricted, true);
+        let reference = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(ordinary),handle_text(restricted)],"color":4}),
+        );
+        assert_eq!(reference["code"], "reference_only");
+        assert_eq!(
+            app.tabs[i].scene.document.get_entity(ordinary).unwrap(),
+            &ordinary_before
+        );
+        app.tabs[i]
+            .scene
+            .set_reference_only_membership(restricted, false);
+
+        {
+            let common = app.tabs[i]
+                .scene
+                .document
+                .get_entity_mut(restricted)
+                .unwrap()
+                .common_mut();
+            let mut stamp = document::xdata::ExtendedDataRecord::new("CVIFC-CLASS:LINE");
+            stamp.add_value(document::xdata::XDataValue::Integer32(1));
+            stamp.add_value(document::xdata::XDataValue::String(String::new()));
+            stamp.add_value(document::xdata::XDataValue::Integer32(1));
+            common.extended_data.add_record(stamp);
+        }
+        let native_disabled = entities_set_core(
+            &mut app,
+            json!({"handles":[handle_text(ordinary),handle_text(restricted)],"color":4}),
+        );
+        assert_eq!(native_disabled["code"], "native_edit_disabled");
+        assert_eq!(
+            app.tabs[i].scene.document.get_entity(ordinary).unwrap(),
+            &ordinary_before
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+        assert_eq!(app.tabs[i].scene.geometry_epoch, geometry_before);
+        assert!(!app.tabs[i].dirty);
+    }
+
+    #[test]
+    fn entities_set_invalidates_an_arbitrary_block_member() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let line = add_common_test_line(&mut app, document::types::Color::ByLayer);
+        let defined = mutate(
+            &mut app,
+            &format!(
+                r#"{{"protocol":1,"op":"block_define","request_id":"set-block-member","document_id":{{doc}},"name":"SET_MEMBER","base":[0,0,0],"handles":["{}"]}}"#,
+                handle_text(line)
+            ),
+        );
+        assert_eq!(defined["ok"], true, "{defined}");
+        let i = app.active_tab;
+        // BLOCK_DEFINE moves the source into the definition and may allocate a
+        // fresh member handle; address the stored member, not the erased source.
+        let line = app.tabs[i]
+            .scene
+            .document
+            .entities()
+            .find_map(|entity| {
+                matches!(entity, document::EntityType::Line(_)).then(|| entity.common().handle)
+            })
+            .expect("block member line");
+        let member = handle_text(line);
+        let geometry_before = app.tabs[i].scene.geometry_epoch;
+        let result = entities_set_core(&mut app, json!({"handles":[member],"color":4}));
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(result["result"]["written"], 1);
+        assert_eq!(
+            app.tabs[i]
+                .scene
+                .document
+                .get_entity(line)
+                .unwrap()
+                .common()
+                .color,
+            document::types::Color::Index(4)
+        );
+        // The edit invalidates the member and the INSERT that shows its block,
+        // not the whole drawing.
+        let insert = app.tabs[i]
+            .scene
+            .document
+            .entities()
+            .find_map(|entity| {
+                matches!(entity, document::EntityType::Insert(_)).then(|| entity.common().handle)
+            })
+            .expect("block insert");
+        let changes = app.tabs[i]
+            .scene
+            .replay_since(geometry_before)
+            .expect("targeted block invalidation");
+        assert!(changes.contains(&(line, crate::scene::ChangeKind::Modified)), "{changes:?}");
+        assert!(changes.contains(&(insert, crate::scene::ChangeKind::Modified)), "{changes:?}");
+        app.undo_active_tab();
+        assert_eq!(
+            app.tabs[i]
+                .scene
+                .document
+                .get_entity(line)
+                .unwrap()
+                .common()
+                .color,
+            document::types::Color::ByLayer
+        );
+    }
+
+    #[test]
+    fn entities_set_invalidates_a_top_level_dimension_picture_with_undo() {
+        use document::entities::{Dimension, DimensionLinear};
+        use document::types::Vector3;
+
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let mut linear =
+            DimensionLinear::new(Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0));
+        linear.definition_point = Vector3::new(0.0, 5.0, 0.0);
+        linear.base.text_middle_point = Vector3::new(5.0, 5.0, 0.0);
+        linear.base.block_name = "*D_TEST".into();
+        let i = app.active_tab;
+        let handle = app.tabs[i]
+            .scene
+            .add_entity(document::EntityType::Dimension(Box::new(
+                Dimension::Linear(linear),
+            )));
+        app.tabs[i].dirty = false;
+        let undo_before = app.tabs[i].history.undo_stack.len();
+
+        let changed =
+            entities_set_core(&mut app, json!({"handles":[handle_text(handle)],"color":4}));
+        assert_eq!(changed["ok"], true, "{changed}");
+        assert_eq!(changed["result"]["written"], 1);
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+        let Some(document::EntityType::Dimension(dimension)) =
+            app.tabs[i].scene.document.get_entity(handle)
+        else {
+            panic!("dimension missing after entities_set");
+        };
+        assert_eq!(dimension.base().block_name, "");
+        assert_eq!(
+            dimension.base().common.color,
+            document::types::Color::Index(4)
+        );
+
+        app.undo_active_tab();
+        let Some(document::EntityType::Dimension(dimension)) =
+            app.tabs[i].scene.document.get_entity(handle)
+        else {
+            panic!("dimension missing after undo");
+        };
+        assert_eq!(dimension.base().block_name, "*D_TEST");
+        assert_eq!(
+            dimension.base().common.color,
+            document::types::Color::ByLayer
+        );
+        app.redo_active_tab();
+        let Some(document::EntityType::Dimension(dimension)) =
+            app.tabs[i].scene.document.get_entity(handle)
+        else {
+            panic!("dimension missing after redo");
+        };
+        assert_eq!(dimension.base().block_name, "");
+        assert_eq!(
+            dimension.base().common.color,
+            document::types::Color::Index(4)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn entities_set_moves_four_thousand_entities_in_one_call_and_one_undo() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let target_handle = add_test_layer(&mut app, "Bulk Target");
+        let handles = add_bulk_test_lines(&mut app, 4_000, |_| document::types::Color::ByLayer);
+        let i = app.active_tab;
+        app.tabs[i].dirty = false;
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let redo_before = app.tabs[i].history.redo_stack.len();
+        let handle_values: Vec<String> = handles.iter().copied().map(handle_text).collect();
+        let result = entities_set_core(
+            &mut app,
+            json!({"handles":handle_values,"layer":"bUlK tArGeT"}),
+        );
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(
+            result["result"],
+            json!({"requested":4_000,"written":4_000,"unchanged":0})
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+        assert!(app.tabs[i].history.pending.is_none());
+        assert!(app.tabs[i].dirty);
+        assert!(handles.iter().all(|handle| {
+            let common = app.tabs[i]
+                .scene
+                .document
+                .get_entity(*handle)
+                .unwrap()
+                .common();
+            common.layer == "Bulk Target" && common.layer_handle == Some(target_handle)
+        }));
+
+        app.undo_active_tab();
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+        assert_eq!(app.tabs[i].history.redo_stack.len(), redo_before + 1);
+        assert!(handles.iter().all(|handle| {
+            app.tabs[i]
+                .scene
+                .document
+                .get_entity(*handle)
+                .unwrap()
+                .common()
+                .layer
+                == "0"
+        }));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn entities_set_resets_ten_thousand_colors_in_one_call_and_one_undo() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let handles = add_bulk_test_lines(&mut app, 10_000, |index| match index % 3 {
+            0 => document::types::Color::Index(1),
+            1 => document::types::Color::Rgb { r: 24, g: 0, b: 0 },
+            _ => document::types::Color::Index(255),
+        });
+        let i = app.active_tab;
+        app.tabs[i].dirty = false;
+        let undo_before = app.tabs[i].history.undo_stack.len();
+        let redo_before = app.tabs[i].history.redo_stack.len();
+        let handle_values: Vec<String> = handles.iter().copied().map(handle_text).collect();
+        let request = json!({"handles":handle_values,"color":"ByLayer"});
+        let result = entities_set_core(&mut app, request.clone());
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(
+            result["result"],
+            json!({"requested":10_000,"written":10_000,"unchanged":0})
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before + 1);
+        assert!(app.tabs[i].history.pending.is_none());
+        assert!(app.tabs[i].dirty);
+        assert!(handles.iter().all(|handle| {
+            app.tabs[i]
+                .scene
+                .document
+                .get_entity(*handle)
+                .unwrap()
+                .common()
+                .color
+                == document::types::Color::ByLayer
+        }));
+
+        let history_after_write = app.tabs[i].history.undo_stack.len();
+        let geometry_after_write = app.tabs[i].scene.geometry_epoch;
+        let replay = entities_set_core(&mut app, request);
+        assert_eq!(
+            replay["result"],
+            json!({"requested":10_000,"written":0,"unchanged":10_000})
+        );
+        assert_eq!(app.tabs[i].history.undo_stack.len(), history_after_write);
+        assert_eq!(app.tabs[i].scene.geometry_epoch, geometry_after_write);
+
+        app.undo_active_tab();
+        assert_eq!(app.tabs[i].history.undo_stack.len(), undo_before);
+        assert_eq!(app.tabs[i].history.redo_stack.len(), redo_before + 1);
+        assert!(handles.iter().all(|handle| {
+            app.tabs[i]
+                .scene
+                .document
+                .get_entity(*handle)
+                .unwrap()
+                .common()
+                .color
+                != document::types::Color::ByLayer
+        }));
     }
 
     #[test]
@@ -4987,6 +6105,62 @@ mod tests {
     }
 
     #[test]
+    fn the_missing_fonts_prompt_survives_a_second_drawing_opened_after_it() {
+        // Several drawings dropped at once open one after another. Each one
+        // that lacks fonts asks for them, and the second one's prompt used to
+        // close the first's and then itself: the prompt is a tool of its
+        // drawing, and leaving that drawing closed every open tool of its
+        // kind, the fresh one included.
+        use crate::app::Message;
+        let mut app = OpenCADStudio::new_for_test();
+        let dir = std::env::temp_dir();
+        let (a, b) = (dir.join("ocs_mf_a.dwg"), dir.join("ocs_mf_b.dwg"));
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        let finish = |app: &mut OpenCADStudio, path: &std::path::Path| {
+            let id = app
+                .opening
+                .as_ref()
+                .map(|o| o.id)
+                .expect("an open in flight");
+            let mut doc = document::CadDocument::default();
+            let mut style = document::tables::TextStyle::new("GONE");
+            style.font_file = "ocs_no_such_font.shx".into();
+            doc.text_styles.add(style).unwrap();
+            doc.source_path = Some(path.to_string_lossy().into_owned());
+            let doc: document::Document = doc.into();
+            let caches = crate::scene::build_derived_caches_with_progress(&doc, &|_| {}, None);
+            app.update_root(Message::FileOpened(
+                id,
+                Ok(("x".into(), path.to_path_buf(), doc, caches, None)),
+            ))
+        };
+        let prompt_open = |app: &OpenCADStudio| {
+            app.active_modal == Some(crate::app::ModalKind::MissingFonts)
+                || app.tool_open(crate::app::ModalKind::MissingFonts)
+        };
+
+        let _ = app.update_root(Message::FileDropped(a.clone()));
+        let _ = app.update_root(Message::FileDropped(b.clone()));
+        assert_eq!(app.pending_opens.front(), Some(&b), "the second drop waits");
+
+        let _ = finish(&mut app, &a);
+        assert!(prompt_open(&app), "the first drawing asks for its fonts");
+
+        // The queue hands the second drawing over once the first is in.
+        let _ = app.update_root(Message::OpenExternal(b.clone()));
+        let _ = finish(&mut app, &b);
+        assert!(
+            prompt_open(&app),
+            "the second drawing's prompt must still be up"
+        );
+        assert!(app.missing_fonts.is_some());
+
+        let _ = std::fs::remove_file(&a);
+        let _ = std::fs::remove_file(&b);
+    }
+
+    #[test]
     fn a_second_handoff_queues_instead_of_displacing_the_first() {
         // `opening` is one slot, and `on_file_opened` drops any result that
         // arrives once it is clear — so without the queue, two drawings handed
@@ -5743,7 +6917,10 @@ mod tests {
             &document::Document::new(),
             &entity,
             "summary",
-            Some("Survey Point".to_string()),
+            Some(crate::plugin::entity_labels::CustomEntityClassLabel {
+                label: "Survey Point".to_string(),
+                class_only: false,
+            }),
         );
         assert_eq!(json["type"], "Point");
         assert_eq!(json["display_type"], "Survey Point (Point)");

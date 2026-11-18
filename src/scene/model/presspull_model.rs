@@ -10,7 +10,7 @@ use kernel::space::Plane;
 use rustc_hash::FxHashMap;
 
 use super::{sweep_model, wire_model::WireModel};
-use crate::command::WorkingPlane;
+use crate::entities::transform::WorkingPlane;
 use crate::scene::{boundary_faces, exact_hatch_paths, ring_source_handles, BoundarySource, Scene};
 
 const BOUNDARY_TOLERANCE: f64 = 1e-6;
@@ -52,7 +52,7 @@ pub fn profile_geometry(entity: &EntityType) -> Option<(Plane, Vec<Vec<Curve>>, 
         _ => sweep_model::embedded_revolve_profile(entity),
     };
     if let Some((entity, transform)) = embedded {
-        if let Ok(geometry) = kernel::acis::sweep_profile_geometry(&entity, transform) {
+        if let Ok(geometry) = ocs_acis::sweep_profile_geometry(&entity, transform) {
             return Some(geometry);
         }
         // Exact modeler data is authoritative, not a hint to replace by chords.

@@ -31,6 +31,46 @@ const UCS_ICON_PICK_PX: f32 = 10.0;
 /// Pixel half-width for clicking an icon arm (line segment).
 const UCS_ICON_ARM_PX: f32 = 6.0;
 
+/// Rectangles covering A minus B. Boundaries overlap deliberately, because
+/// an entity on a selection edge must be reconsidered as the edge moves.
+fn box_rect_subtract(a: [f32; 4], b: [f32; 4], out: &mut Vec<(Point, Point)>) {
+    let intersection = [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])];
+    if intersection[0] >= intersection[2] || intersection[1] >= intersection[3] {
+        out.push((Point::new(a[0], a[1]), Point::new(a[2], a[3])));
+        return;
+    }
+    let [x0, y0, x1, y1] = intersection;
+    for rect in [
+        [a[0], a[1], a[2], y0],
+        [a[0], y1, a[2], a[3]],
+        [a[0], y0, x0, y1],
+        [x1, y0, a[2], y1],
+    ] {
+        if rect[0] < rect[2] && rect[1] < rect[3] {
+            out.push((Point::new(rect[0], rect[1]), Point::new(rect[2], rect[3])));
+        }
+    }
+}
+
+fn box_preview_rect(a: Point, b: Point, bounds: iced::Rectangle) -> Option<[f32; 4]> {
+    if ![a.x, a.y, b.x, b.y, bounds.width, bounds.height].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    // Wire picking clips to the pane, but hatch and mesh picking currently do
+    // not. Use a full pick outside the pane rather than caching a clipped box
+    // that could miss a change in those un-clipped categories.
+    if [a, b].iter().any(|p| p.x < 0.0 || p.y < 0.0 || p.x > bounds.width || p.y > bounds.height) {
+        return None;
+    }
+    let rect = [
+        a.x.min(b.x).max(0.0),
+        a.y.min(b.y).max(0.0),
+        a.x.max(b.x).min(bounds.width),
+        a.y.max(b.y).min(bounds.height),
+    ];
+    (rect[0] < rect[2] && rect[1] < rect[3]).then_some(rect)
+}
+
 /// Decide whether a selection press has become a drag. A fast mouse
 /// movement alone must not turn the first click of a click-click rectangle
 /// into a lasso. Hold-to-lasso gets the normal dwell; PICKDRAG=1 keeps its
@@ -112,6 +152,41 @@ mod selection_gesture_priority_tests {
             moved
         );
         assert_eq!(selection_click_position(moved, None, true, true), moved);
+    }
+}
+
+/// Whether a grip drag is a table's fill diamond: the fill reaches the cell
+/// under the cursor, so no snap, tracking or polar may move that point.
+fn table_fill_follows_cursor(
+    originals: &[(document::Handle, document::EntityType)],
+    handle: document::Handle,
+    grip_id: usize,
+) -> bool {
+    grip_id == crate::entities::table::CELL_GRIP_FILL
+        && originals.iter().any(|(original, entity)| {
+            *original == handle && matches!(entity, document::EntityType::Table(_))
+        })
+}
+
+#[cfg(test)]
+mod table_fill_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_table_fill_diamond_follows_the_bare_cursor() {
+        let table = document::Handle::new(0x20);
+        let line = document::Handle::new(0x21);
+        let originals = vec![
+            (table, document::EntityType::Table(Box::default())),
+            (
+                line,
+                document::EntityType::Line(document::entities::Line::default()),
+            ),
+        ];
+        let fill = crate::entities::table::CELL_GRIP_FILL;
+        assert!(table_fill_follows_cursor(&originals, table, fill));
+        assert!(!table_fill_follows_cursor(&originals, table, fill - 1));
+        assert!(!table_fill_follows_cursor(&originals, line, fill));
     }
 }
 
@@ -407,6 +482,8 @@ fn ucs_grip_under(p: Point, h: &crate::ui::overlay::UcsIconHit) -> Option<crate:
         Some(crate::app::UcsGripKind::XAxis)
     } else if pt_pt_d2(p, h.tips[1]) <= r2 {
         Some(crate::app::UcsGripKind::YAxis)
+    } else if pt_pt_d2(p, h.tips[2]) <= r2 {
+        Some(crate::app::UcsGripKind::ZAxis)
     } else {
         None
     }
@@ -424,6 +501,28 @@ fn over_ucs_icon(p: Point, h: &crate::ui::overlay::UcsIconHit) -> bool {
 }
 
 impl OpenCADStudio {
+    /// The solid a normal selection click (or its hover) takes: one whose
+    /// edge passes through the aperture, or, in a shaded style, the
+    /// front-most one whose face is under the cursor (#2797).
+    fn solid_select_hit(
+        &self,
+        i: usize,
+        p: iced::Point,
+        view_rot: glam::Mat4,
+        eye: glam::DVec3,
+        bounds: iced::Rectangle,
+        candidate_handles: Option<&rustc_hash::FxHashSet<Handle>>,
+        aperture: f32,
+    ) -> Option<Handle> {
+        let scene = &self.tabs[i].scene;
+        scene
+            .solid_edge_hover_hit(p, view_rot, eye, bounds, candidate_handles, aperture)
+            .or_else(|| {
+                (!self.tabs[i].wireframe)
+                    .then(|| scene.solid_click_hit(p, view_rot, eye, bounds, candidate_handles))?
+            })
+    }
+
     fn select_command_marker_region(
         &mut self,
         i: usize,
@@ -993,6 +1092,63 @@ impl OpenCADStudio {
     // cursor exactly where the GPU draws it; otherwise the model/paper camera
     // and the normal hit-test wires. `bounds` is the pane-local rectangle.
 
+    /// Keep only the latest cursor position until a window frame can answer it.
+    fn queue_box_selection_preview(&mut self, i: usize, p: Point) {
+        let tab = &self.tabs[i];
+        let enabled = match tab.active_cmd.as_ref() {
+            None => self.model_space.selection_preview & 1 != 0,
+            Some(command) => {
+                command.is_selection_gathering() && self.model_space.selection_preview & 2 != 0
+            }
+        };
+        let selection = tab.scene.selection.borrow();
+        let active = selection.gesture.box_anchor.is_some() && !selection.gesture.poly_active;
+        drop(selection);
+        if enabled && active && !tab.orbit_mode && !tab.pan_mode && !tab.zoom_dynamic_mode {
+            self.box_preview_pending = Some((p, i, tab.id));
+        } else {
+            self.box_preview_pending = None;
+            self.box_preview_due = None;
+            self.box_preview_cache = None;
+            self.tabs[i].scene.set_box_hover_highlights(&[]);
+        }
+    }
+
+    pub(super) fn on_box_preview_tick(&mut self) -> Task<Message> {
+        let Some((p, i, tab_id)) = self.box_preview_pending else {
+            return Task::none();
+        };
+        if i != self.active_tab || i >= self.tabs.len() || self.tabs[i].id != tab_id
+            || self.tabs[i].scene.selection.borrow().gesture.box_anchor.is_none()
+        {
+            self.box_preview_pending = None;
+            self.box_preview_due = None;
+            self.box_preview_cache = None;
+            if i < self.tabs.len() && self.tabs[i].id == tab_id {
+                self.tabs[i].scene.set_box_hover_highlights(&[]);
+            }
+            return Task::none();
+        }
+        // A coalesced input position is newer than the pending preview. Wait
+        // until the move handler has installed that position instead of
+        // briefly drawing a preview for a cursor the user has already left.
+        if self.move_owed.is_some_and(|(_, tab)| tab == i)
+            || self.box_preview_due.is_some_and(|due| Instant::now() < due)
+        {
+            return Task::none();
+        }
+        self.box_preview_pending = None;
+        let started = Instant::now();
+        self.refresh_box_selection_preview(i, p);
+        // Heavy previews yield time to pointer input. A stopped pointer still
+        // receives its last queued position on a later frame.
+        let cost = started.elapsed();
+        let next_frame = started + std::time::Duration::from_millis(16);
+        let recovery = Instant::now() + cost.min(std::time::Duration::from_millis(100));
+        self.box_preview_due = Some(next_frame.max(recovery));
+        Task::none()
+    }
+
     /// SELECTIONPREVIEW while a selection box is drawn (#2172): what the box
     /// would catch with its corner at `p` (canvas pixels) rolls over before
     /// the release commits it, with the release's filters.
@@ -1015,6 +1171,7 @@ impl OpenCADStudio {
             (anchor, crossing)
         };
         let Some(anchor) = anchor.filter(|_| enabled && !navigating) else {
+            self.box_preview_cache = None;
             self.tabs[i].scene.set_box_hover_highlights(&[]);
             return;
         };
@@ -1029,11 +1186,163 @@ impl OpenCADStudio {
         let edit_cam = edit_frame.map(|(cam, _)| cam);
         let local = |point: iced::Point| iced::Point::new(point.x - tile.x, point.y - tile.y);
         let bounds = iced::Rectangle::new(iced::Point::ORIGIN, tile.size());
-        let (mut handles, _) =
-            self.box_selection_handles(i, &edit_cam, bounds, local(anchor), local(p), crossing);
+        let (a, p) = (local(anchor), local(p));
+        let started = crate::perf::enabled().then(Instant::now);
+        let (view, eye, wires) = self.pick_view(i, &edit_cam, bounds);
+        let flat = view.z_axis.x.abs() < 1e-9
+            && view.z_axis.y.abs() < 1e-9
+            && (view.w_axis.w - 1.0).abs() < 1e-6;
+        // Only the resident flat model-space path has the complete whole-wire
+        // broad-phase guarantees needed to update a previous result safely.
+        let eligible = flat
+            && edit_cam.is_none()
+            && self.tabs[i].scene.current_layout == "Model"
+            && self.tabs[i].active_ucs.is_none()
+            && self.tabs[i].active_cmd.as_ref().is_none_or(|c| c.cursor_plane().is_none());
+        let index = eligible
+            .then(|| self.tabs[i].scene.box_preview_interaction_index(&wires, bounds.height))
+            .flatten();
+        let cache = self.box_preview_cache.take();
+        let mut incremental = false;
+        let mut affected_count = 0;
+        let mut cached_hits = None;
+        if let (Some(index), Some(mut cache), Some(new_rect)) =
+            (index.as_ref(), cache, box_preview_rect(a, p, bounds))
+        {
+            let scene = &self.tabs[i].scene;
+            let same_source = cache.tab_id == self.tabs[i].id
+                && cache.geometry_epoch == scene.geometry_epoch
+                && cache.camera_generation == scene.camera_generation
+                && cache.anchor == a
+                && cache.crossing == crossing
+                && cache.bounds == bounds
+                && cache.view == view
+                && cache.eye == eye
+                && Arc::ptr_eq(&cache.wires, &wires)
+                && Arc::ptr_eq(&cache.index, index);
+            if let Some(old_rect) = same_source
+                .then(|| box_preview_rect(cache.anchor, cache.cursor, bounds))
+                .flatten()
+            {
+                let mut bands = Vec::new();
+                box_rect_subtract(old_rect, new_rect, &mut bands);
+                box_rect_subtract(new_rect, old_rect, &mut bands);
+                let changed_area: f32 = bands.iter().map(|(x, y)| (y.x - x.x) * (y.y - x.y)).sum();
+                let full_area = (new_rect[2] - new_rect[0]) * (new_rect[3] - new_rect[1]);
+                // A large reversal is cheaper and simpler as a full pick.
+                if changed_area <= full_area * 0.75 {
+                    if let Some(affected) = self.box_preview_affected_handles(
+                        i, &edit_cam, bounds, &bands, view, eye, &wires,
+                    ) {
+                        affected_count = affected.len();
+                        let replacement = if bands.is_empty() {
+                            Some((Vec::new(), BoxSelectTiming::default()))
+                        } else {
+                            self.box_selection_handles_filtered(
+                                i, &edit_cam, bounds, a, p, crossing, Some(&affected),
+                            )
+                        };
+                        if let Some((hits, timing)) = replacement {
+                            if !bands.is_empty() {
+                                cache.handles.retain(|handle| !affected.contains(handle));
+                                cache.handles.extend(hits);
+                            }
+                            cached_hits = Some((cache.handles, timing));
+                            incremental = true;
+                        }
+                    }
+                }
+            }
+        }
+        let (mut raw_hits, timing) = cached_hits.unwrap_or_else(|| {
+            let (hits, timing) = self.box_selection_handles(i, &edit_cam, bounds, a, p, crossing);
+            (hits.into_iter().collect(), timing)
+        });
+        // An opt-in diagnostic checks the optimization against the original
+        // full pick on real drawings. The reference result wins on mismatch.
+        #[cfg(not(target_arch = "wasm32"))]
+        if incremental && std::env::var_os("OCS_VERIFY_BOX_PREVIEW").is_some() {
+            let (reference, _) = self.box_selection_handles(i, &edit_cam, bounds, a, p, crossing);
+            let reference: rustc_hash::FxHashSet<_> = reference.into_iter().collect();
+            if reference != raw_hits {
+                eprintln!("[perf] box-preview incremental mismatch; used full result");
+                raw_hits = reference;
+            } else {
+                crate::perf_record!("[perf] box-preview incremental verified");
+            }
+        }
+        let mut handles: Vec<Handle> = raw_hits.iter().copied().collect();
+        if let Some(index) = index {
+            self.box_preview_cache = Some(crate::app::BoxPreviewCache {
+                tab_id: self.tabs[i].id,
+                geometry_epoch: self.tabs[i].scene.geometry_epoch,
+                camera_generation: self.tabs[i].scene.camera_generation,
+                anchor: a,
+                cursor: p,
+                crossing,
+                bounds,
+                view,
+                eye,
+                wires,
+                index,
+                handles: raw_hits,
+                #[cfg(test)]
+                incremental,
+            });
+        }
         handles.retain(|&h| self.tabs[i].scene.passes_selection_filter(h));
         self.filter_handles_reject_locked(i, &mut handles);
-        self.tabs[i].scene.set_box_hover_highlights(&handles);
+        self.tabs[i].scene.set_box_hover_highlights_limited(
+            &handles, self.model_space.selection_preview_limit as usize,
+        );
+        let elapsed = crate::perf::elapsed_ms(started);
+        if elapsed >= 4.0 {
+            crate::perf_record!(
+                "[perf] box-preview total={elapsed:.1}ms incremental={incremental} affected={affected_count} candidates={:.1}ms handles={:.1}ms wires={:.1}ms hatch={:.1}ms hit={:.1}ms picked={}",
+                timing.candidates, timing.handles, timing.wires, timing.hatch, timing.hit, handles.len(),
+            );
+        }
+    }
+
+    /// Broad-phase entities along the changed edges, plus fills and meshes
+    /// that cannot be inferred from wire bounds alone. `None` falls back to
+    /// the full, unchanged selection implementation.
+    fn box_preview_affected_handles(
+        &self,
+        i: usize,
+        edit_cam: &Option<crate::scene::view::camera::Camera>,
+        bounds: iced::Rectangle,
+        bands: &[(Point, Point)],
+        view: glam::Mat4,
+        eye: glam::DVec3,
+        wires: &Arc<Vec<crate::scene::WireModel>>,
+    ) -> Option<rustc_hash::FxHashSet<Handle>> {
+        let scene = &self.tabs[i].scene;
+        let mut affected = scene.box_preview_non_wire_handles();
+        for &(a, b) in bands {
+            let points = [a, Point::new(a.x, b.y), b, Point::new(b.x, a.y)];
+            let world_aabb = points
+                .map(|p| self.cursor_model_point(i, edit_cam, p, bounds))
+                .into_iter()
+                .fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |mut aabb, p| {
+                    aabb[0] = aabb[0].min(p.x);
+                    aabb[1] = aabb[1].min(p.y);
+                    aabb[2] = aabb[2].max(p.x);
+                    aabb[3] = aabb[3].max(p.y);
+                    aabb
+                });
+            let rect = [a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)];
+            let candidates = scene.interaction_box_candidates(
+                Arc::clone(wires), world_aabb, rect, view, eye, bounds,
+            );
+            // Materializing block stubs turns an indexed result into shared
+            // runs, but retains the XY query that produced it.
+            if candidates.query_aabb().is_none() || candidates.segments().is_some() {
+                return None;
+            }
+            affected.extend(scene.interaction_candidate_handles(&candidates)?);
+        }
+        Some(affected)
     }
 
     /// The entities a selection box from `a` to `p` (tile pixels) catches,
@@ -1049,6 +1358,23 @@ impl OpenCADStudio {
         p: iced::Point,
         crossing: bool,
     ) -> (Vec<Handle>, BoxSelectTiming) {
+        self.box_selection_handles_filtered(i, edit_cam, bounds, a, p, crossing, None)
+            .expect("an unrestricted box pick always returns a result")
+    }
+
+    /// When `only` is supplied, do the existing exact whole-box tests only
+    /// for those entities. A source that cannot be restricted without changing
+    /// its hit-test semantics signals the caller to perform a full pick.
+    fn box_selection_handles_filtered(
+        &self,
+        i: usize,
+        edit_cam: &Option<crate::scene::view::camera::Camera>,
+        bounds: iced::Rectangle,
+        a: iced::Point,
+        p: iced::Point,
+        crossing: bool,
+        only: Option<&rustc_hash::FxHashSet<Handle>>,
+    ) -> Option<(Vec<Handle>, BoxSelectTiming)> {
         let (view_rot, eye, all_wires) = self.pick_view(i, edit_cam, bounds);
         let world_aabb = [a, iced::Point::new(a.x, p.y), p, iced::Point::new(p.x, a.y)]
             .map(|point| self.cursor_model_point(i, edit_cam, point, bounds))
@@ -1075,18 +1401,20 @@ impl OpenCADStudio {
         };
         let mut timing = BoxSelectTiming::default();
         let t_sel = crate::perf::enabled().then(Instant::now);
-        let area_candidates = self.tabs[i].scene.interaction_candidates_in_aabb(
-            all_wires,
-            world_aabb,
-            [a.x.min(p.x), a.y.min(p.y), a.x.max(p.x), a.y.max(p.y)],
-            view_rot,
-            eye,
-            bounds,
+        let rect = [a.x.min(p.x), a.y.min(p.y), a.x.max(p.x), a.y.max(p.y)];
+        let mut area_candidates = self.tabs[i].scene.interaction_box_candidates(
+            all_wires, world_aabb, rect, view_rot, eye, bounds,
         );
         timing.candidates = elapsed(t_sel);
         let t_hit = crate::perf::enabled().then(Instant::now);
         let scene = &self.tabs[i].scene;
-        let candidate_handles = scene.interaction_candidate_handles(&area_candidates);
+        let mut candidate_handles = scene.interaction_candidate_handles(&area_candidates);
+        if let Some(only) = only {
+            if !area_candidates.retain_box_handles(only) {
+                return None;
+            }
+            candidate_handles.as_mut()?.retain(|handle| only.contains(handle));
+        }
         timing.handles = elapsed(t_hit);
         let mut handles: Vec<Handle> =
             scene::pick::hit_test::box_hit(a, p, crossing, &area_candidates, view_rot, eye, bounds)
@@ -1136,8 +1464,13 @@ impl OpenCADStudio {
         // Reference-only entities (API v9) are plugin-owned display geometry:
         // a box/window selection must not pick them.
         handles.retain(|h| !scene.is_reference_only(*h));
+        if let Some(only) = only {
+            // Mesh pickers currently scan all solid instances; restrict their
+            // results too, so the cache only replaces affected entities.
+            handles.retain(|handle| only.contains(handle));
+        }
         timing.hit = elapsed(t_hit);
-        (handles, timing)
+        Some((handles, timing))
     }
 
     pub(in crate::app) fn pick_view(
@@ -1705,6 +2038,15 @@ impl OpenCADStudio {
             VIEWCUBE_PX,
         );
         self.tabs[i].scene.viewcube_hover.set(hover);
+        self.tabs[i]
+            .scene
+            .viewcube_opacity
+            .set(crate::scene::pipeline::viewcube::viewcube_opacity(
+                self.cursor_pos.x - tile.x,
+                self.cursor_pos.y - tile.y,
+                tile.width,
+                self.navvcube_opacity,
+            ));
         Task::none()
     }
 
@@ -1723,17 +2065,162 @@ impl OpenCADStudio {
                 .is_some_and(|session| session.document_id == self.tabs[i].id)
     }
 
+    /// A pointer move straight from the window, which may be coalesced.
+    ///
+    /// Only genuine input comes through here. Everything that replays a
+    /// position it already decided to answer — the snap dwell tick, a
+    /// navigation replay, the drag that has just started — calls
+    /// [`Self::on_viewport_move`] and is never withheld.
+    pub(in crate::app) fn on_pointer_move_coalesced(&mut self, p: Point) -> Task<Message> {
+        if self.defer_pointer_move(p) {
+            return Task::none();
+        }
+        self.on_viewport_move(p)
+    }
+
+    /// Whether to leave this position for a later frame instead of answering
+    /// it now.
+    ///
+    /// Nothing used to drop a pointer move. On a large drawing a full pass
+    /// costs ~15 ms and a mouse reports every few, so the queue could only
+    /// grow: a measured drag spent 13.5 s across seven frames working through
+    /// 986 positions the cursor had long left, every one of them computed and
+    /// then overwritten before any frame drew it.
+    ///
+    /// A withheld position is not lost, and nothing reads a cursor it did not
+    /// write. [`Message::MoveCoalesceTick`] answers it once the gap has
+    /// passed; a newer move supersedes it, which only ever drops a position no
+    /// frame showed; a press that carries its own position supersedes it in
+    /// `set_cursor_for_press`; and anything else is preceded by
+    /// [`Self::flush_owed_pointer_move`], so a bare `ViewportLeftPress`
+    /// resolving through `last_move_pos` still sees where the pointer went.
+    fn defer_pointer_move(&mut self, p: Point) -> bool {
+        // `None` until a pass expensive enough to need coalescing: on a
+        // drawing where the pass fits inside a frame, no move is ever withheld.
+        let Some(due) = self.move_pass_due else {
+            return false;
+        };
+        if Instant::now() >= due {
+            return false;
+        }
+        let i = self.active_tab;
+        // SKETCH and freehand REVCLOUD build their result from the path the
+        // pointer took, so for them a withheld move is a vertex the drawing
+        // never gets.
+        if i >= self.tabs.len()
+            || self.tabs[i]
+                .active_cmd
+                .as_ref()
+                .is_some_and(|command| command.samples_motion())
+        {
+            return false;
+        }
+        self.move_owed = Some((p, i));
+        self.move_withheld = self.move_withheld.saturating_add(1);
+        true
+    }
+
+    /// Answer a withheld pointer move before a message that may read the
+    /// cursor position it would have written.
+    ///
+    /// A move and its own tick are exempt: the first supersedes the withheld
+    /// position and the second is what finally answers it.
+    pub(in crate::app) fn flush_owed_pointer_move(&mut self, msg: &Message) -> Task<Message> {
+        if self.move_owed.is_none()
+            || matches!(
+                msg,
+                Message::ViewportMove(_)
+                    | Message::PaneMove(..)
+                    | Message::MoveCoalesceTick
+                    | Message::BoxPreviewTick
+            )
+        {
+            return Task::none();
+        }
+        let Some((p, tab)) = self.move_owed.take() else {
+            return Task::none();
+        };
+        if tab >= self.tabs.len() || tab != self.active_tab {
+            return Task::none();
+        }
+        self.on_viewport_move(p)
+    }
+
+    /// Answer the position a coalesced move withheld.
+    pub(super) fn on_move_coalesce_tick(&mut self) -> Task<Message> {
+        let Some((p, tab)) = self.move_owed else {
+            return Task::none();
+        };
+        if tab >= self.tabs.len() || tab != self.active_tab {
+            self.move_owed = None;
+            return Task::none();
+        }
+        // Still resting. The subscription brings another frame, and the
+        // position stays owed until one of them is past the gap.
+        if self.move_pass_due.is_some_and(|due| Instant::now() < due) {
+            return Task::none();
+        }
+        self.on_viewport_move(p)
+    }
+
     pub(in crate::app) fn on_viewport_move(&mut self, p: Point) -> Task<Message> {
         // While a cell is typed in the cursor moves (and pans) as usual but
         // takes no snaps.
         let typing =
             self.table_cell_editor.is_some() && self.tabs[self.active_tab].active_cmd.is_none();
+        let started = Instant::now();
         let task = self.on_viewport_move_inner(p);
+        let index = self.command_interaction_index_task();
+        let cost = started.elapsed();
+        // Give the next pass as long to arrive as this one took to answer.
+        // The moves that arrive meanwhile cost nothing, so the queue drains
+        // instead of growing, and the one that outlives the gap is the only
+        // position the cursor is actually at. A pass under the threshold
+        // leaves the gate shut: it is already keeping up.
+        self.move_pass_due = (cost.as_millis() as u64 >= crate::app::MOVE_COALESCE_FROM_MS)
+            .then(|| Instant::now() + cost);
+        if crate::perf::enabled() {
+            crate::perf_record!(
+                "[perf] move-pass {:>7.2}ms withheld={} gate={}",
+                cost.as_secs_f64() * 1000.0,
+                self.move_withheld,
+                self.move_pass_due.is_some(),
+            );
+        }
+        self.move_withheld = 0;
+        self.move_owed = None;
         if typing {
             self.tabs[self.active_tab].snap_result = None;
             self.snap_dwell = None;
         }
-        task
+        Task::batch([task, index])
+    }
+
+    /// The hover dwell starts the interaction index build, but it does not
+    /// run while a command is active. A command's snaps and picks query the
+    /// same index, and without it each one scans every wire: after an edit
+    /// replaced the wire set (a LAYOFF pick on a large drawing), every move
+    /// and click of the command took a second or more. A move during a
+    /// command asks for the index here instead.
+    fn command_interaction_index_task(&mut self) -> Task<Message> {
+        let i = self.active_tab;
+        if i >= self.tabs.len() || self.tabs[i].active_cmd.is_none() {
+            return Task::none();
+        }
+        let canvas_sz = self.tabs[i].scene.selection.borrow().view.vp_size;
+        let bounds = iced::Rectangle {
+            x: 0.0,
+            y: 0.0,
+            width: canvas_sz.0,
+            height: canvas_sz.1,
+        };
+        let edit_cam = self.tabs[i]
+            .scene
+            .viewport_edit_frame(canvas_sz)
+            .map(|(cam, _)| cam);
+        let (_, _, wires) = self.pick_view(i, &edit_cam, bounds);
+        self.prepare_interaction_index_task(i, wires, bounds.height)
+            .unwrap_or_else(Task::none)
     }
 
     fn on_viewport_move_inner(&mut self, p: Point) -> Task<Message> {
@@ -1772,7 +2259,8 @@ impl OpenCADStudio {
             // every pointer event while drawing, and clear any idle hover once.
             self.tabs[i].scene.set_constraint_hover_highlights(&[]);
         }
-        self.refresh_box_selection_preview(i, p);
+        self.refresh_ducs_face_highlight(i, p);
+        self.queue_box_selection_preview(i, p);
         // Modifier-driven selection must be known before cursor_plane/axis and
         // drafting constraints are read, not merely before the final callback.
         if let Some(command) = self.tabs[i].active_cmd.as_mut() {
@@ -1816,6 +2304,15 @@ impl OpenCADStudio {
             cam_rot,
             VIEWCUBE_PX,
         ));
+        self.tabs[i]
+            .scene
+            .viewcube_opacity
+            .set(crate::scene::pipeline::viewcube::viewcube_opacity(
+                p.x - cube_tile.x,
+                p.y - cube_tile.y,
+                cube_tile.width,
+                self.navvcube_opacity,
+            ));
 
         let grip_hover_started = perf_move.then(Instant::now);
         let navigating = self.tabs[i].scene.selection.borrow().input.middle_down;
@@ -2472,7 +2969,13 @@ impl OpenCADStudio {
                     && grip.targets.len() == 1
                     && !self.grip_text_verts.is_empty()
                     && snap.iter().all(|w| w.points.is_empty())
-                    && square_grip;
+                    && square_grip
+                    // An INSERT can contain several text attributes. A grip
+                    // moves only one of them, so its glyphs need live tessellation.
+                    && !self.grip_originals.iter().any(|(handle, entity)| {
+                        *handle == grip.handle
+                            && matches!(entity, document::EntityType::Insert(_))
+                    });
             }
             let setup_ms = grip_started.elapsed().as_secs_f64() * 1000.0;
             let snap_started = Instant::now();
@@ -2667,6 +3170,17 @@ impl OpenCADStudio {
                 {
                     snapped = point;
                 }
+            }
+
+            // A table fill drag reaches the cell under the cursor: object
+            // snaps on the table's own lines, tracking and polar would pull it
+            // to an edge or a far corner.
+            if table_fill_follows_cursor(&self.grip_originals, grip.handle, grip.grip_id) {
+                snapped = raw;
+                self.tabs[i].snap_result = None;
+                self.otrack_active = None;
+                self.otrack_cross = None;
+                self.otrack_kind = None;
             }
 
             if let Some(axis) = grip.axis {
@@ -3406,14 +3920,12 @@ impl OpenCADStudio {
                 }
                 snap
             } else if discrete_preview_enabled {
-                // Keep the previous marker only while it is still inside the
-                // current aperture. This avoids flicker between throttled
-                // samples without showing a snap that is no longer nearby.
-                self.tabs[i].snap_result.filter(|hit| {
-                    let dx = hit.screen.x - p_full.x;
-                    let dy = hit.screen.y - p_full.y;
-                    dx * dx + dy * dy <= self.snapper.osnap_radius_px.powi(2)
-                })
+                // Keep the last sample's marker until the next sample decides.
+                // The object under the cursor offers its nearest point from
+                // anywhere along it (#1914), so that marker is often outside
+                // the aperture; dropping it here made the point jump between
+                // the snap and the cursor on every other move (#2882).
+                self.tabs[i].snap_result
             } else {
                 None
             };
@@ -3438,7 +3950,7 @@ impl OpenCADStudio {
                     Instant::now(),
                 );
             }
-            let world = match snap {
+            let world = match crate::snap::pulling_snap(snap, p, self.snapper.osnap_radius_px) {
                 Some(hit) => hit.world,
                 None => {
                     let mut pt = cursor_world;
@@ -3859,14 +4371,18 @@ impl OpenCADStudio {
                 );
             }
 
+            let pull = crate::snap::pulling_snap(
+                self.tabs[i].snap_result,
+                p,
+                self.snapper.osnap_radius_px,
+            );
             let effective = {
                 // Ortho / polar from the last point keep its elevation.
                 let mut drafted_elevation = false;
                 let mut pt: glam::DVec3 = if let (Some(dir), Some(base)) =
                     (axis_lock, self.last_point)
                 {
-                    let point = self.tabs[i]
-                        .snap_result
+                    let point = pull
                         .map(|snap| snap.world)
                         .unwrap_or(cursor_world);
                     axis_lock_apply(point, base, dir)
@@ -3874,7 +4390,7 @@ impl OpenCADStudio {
                     // Exact object snaps win over tracking alignment, but
                     // Extension is a construction guide and must remain
                     // eligible for OTRACK intersections.
-                    !self.tabs[i].snap_result.is_some_and(|s| {
+                    !pull.is_some_and(|s| {
                         !matches!(
                             s.snap_type,
                             crate::snap::SnapType::Grid | crate::snap::SnapType::Extension
@@ -3885,12 +4401,10 @@ impl OpenCADStudio {
                 } else {
                     // Snap runs in model space (viewport camera or the
                     // model/paper view), so the result is already model.
-                    let mut pt = self.tabs[i]
-                        .snap_result
+                    let mut pt = pull
                         .map(|s| s.world)
                         .unwrap_or(cursor_world);
-                    let osnap_locked = self.tabs[i]
-                        .snap_result
+                    let osnap_locked = pull
                         .is_some_and(|s| s.snap_type != crate::snap::SnapType::Grid);
                     let drafted = (!osnap_locked && !free_point && !uses_command_cursor_plane)
                         .then_some(self.last_point)
@@ -3926,7 +4440,7 @@ impl OpenCADStudio {
                     && self.tabs[i].active_ucs.is_none()
                     && !uses_command_cursor_plane
                     && !drafted_elevation
-                    && !snap_keeps_elevation(self.tabs[i].snap_result.map(|s| s.snap_type))
+                    && !snap_keeps_elevation(pull.map(|s| s.snap_type))
                 {
                     pt.z = 0.0;
                 }
@@ -3946,7 +4460,7 @@ impl OpenCADStudio {
                     .and_then(|command| command.cursor_axis())
                     .and_then(|(origin, direction)| {
                         command_axis_point(
-                            self.tabs[i].snap_result,
+                            pull,
                             p,
                             bounds,
                             view_rot,
@@ -4089,11 +4603,20 @@ impl OpenCADStudio {
                 .filter(|s| s.snap_type == crate::snap::SnapType::Tangent)
                 .and_then(|s| s.tangent_obj);
             let mut modifier_hidden = None;
+            let parameter_preview = self.block_parameter_geometry_preview(i, effective);
             let mut previews = if let Some((wires, hidden)) =
                 self.point_modifier_preview(i, effective, modifier_tangent)
             {
                 modifier_hidden = Some(hidden);
                 wires
+            } else if let Some(preview) = parameter_preview {
+                // Same branch as refresh_active_cmd_preview: without it the
+                // move pass and the dwell tick alternate frames (#3010).
+                self.tabs[i]
+                    .scene
+                    .set_command_preview_hatches(preview.hatches);
+                modifier_hidden = Some(preview.hidden);
+                preview.wires
             } else if needs_structure {
                 let mut p = self.tabs[i]
                     .active_cmd
@@ -4111,8 +4634,10 @@ impl OpenCADStudio {
                 let tab = &mut self.tabs[i];
                 if let Some(cmd) = tab.active_cmd.as_mut() {
                     p.extend(cmd.on_preview_wires_with_tangent(effective, live_tangent));
-                    let entities = cmd.preview_entities(&tab.scene.document, effective);
-                    p.extend(tab.scene.wires_for_entities(&entities));
+                    if !cmd.preview_wires_replace_entities() {
+                        let entities = cmd.preview_entities(&tab.scene.document, effective);
+                        p.extend(tab.scene.wires_for_entities(&entities));
+                    }
                 }
                 p
             } else if needs_entity && deferred_command_hover {
@@ -4488,8 +5013,6 @@ impl OpenCADStudio {
                         let guide = crate::scene::WireModel {
                             bg_adapt: None,
                             point_marker: None,
-                            taper_widths: Vec::new(),
-                            pattern_stations: Vec::new(),
                             world_width: 0.0,
                             depth_override: None,
                             display_visible: true,
@@ -4497,31 +5020,36 @@ impl OpenCADStudio {
                             plot_visible: true,
                             fill_is_3d: false,
                             fill_is_2d_solid: false,
+                            solid_normal: None,
                             render_instance: None,
-                            pick_tris: Vec::new(),
-                            pick_tris_low: Vec::new(),
                             dash_from_start: false,
-                            text_verts: Vec::new(),
                             name: "__polar_guide__".into(),
-                            points: vec![
-                                [far_neg.x, far_neg.y, far_neg.z],
-                                [far_pos.x, far_pos.y, far_pos.z],
-                            ],
-                            points_low: Vec::new(),
                             color: [0.2, 0.7, 0.9, 0.6],
                             selected: false,
                             aci: 0,
                             pattern_length: 0.8,
                             pattern: [0.5, -0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
                             line_weight_px: 1.0,
-                            snap_pts: vec![],
-                            tangent_geoms: vec![],
-                            key_vertices: vec![],
                             aabb: crate::scene::WireModel::UNBOUNDED_AABB,
                             plinegen: true,
-                            fill_tris: vec![],
-                            fill_tris_low: Vec::new(),
-
+                            geom: std::sync::Arc::new(crate::scene::WireGeom {
+                                taper_widths: Vec::new(),
+                                pattern_stations: Vec::new(),
+                                pick_tris: Vec::new(),
+                                pick_tris_low: Vec::new(),
+                                text_verts: Vec::new(),
+                                points: vec![
+                                    [far_neg.x, far_neg.y, far_neg.z],
+                                    [far_pos.x, far_pos.y, far_pos.z],
+                                ],
+                                points_low: Vec::new(),
+                                snap_pts: vec![],
+                                tangent_geoms: vec![],
+                                key_vertices: vec![],
+                                fill_tris: vec![],
+                                fill_tris_low: Vec::new(),
+                                ..crate::scene::WireGeom::default()
+                            }),
                             ..Default::default()
                         };
                         previews.push(guide);
@@ -4549,15 +5077,7 @@ impl OpenCADStudio {
                     previews.push(guide);
                 }
             }
-            // A drawing command previews the new object in the colour it will
-            // get: the current colour, or the current layer's when ByLayer.
-            if let Some(color) = self.creation_preview_color(i) {
-                for wire in &mut previews {
-                    if wire.color == crate::scene::WireModel::CYAN {
-                        wire.color = color;
-                    }
-                }
-            }
+            self.tint_creation_preview(i, &mut previews);
             let preview_hidden = modifier_hidden.unwrap_or_else(|| {
                 self.tabs[i]
                     .active_cmd
@@ -4629,6 +5149,7 @@ impl OpenCADStudio {
             "CIRCLE",
             "ARC",
             "ELLIPSE",
+            "ELLIPSE_CENTER",
             "POLY",
             "SPLINE",
             "XLINE",
@@ -4662,6 +5183,23 @@ impl OpenCADStudio {
             rgba,
             tab.scene.bg_color,
         ))
+    }
+
+    /// A drawing command previews the new object in the colour it will get:
+    /// the current colour, or the current layer's when ByLayer. Both passes
+    /// that rebuild a command preview call this: the full pointer-move pass
+    /// and `refresh_active_cmd_preview`, which the snap dwell tick runs on
+    /// the frames between full passes while the pointer moves. Without it on
+    /// either one, the preview would switch colour from frame to frame.
+    pub(super) fn tint_creation_preview(&self, i: usize, previews: &mut [crate::scene::WireModel]) {
+        let Some(color) = self.creation_preview_color(i) else {
+            return;
+        };
+        for wire in previews {
+            if wire.color == crate::scene::WireModel::CYAN {
+                wire.color = color;
+            }
+        }
     }
 
     /// The navigation style's action for `held` and the modifiers now down.
@@ -4748,6 +5286,24 @@ impl OpenCADStudio {
         sel.input.middle_pan_from = None;
         drop(sel);
         self.nav_drag_by_button = true;
+    }
+
+    /// Drops every pointer navigation in flight. Its release can go missing
+    /// when the window loses focus or the drawing it began in is switched
+    /// away or closed, leaving the view following the pointer (#3195).
+    pub(in crate::app) fn release_pointer_navigation(&mut self) {
+        for tab in &self.tabs {
+            let mut sel = tab.scene.selection.borrow_mut();
+            sel.input.middle_down = false;
+            sel.input.middle_last_pos = None;
+            sel.orbit.pivot = None;
+        }
+        self.nav_held = Default::default();
+        self.nav_claimed = Default::default();
+        self.nav_pending = None;
+        self.nav_middle_press = None;
+        self.nav_drag_by_button = false;
+        self.nav_zoom_latched = false;
     }
 
     fn nav_end_drag(&mut self, i: usize) {
@@ -4956,6 +5512,10 @@ impl OpenCADStudio {
         sel.gesture.poly_points.clear();
         sel.gesture.poly_crossing = false;
         drop(sel);
+        self.box_preview_pending = None;
+        self.box_preview_due = None;
+        self.box_preview_cache = None;
+        self.tabs[i].scene.set_box_hover_highlights(&[]);
         // Clear the rollover highlight when the cursor leaves the
         // viewport so it doesn't stick while the mouse is over the
         // ribbon / panels.
@@ -5018,12 +5578,14 @@ impl OpenCADStudio {
 
     /// The object snap the cursor would get over `world` in the model view,
     /// through the same candidate gathering and snapper as a cursor move
-    /// (automation's `snap` query).
+    /// (automation's `snap` query). `wires` limits it to those wires (the
+    /// object under a typed point, say) instead of the drawing's candidates.
     pub(in crate::app) fn snap_query(
         &mut self,
         i: usize,
         world: glam::DVec3,
         from: Option<glam::DVec3>,
+        wires: Option<&Vec<crate::scene::model::wire_model::WireModel>>,
     ) -> Option<crate::snap::SnapResult> {
         let (vw, vh) = self.tabs[i].scene.selection.borrow().view.vp_size;
         if vw <= 1.0 || vh <= 1.0 {
@@ -5046,23 +5608,29 @@ impl OpenCADStudio {
         };
         let p = Point::new(px.x, px.y);
         let raw = self.cursor_model_point(i, &None, p, bounds);
-        let all_wires = self.tabs[i].scene.hit_test_wires();
-        let candidates = self.tabs[i].scene.interaction_candidates_near(
-            all_wires,
-            raw,
-            view_rot,
-            eye,
-            bounds,
-            self.snapper.osnap_radius_px,
-        );
         // Perpendicular and tangent measure from `from`, else the running
         // command's last point; the live cursor's base point is restored.
         let live_from = self.snapper.from_point;
         self.snapper.from_point = from.or(self.last_point);
         let (go, gr) = self.drafting_grid_basis(i);
-        let hit = self
-            .snapper
-            .snap(raw, p, &candidates, view_rot, eye, bounds, go, gr, None);
+        let hit = match wires {
+            Some(wires) => self
+                .snapper
+                .snap(raw, p, wires, view_rot, eye, bounds, go, gr, None),
+            None => {
+                let all_wires = self.tabs[i].scene.hit_test_wires();
+                let candidates = self.tabs[i].scene.interaction_candidates_near(
+                    all_wires,
+                    raw,
+                    view_rot,
+                    eye,
+                    bounds,
+                    self.snapper.osnap_radius_px,
+                );
+                self.snapper
+                    .snap(raw, p, &candidates, view_rot, eye, bounds, go, gr, None)
+            }
+        };
         self.snapper.from_point = live_from;
         hit
     }
@@ -5092,7 +5660,24 @@ impl OpenCADStudio {
             width: tile_b.width,
             height: tile_b.height,
         };
-        let raw = self.cursor_model_point(i, &edit_cam, p, bounds);
+        // The Z grip turns the UCS plane itself, so its cursor lies on a
+        // plane through the origin facing the view instead.
+        let raw = if kind == crate::app::UcsGripKind::ZAxis {
+            let origin = self.tabs[i].ucs_origin_world();
+            let pick = |cam: &crate::scene::view::camera::Camera| {
+                let facing = (cam.eye() - cam.target).as_vec3();
+                cam.pick_on_plane(p, bounds, facing, origin)
+            };
+            match &edit_cam {
+                Some(cam) => pick(cam),
+                None => {
+                    let paper = pick(&self.tabs[i].scene.camera.borrow());
+                    self.tabs[i].scene.paper_to_model(paper)
+                }
+            }
+        } else {
+            self.cursor_model_point(i, &edit_cam, p, bounds)
+        };
 
         // Object/grid snap, same path as an entity grip or command drag: the
         // dragged UCS point sticks to endpoints/midpoints/grid under the cursor,
@@ -5190,6 +5775,24 @@ impl OpenCADStudio {
                     };
                     ucs.x_axis = v3(nx);
                     ucs.y_axis = v3(ny);
+                }
+                crate::app::UcsGripKind::ZAxis => {
+                    let o = glam::dvec3(ucs.origin.x, ucs.origin.y, ucs.origin.z);
+                    let x = glam::dvec3(ucs.x_axis.x, ucs.x_axis.y, ucs.x_axis.z);
+                    let y = glam::dvec3(ucs.y_axis.x, ucs.y_axis.y, ucs.y_axis.z);
+                    let Some(nz) = (world - o).try_normalize() else {
+                        return;
+                    };
+                    // X keeps what it can of itself; when Z turns onto it,
+                    // the old Y takes its place.
+                    let Some(nx) = (x - nz * x.dot(nz))
+                        .try_normalize()
+                        .or_else(|| (y - nz * y.dot(nz)).try_normalize())
+                    else {
+                        return;
+                    };
+                    ucs.x_axis = v3(nx);
+                    ucs.y_axis = v3(nz.cross(nx));
                 }
             }
         }
@@ -5560,6 +6163,10 @@ impl OpenCADStudio {
             command.set_ctrl(self.ctrl_down);
             command.set_shift(self.shift_down);
         }
+        // This position supersedes anything the gate withheld; answering the
+        // older one after the press would send the cursor backwards, the
+        // hazard `on_snap_dwell_tick` documents for its own replay.
+        self.move_owed = None;
         self.tabs[i].last_cursor_world = self.cursor_world_at(i, position);
         self.tabs[i].last_cursor_screen = position;
         self.tabs[i]
@@ -6343,6 +6950,9 @@ impl OpenCADStudio {
         // A click fires after the cursor has settled — clear any pending
         // deferred snap so the release's own snap runs at full fidelity.
         self.snap_dwell = None;
+        self.box_preview_pending = None;
+        self.box_preview_due = None;
+        self.box_preview_cache = None;
         // The release commits (or restarts) any box; its preview is done.
         self.tabs[i].scene.set_box_hover_highlights(&[]);
         // A block dragged from the Blocks palette lands here.
@@ -6594,6 +7204,20 @@ impl OpenCADStudio {
                     }
                 };
                 let snap_cursor = raw;
+                let entity_pick = self.tabs[i]
+                    .active_cmd
+                    .as_ref()
+                    .filter(|c| c.needs_entity_pick());
+                let needs_entity_click = entity_pick.is_some();
+                let entity_click_takes_points =
+                    entity_pick.is_some_and(|command| command.entity_pick_accepts_points());
+                let is_gathering = self.tabs[i]
+                    .active_cmd
+                    .as_ref()
+                    .is_some_and(|c| c.is_selection_gathering());
+                // An entity pick or a selection gather never snaps, so it
+                // skips the snap candidate query too.
+                let skips_snap = (needs_entity_click && !entity_click_takes_points) || is_gathering;
                 let click_source_started = crate::perf::enabled().then(Instant::now);
                 let all_wires =
                     if let (Some(_), Some(h)) = (&edit_cam, self.tabs[i].scene.active_viewport) {
@@ -6606,14 +7230,18 @@ impl OpenCADStudio {
                 let click_source_ms = crate::perf::elapsed_ms(click_source_started);
                 let click_wire_count = all_wires.len();
                 let click_query_started = crate::perf::enabled().then(Instant::now);
-                let snap_candidates = self.tabs[i].scene.interaction_candidates_near(
-                    all_wires,
-                    snap_cursor,
-                    view_rot,
-                    eye,
-                    bounds,
-                    self.snapper.osnap_radius_px,
-                );
+                let snap_candidates = if skips_snap {
+                    scene::pick::interaction_index::InteractionCandidates::pending(all_wires)
+                } else {
+                    self.tabs[i].scene.interaction_candidates_near(
+                        all_wires,
+                        snap_cursor,
+                        view_rot,
+                        eye,
+                        bounds,
+                        self.snapper.osnap_radius_px,
+                    )
+                };
                 let click_query_ms = crate::perf::elapsed_ms(click_query_started);
                 let click_evaluate_started = crate::perf::enabled().then(Instant::now);
                 let needs_tan = self.tabs[i]
@@ -6621,21 +7249,6 @@ impl OpenCADStudio {
                     .as_ref()
                     .map(|c| c.needs_tangent_pick())
                     .unwrap_or(false);
-                let is_gathering = self.tabs[i]
-                    .active_cmd
-                    .as_ref()
-                    .map(|c| c.is_selection_gathering())
-                    .unwrap_or(false);
-                let needs_entity_click = self.tabs[i]
-                    .active_cmd
-                    .as_ref()
-                    .map(|c| c.needs_entity_pick())
-                    .unwrap_or(false);
-                let entity_click_takes_points = needs_entity_click
-                    && self.tabs[i]
-                        .active_cmd
-                        .as_ref()
-                        .is_some_and(|command| command.entity_pick_accepts_points());
                 // Probe the active OTRACK ray before snapping so its geometry
                 // intersection can be tested in the same candidate pass.
                 let tracking_probe = if !needs_entity_click && !needs_tan && !free_point {
@@ -6652,54 +7265,53 @@ impl OpenCADStudio {
                 } else {
                     None
                 };
-                let mut snap_hit =
-                    if (needs_entity_click && !entity_click_takes_points) || is_gathering {
+                let mut snap_hit = if skips_snap {
+                    None
+                } else if needs_tan {
+                    self.snapper.snap_tangent_only(
+                        snap_cursor.as_vec3(),
+                        p,
+                        &snap_candidates,
+                        view_rot,
+                        eye,
+                        bounds,
+                    )
+                } else {
+                    let (go, gr) = self.drafting_grid_basis(i);
+                    self.snapper.from_point = self.last_point;
+
+                    let construction_ray = if free_point {
                         None
-                    } else if needs_tan {
-                        self.snapper.snap_tangent_only(
-                            snap_cursor.as_vec3(),
-                            p,
-                            &snap_candidates,
-                            view_rot,
-                            eye,
-                            bounds,
-                        )
                     } else {
-                        let (go, gr) = self.drafting_grid_basis(i);
-                        self.snapper.from_point = self.last_point;
-
-                        let construction_ray = if free_point {
-                            None
-                        } else {
-                            self.last_point.and_then(|base| {
-                                self.active_construction_ray(
-                                    i,
-                                    p,
-                                    snap_cursor,
-                                    base,
-                                    view_rot,
-                                    eye,
-                                    bounds,
-                                )
-                            })
-                        };
-                        let additional_rays =
-                            tracking_probe.map(|track| [(track.base, track.base + track.dir)]);
-
-                        self.snapper.snap_with_additional_construction_rays_stable(
-                            snap_cursor,
-                            p,
-                            &snap_candidates,
-                            view_rot,
-                            eye,
-                            bounds,
-                            go,
-                            gr,
-                            construction_ray,
-                            additional_rays.as_ref().map_or(&[], |rays| rays.as_slice()),
-                            visible_before_click,
-                        )
+                        self.last_point.and_then(|base| {
+                            self.active_construction_ray(
+                                i,
+                                p,
+                                snap_cursor,
+                                base,
+                                view_rot,
+                                eye,
+                                bounds,
+                            )
+                        })
                     };
+                    let additional_rays =
+                        tracking_probe.map(|track| [(track.base, track.base + track.dir)]);
+
+                    self.snapper.snap_with_additional_construction_rays_stable(
+                        snap_cursor,
+                        p,
+                        &snap_candidates,
+                        view_rot,
+                        eye,
+                        bounds,
+                        go,
+                        gr,
+                        construction_ray,
+                        additional_rays.as_ref().map_or(&[], |rays| rays.as_slice()),
+                        visible_before_click,
+                    )
+                };
                 // Paper-space snapping through layout viewports. Mirrors
                 // the cursor-move pass: the click recomputes snapping from
                 // scratch, so the viewport query has to run here too. The hit
@@ -7020,26 +7632,18 @@ impl OpenCADStudio {
                     })?
                 });
                 // A dimension pick inside a viewport measures the model
-                // geometry shown there, not the viewport entity itself.
+                // geometry shown there, never the viewport entity itself: with
+                // nothing under the cursor the click is a sheet point (#3203).
                 let hit = hit.filter(|&handle| {
                     let measures = self.tabs[i]
                         .active_cmd
                         .as_ref()
                         .is_some_and(|c| c.measures_through_viewports());
-                    if !measures
+                    !measures
                         || !matches!(
                             self.tabs[i].scene.document.get_entity(handle),
                             Some(document::EntityType::Viewport(_))
                         )
-                    {
-                        return true;
-                    }
-                    let per_px = self.tabs[i].scene.camera.borrow().ortho_size() as f64 * 2.0
-                        / (bounds.height as f64).max(1.0);
-                    self.tabs[i]
-                        .scene
-                        .dimension_pick_through_viewport(pick_wcs, pick_aperture as f64 * per_px)
-                        .is_none()
                 });
                 if let Some(handle) = hit {
                     let uses_surface_point = self.tabs[i]
@@ -7094,8 +7698,12 @@ impl OpenCADStudio {
                                     .scene
                                     .document
                                     .get_entity(handle)
-                                    .and_then(crate::entities::curve::entity_curve)
-                                    .and_then(|curve| curve.plane.normal())
+                                    .and_then(|entity| {
+                                        crate::scene::model::sweep_model::extrusion_axis(
+                                            entity,
+                                            self.tabs[i].ucs_xform().axes().3.to_array(),
+                                        )
+                                    })
                                     .map(glam::DVec3::from_array)
                             }
                         } else {
@@ -7398,13 +8006,11 @@ impl OpenCADStudio {
                 .as_mut()
                 .map(|c| c.take_pending_panel_updates())
                 .unwrap_or_default();
-            for (panel_id, values) in panel_updates {
-                if let Some(panel) = self.plugin_panels.get_mut(&panel_id) {
-                    panel.update_values(values);
-                }
-            }
+            self.apply_panel_or_dialog_updates(panel_updates);
 
-            self.sync_dimension_snaps(i);
+            if !matches!(result, Some(crate::command::CmdResult::CommitDimension { .. })) {
+                self.sync_dimension_snaps(i);
+            }
             if let Some(r) = result {
                 let task = self.apply_cmd_result(r);
                 let mut sel = self.tabs[i].scene.selection.borrow_mut();
@@ -7616,10 +8222,14 @@ impl OpenCADStudio {
                         // PICKADD 0 (#226): a plain box REPLACES.
                         let hit_ms = timing.hit;
                         let t_apply = crate::perf::enabled().then(Instant::now);
-                        if self.shift_down || self.select_remove_mode {
+                        // PICKADD 0: Shift+box/lasso adds instead (#3111).
+                        if self.select_remove_mode || (self.shift_down && selection_pick_add) {
                             self.tabs[i].scene.deselect_entities(&handles);
                         } else {
-                            if !selection_pick_add && (!handles.is_empty() || marker_hit) {
+                            if !selection_pick_add
+                                && !self.shift_down
+                                && (!handles.is_empty() || marker_hit)
+                            {
                                 self.tabs[i].scene.deselect_all();
                             }
                             self.tabs[i].scene.select_entities(&handles);
@@ -7683,16 +8293,22 @@ properties={:.1}ms picked={}",
                     // leaves the current selection untouched so a stray
                     // drag never discards hard-won picks.
                     if is_gathering {
-                        self.last_pick =
-                            Some((handles.clone(), self.shift_down || self.select_remove_mode));
+                        self.last_pick = Some((
+                            handles.clone(),
+                            self.select_remove_mode || (self.shift_down && selection_pick_add),
+                        ));
                     }
-                    if self.shift_down || self.select_remove_mode {
+                    // PICKADD 0: Shift+box/lasso adds instead (#3111).
+                    if self.select_remove_mode || (self.shift_down && selection_pick_add) {
                         self.tabs[i].scene.deselect_entities(&handles);
                     } else {
                         // PICKADD 0 (#226): a plain marquee REPLACES
                         // the selection (empty results still leave it
                         // alone, matching the box rule).
-                        if !selection_pick_add && (!handles.is_empty() || marker_hit) {
+                        if !selection_pick_add
+                            && !self.shift_down
+                            && (!handles.is_empty() || marker_hit)
+                        {
                             self.tabs[i].scene.deselect_all();
                         }
                         self.tabs[i].scene.select_entities(&handles);
@@ -7942,7 +8558,8 @@ properties={:.1}ms picked={}",
                                 // edges. Face-interior picking remains reserved for
                                 // modelling commands that explicitly request it.
                                 let solid_started = crate::perf::enabled().then(Instant::now);
-                                hit = self.tabs[i].scene.solid_edge_click_hit(
+                                hit = self.solid_select_hit(
+                                    i,
                                     p,
                                     view_rot,
                                     eye,
@@ -8159,15 +8776,19 @@ was_selected={}",
                     // so an accidental empty drag never discards it.
                     // PICKADD 0 (#226): a plain box REPLACES instead.
                     if is_gathering {
-                        self.last_pick =
-                            Some((handles.clone(), self.shift_down || self.select_remove_mode));
+                        self.last_pick = Some((
+                            handles.clone(),
+                            self.select_remove_mode || (self.shift_down && selection_pick_add),
+                        ));
                     }
-                    if self.shift_down || self.select_remove_mode {
-                        for h in &handles {
-                            self.tabs[i].scene.deselect_entity(*h);
-                        }
+                    // PICKADD 0: Shift+box/lasso adds instead (#3111).
+                    if self.select_remove_mode || (self.shift_down && selection_pick_add) {
+                        self.tabs[i].scene.deselect_entities(&handles);
                     } else {
-                        if !selection_pick_add && (!handles.is_empty() || marker_hit) {
+                        if !selection_pick_add
+                            && !self.shift_down
+                            && (!handles.is_empty() || marker_hit)
+                        {
                             self.tabs[i].scene.deselect_all();
                         }
                         for h in &handles {
@@ -8694,7 +9315,8 @@ was_selected={}",
             )
         })
         .or_else(|| {
-            self.tabs[i].scene.solid_edge_click_hit(
+            self.solid_select_hit(
+                i,
                 p,
                 view_rot,
                 eye,
@@ -8720,6 +9342,11 @@ was_selected={}",
                     .as_ref(),
             );
             return Some(Task::none());
+        }
+        // An embedded document opens in its own program.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(task) = self.edit_ole_package(i, handle) {
+            return Some(task);
         }
         // Table double-click: shared TABLEDIT editor setup. A
         // grid miss returns NoCell and falls through to the
@@ -9487,7 +10114,8 @@ was_selected={}",
                         )
                     })
             } else {
-                self.tabs[i].scene.solid_edge_hover_hit(
+                self.solid_select_hit(
+                    i,
                     p,
                     view_rot,
                     eye,
@@ -9718,7 +10346,13 @@ was_selected={}",
                 crate::app::block_editor::BlockEditContinuation::Layout(name),
             );
         }
-        self.on_layout_switch_inner(name, false)
+        self.on_layout_switch_inner(name, false, true)
+    }
+
+    /// Automation activation changes only view state. Interactive first-open
+    /// initialization belongs to the undoable create/page-setup operations.
+    pub(crate) fn on_layout_switch_view_only(&mut self, name: String) -> Task<Message> {
+        self.on_layout_switch_inner(name, false, false)
     }
 
     pub(crate) fn on_block_edit_switch(&mut self, name: String) -> Task<Message> {
@@ -9788,13 +10422,14 @@ was_selected={}",
                 crate::app::block_editor::BlockEditContinuation::Layout(name),
             );
         }
-        self.on_layout_switch_inner(name, true)
+        self.on_layout_switch_inner(name, true, true)
     }
 
     fn on_layout_switch_inner(
         &mut self,
         name: String,
         preserve_active_command: bool,
+        initialize_layout: bool,
     ) -> Task<Message> {
         let i = self.active_tab;
         if self.tabs[i].is_start {
@@ -9866,7 +10501,11 @@ was_selected={}",
         // UCS follows the active model, layout, or floating viewport pane.
         let perf_phase = Instant::now();
         self.tabs[i].refresh_active_ucs();
-        self.tabs[i].scene.restore_saved_camera();
+        if initialize_layout {
+            self.tabs[i].scene.restore_saved_camera();
+        } else {
+            self.tabs[i].scene.restore_saved_camera_view_only();
+        }
         self.tabs[i].last_synced_camera_gen = self.tabs[i].scene.camera_generation;
         // `deselect_all` invalidates the scene highlight, but grips and the
         // Properties panel are separate caches owned by the app.
@@ -10346,7 +10985,7 @@ was_selected={}",
         let i = self.active_tab;
         let handles = std::mem::take(&mut self.grip_preview_handles);
         let originals = std::mem::take(&mut self.grip_originals);
-        let _ = std::mem::take(&mut self.grip_history_originals);
+        let context_originals = std::mem::take(&mut self.grip_history_originals);
         self.grip_dirty_before = None;
         self.grip_add_provisional = None;
         self.grip_reference_wires.clear();
@@ -10358,22 +10997,24 @@ was_selected={}",
         self.tabs[i].scene.clear_preview_wire();
         if !originals.is_empty() {
             self.push_undo_snapshot(i, "GRIP");
+            // Copy while the moved placement and its annotation leaves are
+            // still live. The normal COPY path clones each attribute's own
+            // context dictionary onto fresh handles.
+            let source_handles: Vec<_> = originals.iter().map(|(handle, _)| *handle).collect();
+            self.tabs[i].scene.copy_entities(
+                &source_handles,
+                &crate::command::EntityTransform::Translate(glam::DVec3::ZERO),
+            );
+            for (_, objects) in context_originals {
+                for (handle, object) in objects {
+                    self.tabs[i].scene.document.objects.insert(handle, object);
+                }
+            }
             let mut restored = Vec::with_capacity(originals.len());
             for (handle, original) in &originals {
-                let Some(moved) = self.tabs[i].scene.document.get_entity(*handle).cloned() else {
-                    continue;
-                };
                 if self.tabs[i].scene.update_entity(original.clone()) {
                     restored.push((*handle, crate::scene::ChangeKind::Modified));
                 }
-                let copy = self.tabs[i].scene.add_entity_clone(moved);
-                // A copied associative array gets its own blocks and action.
-                crate::scene::assoc_array::clone_array_for_copy(
-                    &mut self.tabs[i].scene,
-                    *handle,
-                    copy,
-                    &Default::default(),
-                );
             }
             self.tabs[i]
                 .scene
@@ -10689,6 +11330,15 @@ mod rapid_drawing_tests {
         app
     }
 
+    /// Sends one pointer move. A pass that took `MOVE_COALESCE_FROM_MS` or
+    /// more (common on a loaded CI runner) arms the coalescing gate, which
+    /// would withhold the next move; these tests are about what each move
+    /// does, not about the gate, whose own tests arm it explicitly.
+    fn move_to(app: &mut OpenCADStudio, at: Point) {
+        app.move_pass_due = None;
+        let _ = app.update(Message::ViewportMove(at));
+    }
+
     fn screen(app: &OpenCADStudio, point: glam::DVec3) -> Point {
         let p = app.tabs[app.active_tab]
             .scene
@@ -10725,7 +11375,7 @@ mod rapid_drawing_tests {
                     glam::DVec3::new(25.0, 30.0, 0.0),
                 ] {
                     let at = screen(&app, target);
-                    let _ = app.update(Message::ViewportMove(at));
+                    move_to(&mut app, at);
                     let cursor = app.tabs[i].last_cursor_world;
                     let expected = app.tabs[i]
                         .suspended_cmd
@@ -10773,8 +11423,8 @@ mod rapid_drawing_tests {
         let _ = app.run_command_line("LINE");
         let at = screen(&app, glam::DVec3::new(40.0, 30.0, 0.0));
         assert!((0.0..800.0).contains(&at.x) && (0.0..600.0).contains(&at.y));
-        let _ = app.update(Message::ViewportMove(at));
-        let _ = app.update(Message::ViewportMove(at));
+        move_to(&mut app, at);
+        move_to(&mut app, at);
         assert!(
             !app.snap_dwell.as_ref().unwrap().snap_resolved,
             "OTRACK must not bypass the movement throttle"
@@ -10873,7 +11523,7 @@ mod rapid_drawing_tests {
         app.ortho_mode = true;
         let click = |app: &mut OpenCADStudio, aim: glam::DVec3| {
             let at = screen(app, aim);
-            let _ = app.update(Message::ViewportMove(at));
+            move_to(app, at);
             let _ = app.update(Message::ViewportLeftPressAt(at));
             let _ = app.update(Message::ViewportLeftRelease);
             app.last_point.unwrap()
@@ -10901,7 +11551,7 @@ mod rapid_drawing_tests {
                 for (x, y) in [(40.0, 30.0), (80.0, 60.0), (120.0, 30.0), (160.0, 60.0)] {
                     let target = glam::DVec3::new(x, y, 0.0);
                     let old = screen(&app, target + glam::DVec3::new(-15.0, 10.0, 0.0));
-                    let _ = app.update(Message::ViewportMove(old));
+                    move_to(&mut app, old);
                     let at = screen(&app, target);
                     let _ = app.update(if pane {
                         Message::PanePressAt(0, at)
@@ -10920,7 +11570,7 @@ mod rapid_drawing_tests {
                         "{command} pane={pane}: accepted click should leave the snap gate resolved"
                     );
                     let after_press = app.last_point;
-                    let _ = app.update(Message::ViewportMove(old));
+                    move_to(&mut app, old);
                     let _ = app.update(Message::ViewportLeftRelease);
                     assert_eq!(app.last_point, after_press);
                 }
@@ -10938,7 +11588,7 @@ mod rapid_drawing_tests {
             let at = screen(&app, glam::DVec3::new(40.0, 30.0, 0.0));
             let _ = app.update(Message::ViewportLeftPressAt(at));
             let at = screen(&app, glam::DVec3::new(50.0, 40.0, 0.0));
-            let _ = app.update(Message::ViewportMove(at));
+            move_to(&mut app, at);
             let i = app.active_tab;
             app.snap_dwell.as_mut().unwrap().last_move_at = Instant::now();
             let _ = app.on_snap_dwell_tick();
@@ -10946,7 +11596,7 @@ mod rapid_drawing_tests {
             let before = app.tabs[i].scene.preview_wires[0].points.clone();
             for x in 60..90 {
                 let at = screen(&app, glam::DVec3::new(f64::from(x), 55.0, 0.0));
-                let _ = app.update(Message::ViewportMove(at));
+                move_to(&mut app, at);
             }
             assert_eq!(
                 app.tabs[i].scene.preview_wires[0].points, before,
@@ -10974,6 +11624,94 @@ mod rapid_drawing_tests {
             assert!(app.snap_dwell.as_ref().unwrap().snap_resolved);
             assert_eq!(app.tabs[i].last_cursor_world, resolved_point);
         }
+    }
+
+    /// A drawing command's live preview keeps the colour of the object it
+    /// makes on both passes that redraw it while the pointer moves: the
+    /// per-frame refresh between moves must not put back the preview cyan
+    /// that the full pointer-move pass replaced, or the preview flickers.
+    #[test]
+    fn drawing_preview_keeps_the_new_object_colour_on_full_and_fast_passes() {
+        use crate::scene::WireModel;
+        for command in ["LINE", "PLINE", "ARC", "CIRCLE", "XLINE", "SPLINE"] {
+            let mut app = drawing_app(command);
+            let i = app.active_tab;
+            let want = app
+                .creation_preview_color(i)
+                .unwrap_or_else(|| panic!("{command} draws a new object"));
+            assert_ne!(want, WireModel::CYAN, "{command}");
+            let colours = |app: &OpenCADStudio| -> Vec<[f32; 4]> {
+                app.tabs[i]
+                    .scene
+                    .preview_wires
+                    .iter()
+                    .map(|wire| wire.color)
+                    .collect()
+            };
+            let at = screen(&app, glam::DVec3::new(40.0, 30.0, 0.0));
+            let _ = app.update(Message::ViewportLeftPressAt(at));
+            for (step, x) in [70.0, 75.0, 80.0, 85.0].into_iter().enumerate() {
+                let at = screen(&app, glam::DVec3::new(x, 50.0, 0.0));
+                move_to(&mut app, at);
+                // The pointer is still moving: the frame tick rebuilds only
+                // the command preview.
+                let dwell = app.snap_dwell.as_mut().unwrap();
+                assert!(dwell.preview_dirty, "{command} step {step}");
+                dwell.last_move_at = Instant::now();
+                dwell.full_snap_due = Instant::now() + std::time::Duration::from_secs(60);
+                let _ = app.on_snap_dwell_tick();
+                let fast = colours(&app);
+                assert!(!fast.is_empty(), "{command} step {step}: fast pass");
+                assert!(
+                    fast.contains(&want) && !fast.contains(&WireModel::CYAN),
+                    "{command} step {step}: fast pass drew {fast:?}, want {want:?}"
+                );
+                // The pointer settles: the full pointer-move pass runs.
+                app.snap_dwell.as_mut().unwrap().last_move_at =
+                    Instant::now() - std::time::Duration::from_millis(100);
+                let _ = app.on_snap_dwell_tick();
+                let full = colours(&app);
+                assert!(!full.is_empty(), "{command} step {step}: full pass");
+                assert!(
+                    full.contains(&want) && !full.contains(&WireModel::CYAN),
+                    "{command} step {step}: full pass drew {full:?}, want {want:?}"
+                );
+            }
+        }
+    }
+
+    /// The interaction index is built from the hover dwell, which does not
+    /// run while a command is active. A command's snaps and picks query that
+    /// index too: once an edit (a LAYOFF pick) replaced the wire set, every
+    /// move and click of the command scanned the whole drawing until the
+    /// command ended. A move during a command asks for the index itself.
+    #[test]
+    fn a_move_during_a_command_asks_for_the_interaction_index() {
+        use crate::modules::draw::layers::layoff::LayerOffCommand;
+        use document::{entities::Line, types::Vector3, EntityType};
+
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        app.tabs[i].scene.selection.borrow_mut().view.vp_size = (800.0, 600.0);
+        // More wires than the index threshold, so the drawing wants one.
+        for k in 0..5_000 {
+            let y = k as f64 * 0.01;
+            app.tabs[i]
+                .scene
+                .add_entity(EntityType::Line(Line::from_points(
+                    Vector3::new(0.0, y, 0.0),
+                    Vector3::new(10.0, y, 0.0),
+                )));
+        }
+        app.tabs[i].active_cmd = Some(Box::new(LayerOffCommand::default()));
+        assert!(app.active_interaction_index.is_none());
+
+        let _ = app.on_viewport_move(iced::Point::new(400.0, 300.0));
+        assert!(
+            app.active_interaction_index.is_some(),
+            "a move during a command should start the interaction index build"
+        );
     }
 
     #[test]
@@ -11045,7 +11783,7 @@ mod rapid_drawing_tests {
         app.shift_down = true;
         app.snap_dwell = None;
         let at = screen(&app, glam::DVec3::new(40.0, 3.0, 0.0));
-        let _ = app.update(Message::ViewportMove(at));
+        move_to(&mut app, at);
         let first = app.axis_lock_dir.expect("locked to the first axis");
         assert!(first.x.abs() > 0.99, "{first:?}");
         let _ = app.update(Message::ViewportLeftPressAt(at));
@@ -11058,7 +11796,7 @@ mod rapid_drawing_tests {
         ] {
             app.snap_dwell = None;
             let at = screen(&app, to);
-            let _ = app.update(Message::ViewportMove(at));
+            move_to(&mut app, at);
         }
         let second = app.axis_lock_dir.expect("locked to the second axis");
         assert!(second.y.abs() > 0.99, "{second:?}");
@@ -11078,13 +11816,13 @@ mod rapid_drawing_tests {
                 app.polar_mode = true;
                 app.polar_increment_deg = 90.0;
                 let first = screen(&app, glam::DVec3::new(20.0, 0.0, 0.0));
-                let _ = app.update(Message::ViewportMove(first));
+                move_to(&mut app, first);
                 assert!(app.snap_dwell.is_some());
                 if force_full {
                     app.snap_dwell = None;
                 }
                 let at = screen(&app, target);
-                let _ = app.update(Message::ViewportMove(at));
+                move_to(&mut app, at);
                 assert_eq!(app.last_point, Some(glam::DVec3::ZERO));
                 assert!(app.tabs[i].active_cmd.is_some());
                 if !force_full {
@@ -11120,13 +11858,13 @@ mod rapid_drawing_tests {
                 app.polar_mode = polar;
                 app.polar_increment_deg = 90.0;
                 let first = screen(&app, glam::DVec3::new(0.0, 0.0, 10.0));
-                let _ = app.update(Message::ViewportMove(first));
+                move_to(&mut app, first);
                 assert!(app.snap_dwell.is_some());
                 if force_full {
                     app.snap_dwell = None;
                 }
                 let at = screen(&app, glam::DVec3::new(0.0, 0.0, 20.0));
-                let _ = app.update(Message::ViewportMove(at));
+                move_to(&mut app, at);
                 assert_eq!(app.last_point, Some(anchor));
                 (app.tabs[i].last_cursor_world, app.otrack_kind)
             };
@@ -11158,13 +11896,13 @@ mod rapid_drawing_tests {
                 }
                 app.snap_dwell = None;
                 let at = screen(&app, glam::DVec3::new(40.0, 10.0, 0.0));
-                let _ = app.update(Message::ViewportMove(at));
+                move_to(&mut app, at);
                 assert!(app.axis_lock_dir.is_some());
                 if force_full {
                     app.snap_dwell = None;
                 }
                 let at = screen(&app, glam::DVec3::new(10.0, 40.0, 0.0));
-                let _ = app.update(Message::ViewportMove(at));
+                move_to(&mut app, at);
                 (app.tabs[i].last_cursor_world, app.axis_lock_dir)
             };
             let full = exercise(true);
@@ -11203,12 +11941,12 @@ mod rapid_drawing_tests {
             let i = app.active_tab;
             app.tabs[i].active_cmd = Some(Box::new(AxisCommand));
             let at = screen(&app, glam::DVec3::new(40.0, 10.0, 0.0));
-            let _ = app.update(Message::ViewportMove(at));
+            move_to(&mut app, at);
             if force_full {
                 app.snap_dwell = None;
             }
             let at = screen(&app, glam::DVec3::new(10.0, 40.0, 0.0));
-            let _ = app.update(Message::ViewportMove(at));
+            move_to(&mut app, at);
             app.tabs[i].last_cursor_world
         };
         assert!(exercise(false).distance(exercise(true)) < 0.001);
@@ -11224,7 +11962,7 @@ mod rapid_drawing_tests {
         let second = screen(&app, glam::DVec3::new(40.0, 0.0, 0.0));
         let _ = app.update(Message::ViewportLeftPressAt(second));
         let start = screen(&app, glam::DVec3::new(40.0, 15.0, 0.0));
-        let _ = app.update(Message::ViewportMove(start));
+        move_to(&mut app, start);
         app.snap_dwell.as_mut().unwrap().last_move_at = Instant::now();
         let _ = app.on_snap_dwell_tick();
         assert!(!app.tabs[i].scene.preview_wires.is_empty());
@@ -11238,7 +11976,7 @@ mod rapid_drawing_tests {
         let initial = bits(&app.tabs[i].scene.preview_wires);
         for y in 20..35 {
             let at = screen(&app, glam::DVec3::new(40.0, f64::from(y), 0.0));
-            let _ = app.update(Message::ViewportMove(at));
+            move_to(&mut app, at);
         }
         assert!(
             app.snap_dwell.as_ref().unwrap().preview_dirty,
@@ -11277,7 +12015,7 @@ mod rapid_drawing_tests {
         let at_jitter = Point::new(at.x + 1.0, at.y + 1.0);
 
         // 1. Move to A and stationary dwell to acquire A.
-        let _ = app.update(Message::ViewportMove(at));
+        move_to(&mut app, at);
         for _ in 0..6 {
             app.snap_dwell.as_mut().unwrap().last_move_at =
                 Instant::now() - std::time::Duration::from_millis(100);
@@ -11294,7 +12032,7 @@ mod rapid_drawing_tests {
         );
 
         // Small jitter within aperture must not toggle or reset.
-        let _ = app.update(Message::ViewportMove(at_jitter));
+        move_to(&mut app, at_jitter);
         let _ = app.update(Message::SnapDwellTick);
         assert_eq!(
             app.snapper.tracking_points.len(),
@@ -11303,8 +12041,8 @@ mod rapid_drawing_tests {
         );
 
         // 2. Leave and return.
-        let _ = app.update(Message::ViewportMove(away));
-        let _ = app.update(Message::ViewportMove(at));
+        move_to(&mut app, away);
+        move_to(&mut app, at);
 
         // 3. Stationary dwell removes final point A.
         for _ in 0..6 {
@@ -11323,8 +12061,8 @@ mod rapid_drawing_tests {
         );
 
         // 4. Rapid departure and return.
-        let _ = app.update(Message::ViewportMove(away));
-        let _ = app.update(Message::ViewportMove(at));
+        move_to(&mut app, away);
+        move_to(&mut app, at);
 
         // 5. Stationary dwell must reacquire A.
         for _ in 0..6 {
@@ -11367,9 +12105,9 @@ mod rapid_drawing_tests {
         let interior = screen(&app, glam::DVec3::new(60.0, 30.0, 0.0));
         assert!((0.0..800.0).contains(&interior.x) && (0.0..600.0).contains(&interior.y));
 
-        let _ = app.update(Message::ViewportMove(interior));
+        move_to(&mut app, interior);
         std::thread::sleep(std::time::Duration::from_millis(160));
-        let _ = app.update(Message::ViewportMove(interior));
+        move_to(&mut app, interior);
 
         assert!(
             app.snapper.parallel_ref.is_some(),
@@ -13375,5 +14113,232 @@ mod grip_mtp_tests {
         assert!(app.tabs[i].active_grip.is_none(), "the grip was placed");
         let end = line_end(&app, handle);
         assert!(end.distance(DVec3::new(200.0, 80.0, 0.0)) < 0.5, "{end:?}");
+    }
+}
+
+#[cfg(test)]
+mod pointer_move_coalescing_tests {
+    use crate::app::{Message, OpenCADStudio};
+    use iced::time::Instant;
+    use iced::Point;
+    use std::time::Duration;
+
+    /// A drawing-sized app. `gate` arms the coalescing gate the way a pass of
+    /// that cost would have left it; `None` leaves it as a fresh app has it.
+    fn app(gate: Option<Duration>) -> OpenCADStudio {
+        let mut app = OpenCADStudio::new_for_test();
+        let _ = app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        app.tabs[i].scene.selection.borrow_mut().view.vp_size = (800.0, 600.0);
+        app.move_pass_due = gate.map(|cost| Instant::now() + cost);
+        app
+    }
+
+    #[test]
+    fn a_pass_that_keeps_up_leaves_the_gate_shut() {
+        let mut app = app(None);
+        // An empty drawing answers a move far inside `MOVE_COALESCE_FROM_MS`,
+        // so nothing about this path may change for it.
+        let _ = app.on_viewport_move(Point::new(100.0, 100.0));
+        assert!(
+            app.move_pass_due.is_none(),
+            "a pass that fits inside a frame must not arm the gate"
+        );
+        let _ = app.on_pointer_move_coalesced(Point::new(101.0, 101.0));
+        assert!(
+            app.move_owed.is_none(),
+            "with the gate shut every move runs its own pass"
+        );
+    }
+
+    #[test]
+    fn a_withheld_move_keeps_only_the_latest_position() {
+        let mut app = app(Some(Duration::from_millis(50)));
+        let tab = app.active_tab;
+        let _ = app.on_pointer_move_coalesced(Point::new(10.0, 20.0));
+        assert_eq!(
+            app.move_owed,
+            Some((Point::new(10.0, 20.0), tab)),
+            "a withheld move must keep the position it was asked about"
+        );
+        let _ = app.on_pointer_move_coalesced(Point::new(30.0, 40.0));
+        assert_eq!(
+            app.move_owed,
+            Some((Point::new(30.0, 40.0), tab)),
+            "the older position is where the cursor no longer is: it is dropped, \
+             not queued behind the newer one"
+        );
+    }
+
+    #[test]
+    fn the_tick_waits_for_the_gap_and_then_answers() {
+        let mut app = app(Some(Duration::from_millis(50)));
+        let _ = app.on_pointer_move_coalesced(Point::new(10.0, 20.0));
+        let _ = app.on_move_coalesce_tick();
+        assert!(
+            app.move_owed.is_some(),
+            "a tick inside the gap must leave the position owed — answering it \
+             there is the queue the gate exists to prevent"
+        );
+        app.move_pass_due = Some(Instant::now() - Duration::from_millis(1));
+        let _ = app.on_move_coalesce_tick();
+        assert!(
+            app.move_owed.is_none(),
+            "past the gap the withheld position must be answered, or a pointer \
+             that stopped never gets its last move"
+        );
+    }
+
+    #[test]
+    fn a_message_that_reads_the_cursor_answers_the_withheld_move_first() {
+        let mut app = app(Some(Duration::from_millis(50)));
+        let i = app.active_tab;
+        let _ = app.on_pointer_move_coalesced(Point::new(10.0, 20.0));
+        assert!(app.move_owed.is_some(), "the move must be withheld first");
+        // A bare press carries no position and resolves from `last_move_pos`,
+        // which only an answered move writes.
+        let _ = app.flush_owed_pointer_move(&Message::ViewportLeftPress);
+        assert!(
+            app.move_owed.is_none(),
+            "a message that reads the cursor must not find the move still owed"
+        );
+        assert_eq!(
+            app.tabs[i].scene.selection.borrow().input.last_move_pos,
+            Some(Point::new(10.0, 20.0)),
+            "the flush must answer the withheld position, not skip it"
+        );
+    }
+
+    #[test]
+    fn a_newer_move_does_not_flush_the_one_it_supersedes() {
+        let mut app = app(Some(Duration::from_millis(50)));
+        let _ = app.on_pointer_move_coalesced(Point::new(10.0, 20.0));
+        let _ = app.flush_owed_pointer_move(&Message::ViewportMove(Point::new(30.0, 40.0)));
+        assert!(
+            app.move_owed.is_some(),
+            "flushing for the next move would answer a position it replaces"
+        );
+    }
+
+    #[test]
+    fn a_press_drops_the_position_the_gate_withheld() {
+        let mut app = app(Some(Duration::from_millis(50)));
+        let _ = app.on_pointer_move_coalesced(Point::new(10.0, 20.0));
+        assert!(app.move_owed.is_some(), "the move must be withheld first");
+        app.set_cursor_for_press(Point::new(300.0, 300.0));
+        assert!(
+            app.move_owed.is_none(),
+            "answering a pre-press position after the press would send the \
+             cursor backwards"
+        );
+    }
+}
+
+#[cfg(test)]
+mod box_preview_schedule_tests {
+    use super::*;
+
+    #[test]
+    fn boxes_outside_pane_and_zero_area_use_full_pick() {
+        let bounds = iced::Rectangle::with_size(iced::Size::new(800.0, 600.0));
+        assert!(box_preview_rect(Point::new(50.0, 50.0), Point::new(801.0, 100.0), bounds).is_none());
+        assert!(box_preview_rect(Point::new(50.0, 50.0), Point::new(50.0, 100.0), bounds).is_none());
+    }
+
+    #[test]
+    fn keeps_latest_position_until_frame_and_respects_due_time() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        app.tabs[i].scene.selection.borrow_mut().gesture.box_anchor = Some(Point::new(10.0, 10.0));
+        app.queue_box_selection_preview(i, Point::new(20.0, 20.0));
+        app.queue_box_selection_preview(i, Point::new(40.0, 50.0));
+        assert_eq!(app.box_preview_pending, Some((Point::new(40.0, 50.0), i, app.tabs[i].id)));
+        // A newer coalesced pointer move must run before this older preview.
+        app.move_owed = Some((Point::new(60.0, 70.0), i));
+        let _ = app.on_box_preview_tick();
+        assert!(app.box_preview_pending.is_some());
+        app.move_owed = None;
+        app.box_preview_due = Some(Instant::now() + std::time::Duration::from_secs(60));
+        let _ = app.on_box_preview_tick();
+        assert_eq!(app.box_preview_pending, Some((Point::new(40.0, 50.0), i, app.tabs[i].id)));
+        app.tabs[i].scene.selection.borrow_mut().gesture.box_anchor = None;
+        let _ = app.on_box_preview_tick();
+        assert!(app.box_preview_pending.is_none());
+        assert!(app.box_preview_due.is_none());
+    }
+
+    #[test]
+    fn disabled_preview_never_queues_work() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        app.model_space.selection_preview = 0;
+        app.tabs[i].scene.selection.borrow_mut().gesture.box_anchor = Some(Point::new(10.0, 10.0));
+        app.queue_box_selection_preview(i, Point::new(30.0, 30.0));
+        assert!(app.box_preview_pending.is_none());
+    }
+
+    #[test]
+    fn incremental_box_hits_match_full_pick_when_growing_shrinking_and_switching_mode() {
+        use document::entities::{BoundaryEdge, BoundaryPath, Hatch, Line, PolylineEdge};
+        use document::types::{Vector2, Vector3};
+
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        app.tabs[i].scene.selection.borrow_mut().view.vp_size = (800.0, 600.0);
+        for n in 0..4096 {
+            let x = (n % 64) as f64 * 0.6 - 19.2;
+            let y = (n / 64) as f64 * 0.6 - 19.2;
+            let mut line = Line::new();
+            line.start = Vector3::new(x, y, 0.0);
+            line.end = Vector3::new(x + 0.9, y + 0.4, 0.0);
+            app.tabs[i].scene.add_entity(document::EntityType::Line(line));
+        }
+        let mut hatch = Hatch::new();
+        hatch.is_solid = true;
+        let mut boundary = BoundaryPath::new();
+        boundary.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+            [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]
+                .into_iter().map(|p| Vector2::new(p[0], p[1])).collect(),
+            true,
+        )));
+        hatch.paths.push(boundary);
+        app.tabs[i].scene.add_entity(document::EntityType::Hatch(Box::new(hatch)));
+        let scene = &app.tabs[i].scene;
+        let wires = scene.hit_test_wires();
+        let (epoch, source) = scene.interaction_index_build_key(&wires, 600.0).unwrap();
+        scene.mark_interaction_index_pending(epoch, source);
+        let index = Arc::new(crate::scene::pick::interaction_index::InteractionIndex::build(&wires));
+        assert!(scene.install_prepared_interaction_index(epoch, source, Arc::downgrade(&wires), index));
+
+        let anchor = Point::new(650.0, 480.0);
+        app.tabs[i].scene.selection.borrow_mut().gesture.box_anchor = Some(anchor);
+        let bounds = iced::Rectangle::with_size(iced::Size::new(800.0, 600.0));
+        let points = [
+            (Point::new(340.0, 260.0), false),
+            (Point::new(330.0, 250.0), true),
+            (Point::new(335.0, 255.0), true),
+            (Point::new(660.0, 260.0), false),
+            (Point::new(670.0, 250.0), true),
+        ];
+        for (point, expected_incremental) in points {
+            app.refresh_box_selection_preview(i, point);
+            let cache = app.box_preview_cache.as_ref().expect("indexed flat preview");
+            assert_eq!(cache.incremental, expected_incremental, "at {point:?}");
+            let (full, _) = app.box_selection_handles(i, &None, bounds, anchor, point, point.x < anchor.x);
+            let full: rustc_hash::FxHashSet<_> = full.into_iter().collect();
+            assert_eq!(cache.handles, full, "incremental result at {point:?}");
+        }
+
+        // Editing the drawing invalidates the index and must force the normal
+        // full pick instead of reusing hits from the previous geometry.
+        let mut added = Line::new();
+        added.start = Vector3::new(0.0, 0.0, 0.0);
+        added.end = Vector3::new(1.0, 1.0, 0.0);
+        app.tabs[i].scene.add_entity(document::EntityType::Line(added));
+        app.refresh_box_selection_preview(i, Point::new(672.0, 248.0));
+        assert!(app.box_preview_cache.is_none());
     }
 }

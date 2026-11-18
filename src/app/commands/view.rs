@@ -164,6 +164,9 @@ impl OpenCADStudio {
             "DWGPROPS" | "DWGPROP" => {
                 self.open_drawing_properties();
             }
+            "GEOGRAPHICLOCATION" => {
+                self.open_geographic_location();
+            }
 
             // Edit a USERI1..USERI5 / USERR1..USERR5 slot. Lets the user
             // store drawing-scoped scalars (and save them through round-trip)
@@ -257,6 +260,28 @@ impl OpenCADStudio {
                 return Some(Task::done(Message::AboutOpen));
             }
 
+            // The user's own commands from the right-click menu, at the
+            // cursor: bound to a key, a menu without leaving the drawing.
+            "POPMENU" => {
+                let i = self.active_tab;
+                let at = self.tabs[i].scene.selection.borrow().input.last_move_pos;
+                let Some(at) = at.filter(|_| !self.context_menu_custom.custom.is_empty()) else {
+                    self.command_line.push_info(
+                        crate::t!("POPMENU  Add commands to the right-click menu with its Customize row first.")
+                            .as_ref(),
+                    );
+                    return Some(Task::none());
+                };
+                {
+                    let mut sel = self.tabs[i].scene.selection.borrow_mut();
+                    sel.menu.open(at);
+                    sel.menu.user = true;
+                }
+                self.menu_bar_popup = None;
+                self.context_menu_editing = None;
+                return Some(self.unfocus_widgets());
+            }
+
             // The check the program makes at start, on request: the notice
             // when a newer release is out, a line saying so when not.
             "CHECKFORUPDATES" => {
@@ -273,7 +298,7 @@ impl OpenCADStudio {
                 ));
             }
 
-            "PLUGINS" | "PLUGINMANAGER" => {
+            "PLUGINS" | "PLUGINMANAGER" | "APPLOAD" => {
                 return Some(Task::done(Message::PluginManagerOpen));
             }
 
@@ -793,6 +818,82 @@ impl OpenCADStudio {
                 self.tabs[i].active_cmd = Some(Box::new(command));
             }
 
+            // ── ALIGNSPACE — line a viewport's view up with the sheet: model
+            //    points picked inside the viewport land on paper points
+            //    picked on the sheet (#3132).
+            "ALIGNSPACE" => {
+                let scene = &self.tabs[i].scene;
+                if scene.current_layout == "Model" {
+                    self.command_line.push_error(
+                        crate::t!("ALIGNSPACE: switch to a paper layout first.").as_ref(),
+                    );
+                    return Some(Task::none());
+                }
+                let viewport = scene
+                    .active_viewport
+                    .or_else(|| {
+                        scene.selected.iter().copied().find(|handle| {
+                            matches!(
+                                scene.document.get_entity(*handle),
+                                Some(document::EntityType::Viewport(vp)) if vp.id > 1
+                            )
+                        })
+                    })
+                    .or_else(|| scene.first_user_viewport());
+                let Some(viewport) = viewport.filter(|&vp| {
+                    scene.viewport_frame(vp).is_some_and(|frame| !frame.locked)
+                }) else {
+                    self.command_line.push_error(
+                        crate::t!("ALIGNSPACE: no unlocked plan-view viewport to align.")
+                            .as_ref(),
+                    );
+                    return Some(Task::none());
+                };
+                use crate::modules::layout::alignspace::AlignSpacePointsCommand;
+                let command = AlignSpacePointsCommand::model();
+                self.command_line.push_info(&command.prompt());
+                self.tabs[i].active_cmd = Some(Box::new(command));
+                self.alignspace_pending = Some((viewport, Vec::new()));
+                if self.tabs[i].scene.active_viewport != Some(viewport) {
+                    self.viewport_switch_keeps_command = true;
+                    return Some(Task::done(Message::EnterViewport(viewport)));
+                }
+            }
+            cmd if cmd.starts_with("ALIGNSPACE_MODEL ") || cmd.starts_with("ALIGNSPACE_PAPER ") => {
+                let points: Vec<glam::DVec2> = cmd["ALIGNSPACE_MODEL ".len()..]
+                    .split_whitespace()
+                    .filter_map(|v| v.parse::<f64>().ok())
+                    .collect::<Vec<_>>()
+                    .chunks_exact(3)
+                    .map(|p| glam::DVec2::new(p[0], p[1]))
+                    .collect();
+                let Some((viewport, model)) = self.alignspace_pending.take() else {
+                    return Some(Task::none());
+                };
+                if cmd.starts_with("ALIGNSPACE_MODEL ") {
+                    use crate::modules::layout::alignspace::AlignSpacePointsCommand;
+                    let command = AlignSpacePointsCommand::paper(points.len());
+                    self.command_line.push_info(&command.prompt());
+                    self.tabs[i].active_cmd = Some(Box::new(command));
+                    self.alignspace_pending = Some((viewport, points));
+                    self.viewport_switch_keeps_command = true;
+                    return Some(Task::done(Message::ExitViewport));
+                }
+                if self.tabs[i]
+                    .scene
+                    .align_viewport_view(viewport, &model, &points)
+                {
+                    self.push_undo_snapshot(i, "ALIGNSPACE");
+                    self.tabs[i].dirty = true;
+                    let report = describe_viewport_scale(&self.tabs[i].scene, viewport);
+                    self.command_line.push_output(&report);
+                } else {
+                    self.command_line.push_error(
+                        crate::t!("ALIGNSPACE: the points must not coincide.").as_ref(),
+                    );
+                }
+            }
+
             // ── MSPACE / PSPACE ───────────────────────────────────────────
             "MSPACE" => {
                 return Some(Task::done(Message::MspaceCommand));
@@ -1052,7 +1153,7 @@ impl OpenCADStudio {
                                 document::EntityType::Viewport(vp)
                                     if vp.id > 1 && vp.common.owner_handle == layout_block =>
                                 {
-                                    Some((vp.center.x, vp.center.z, vp.width, vp.height))
+                                    Some((vp.center.x, vp.center.y, vp.width, vp.height))
                                 }
                                 _ => None,
                             })
@@ -1065,7 +1166,7 @@ impl OpenCADStudio {
                         }
                         let value = rects
                             .iter()
-                            .map(|(x, z, w, h)| format!("{x:.9},{z:.9},{w:.9},{h:.9}"))
+                            .map(|(x, y, w, h)| format!("{x:.9},{y:.9},{w:.9},{h:.9}"))
                             .collect::<Vec<_>>()
                             .join(";");
                         let key = vports_config_key(name);
@@ -1318,60 +1419,24 @@ impl OpenCADStudio {
                         }
                     }
                 } else {
-                    // ── Preset viewport layout ───────────────────────────
-                    let ((x0, y0), (x1, y1)) = scene
+                    // ── Preset arrangement: new viewports in an area ─────
+                    // Asks for the area (Fit = the printable area) and adds
+                    // the viewports there; existing ones stay.
+                    use crate::modules::layout::mview::MviewCommand;
+                    let layout = scene.current_layout.clone();
+                    let paper_bounds = scene
                         .printable_area_limits()
+                        .or_else(|| scene.paper_limits())
                         .unwrap_or(((0.0, 0.0), (297.0, 210.0)));
-                    let uw = (x1 - x0).max(1.0);
-                    let uh = (y1 - y0).max(1.0);
-                    let gap = 2.0 * scene.paper_space_unit_factor();
-                    let rects: Vec<(f64, f64, f64, f64)> = match sub.as_str() {
-                        "2H" => {
-                            // Two viewports side by side (horizontal split)
-                            let vw = (uw - gap) / 2.0;
-                            vec![
-                                (x0 + vw / 2.0, y0 + uh / 2.0, vw, uh),
-                                (x0 + vw + gap + vw / 2.0, y0 + uh / 2.0, vw, uh),
-                            ]
+                    match MviewCommand::with_tiles(layout, paper_bounds, &sub) {
+                        Some(new_cmd) => {
+                            self.command_line.push_info(&new_cmd.prompt());
+                            self.tabs[i].active_cmd = Some(Box::new(new_cmd));
                         }
-                        "2V" => {
-                            // Two viewports stacked (vertical split)
-                            let vh = (uh - gap) / 2.0;
-                            vec![
-                                (x0 + uw / 2.0, y0 + vh + gap + vh / 2.0, uw, vh),
-                                (x0 + uw / 2.0, y0 + vh / 2.0, uw, vh),
-                            ]
-                        }
-                        "4" => {
-                            // Four equal viewports (2×2 grid)
-                            let vw = (uw - gap) / 2.0;
-                            let vh = (uh - gap) / 2.0;
-                            vec![
-                                (x0 + vw / 2.0, y0 + vh + gap + vh / 2.0, vw, vh),
-                                (x0 + vw + gap + vw / 2.0, y0 + vh + gap + vh / 2.0, vw, vh),
-                                (x0 + vw / 2.0, y0 + vh / 2.0, vw, vh),
-                                (x0 + vw + gap + vw / 2.0, y0 + vh / 2.0, vw, vh),
-                            ]
-                        }
-                        "SINGLE" | "1" => {
-                            // Single full-page viewport
-                            vec![(x0 + uw / 2.0, y0 + uh / 2.0, uw, uh)]
-                        }
-                        _ => {
-                            self.command_line.push_error(
-                                crate::t!(
-                                    "VPORTS: unknown option. Use VPORTS 2H | 2V | 4 | SINGLE"
-                                )
+                        None => self.command_line.push_error(
+                            crate::t!("VPORTS: unknown option. Use VPORTS 2H | 2V | 4 | SINGLE")
                                 .as_ref(),
-                            );
-                            vec![]
-                        }
-                    };
-                    if !rects.is_empty() {
-                        let n = self.apply_viewport_rects(i, &rects, &sub);
-                        self.command_line.push_output(
-                            crate::tf!("VPORTS: created {n} viewport(s) [{}].", sub).as_ref(),
-                        );
+                        ),
                     }
                 }
             }
@@ -1809,9 +1874,9 @@ impl OpenCADStudio {
         self.push_undo_snapshot(i, label);
         self.tabs[i].scene.erase_entities(&to_erase);
         let mut created = 0usize;
-        for (cx, cz, w, h) in rects {
+        for (cx, cy, w, h) in rects {
             let mut vp = document::entities::Viewport::new();
-            vp.center = document::types::Vector3::new(*cx, 0.0, *cz);
+            vp.center = document::types::Vector3::new(*cx, *cy, 0.0);
             vp.width = *w;
             vp.height = *h;
             vp.id = 2; // re-numbered below

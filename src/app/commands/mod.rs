@@ -3,13 +3,29 @@ use crate::command::CadCommand;
 use iced::Task;
 use std::path::PathBuf;
 
+mod anno_scaling;
+pub(crate) use anno_scaling::{
+    anno_monitor, selection_anno_display, set_anno_monitor, set_selection_anno_display,
+};
 mod attdef;
+mod attout;
 mod attman;
 mod block_cmdline;
 mod blocks;
 mod blockvars;
 mod center_vars;
 pub(crate) mod purge;
+#[cfg(test)]
+mod linetype_cmd_tests;
+
+/// The library folder and the catalog are one per process.
+#[cfg(test)]
+pub(crate) fn linetype_library_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LIBRARY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LIBRARY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 mod revcloud_vars;
 pub(crate) use purge::purge_pass;
 mod block_editor_vars;
@@ -36,14 +52,21 @@ pub(crate) use log_file::write_line as write_log_line;
 pub(crate) use log_file::{
     log_file_folder_setting, log_file_mode, set_log_file_folder, set_log_file_mode,
 };
+mod anno_scale_prompt;
 mod hyperlink;
 pub(crate) use group_display::{group_display_mode, set_group_display_mode};
+pub(crate) use anno_scale_prompt::{annotation_scale_prompt, set_annotation_scale_prompt};
 pub(crate) use hyperlink::{hyperlink_options, set_hyperlink_options};
 mod inquiry;
 mod layerprops;
 mod layers;
 mod model_import;
+#[doc(hidden)]
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub use model_import::ModelImportBenchHarness;
 mod ole;
+mod mtext_toolbar;
+pub(crate) use mtext_toolbar::{mtext_toolbar, set_mtext_toolbar};
 pub(crate) use ole::{ole_quality, set_ole_quality};
 mod pc_colormap;
 mod pc_extract;
@@ -57,6 +80,10 @@ mod point_cloud;
 mod refedit;
 pub(crate) mod sheet_set;
 mod spell;
+pub(crate) use spell::{
+    custom_words, dictionary_languages, misspelled, read_word_file, spelling_suggestions,
+    write_word_file,
+};
 mod styleprops;
 pub(in crate::app) mod table_cells;
 mod table_style_var;
@@ -140,8 +167,13 @@ impl OpenCADStudio {
     }
 
     pub(super) fn dispatch_command(&mut self, cmd: &str) -> Task<Message> {
+        // A Text Editor tool works on the open editor, which stays open.
+        if let Some(task) = self.dispatch_text_editor_tool(cmd) {
+            return task;
+        }
         self.remember_selection_before_command(cmd);
         let task = self.dispatch_command_inner(cmd, false);
+        self.ask_annotation_scale_if_first();
         self.clear_idle_tool_highlight();
         task
     }
@@ -170,6 +202,12 @@ impl OpenCADStudio {
     /// part answers the running command's prompt, or starts a command when
     /// none runs (`PDFIMPORT;FILE`).
     pub(super) fn dispatch_ribbon_command(&mut self, cmd: &str) -> Task<Message> {
+        if let Some(task) = self.dispatch_text_editor_tool(cmd) {
+            return task;
+        }
+        if self.mtext_editor.is_some() {
+            self.mtext_cancel();
+        }
         if !cmd.contains(';') {
             return self.dispatch_command(cmd);
         }
@@ -212,6 +250,7 @@ impl OpenCADStudio {
     /// and never get silent substitution.
     pub(super) fn dispatch_command_or_suggest(&mut self, cmd: &str) -> Task<Message> {
         let task = self.dispatch_command_inner(cmd, true);
+        self.ask_annotation_scale_if_first();
         self.clear_idle_tool_highlight();
         task
     }
@@ -332,6 +371,9 @@ impl OpenCADStudio {
         };
         let resolved = self.resolve_alias(cmd);
         let cmd = resolved.as_deref().unwrap_or(cmd);
+        if let Some(task) = self.dispatch_anno_scaling(cmd, i) {
+            return Some(task);
+        }
         if let Some(task) = self.dispatch_block_editor_vars(cmd, i) {
             return Some(task);
         }
@@ -801,6 +843,9 @@ impl OpenCADStudio {
         if let Some(t) = self.dispatch_ole(cmd, i) {
             return Some(t);
         }
+        if let Some(t) = self.dispatch_mtext_toolbar(cmd) {
+            return Some(t);
+        }
         if let Some(t) = self.dispatch_sheet_set(cmd, i) {
             return Some(t);
         }
@@ -817,6 +862,9 @@ impl OpenCADStudio {
             return Some(t);
         }
         if let Some(t) = self.dispatch_count(cmd, i) {
+            return Some(t);
+        }
+        if let Some(t) = self.dispatch_attout(cmd, i) {
             return Some(t);
         }
         if let Some(t) = self.dispatch_draw(cmd, i) {
@@ -856,7 +904,8 @@ impl OpenCADStudio {
     /// did not early-return. Focuses the command line whenever a command just
     /// became active.
     pub(crate) fn finish_dispatch(&mut self, cmd: &str) -> Task<Message> {
-        crate::ui::ribbon::keytip_note_command_finished();        let i = self.active_tab;
+        crate::ui::ribbon::keytip_note_command_finished();
+        let i = self.active_tab;
         if self.tabs[i].active_cmd.is_some() {
             self.tabs[i].last_cmd = Some(cmd.to_string());
             self.sync_dyn_fields();
@@ -864,7 +913,9 @@ impl OpenCADStudio {
             // editable properties (e.g. AEC_WALL's style/height while
             // drawing) — refresh the Properties panel now so they appear
             // immediately, without waiting for a selection change.
-            self.refresh_properties();
+            if cmd.to_ascii_uppercase().starts_with("AEC") {
+                self.refresh_properties();
+            }
             self.focus_cmd_input()
         } else {
             Task::none()
@@ -959,6 +1010,7 @@ pub fn start_allowed(cmd: &str) -> bool {
             | "ABOUT"
             | "PLUGINS"
             | "PLUGINMANAGER"
+            | "APPLOAD"
             | "DONATE"
             | "WEBVERSION"
             | "HELP"
@@ -1003,6 +1055,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "BLOCKREPLACE",
         // Script forms of the table commands.
         "-LAYER",
+        "-LINETYPE",
         "-PURGE",
         "-OVERKILL",
         "-STYLE",
@@ -1048,6 +1101,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "LAYDEL",
         "LAYTRANS",
         "DWGUNITS",
+        "GEOGRAPHICLOCATION",
         "LAYMRG",
         "LAYERSTATE",
         "LAS",
@@ -1058,6 +1112,8 @@ inventory::submit!(crate::command::CommandRegistration {
         "QLEADER",
         // Restore the last-erased objects.
         "OOPS",
+        // Repeat the next command until it is cancelled.
+        "MULTIPLE",
         // Plan (top) view.
         "PICKADD",
         "PICKDRAG",
@@ -1154,6 +1210,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "VISUALSTYLES",
         "QUICKCALC",
         "QC",
+        "ASSISTANT",
         "COMMANDHISTORY",
         "HYPERLINK",
         "XOPEN",
@@ -1293,6 +1350,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "REVCLOUDAPPROXARCLEN",
         "PELLIPSE",
         "SELECTIONCYCLING",
+        "VPCONTROL",
         "OSNAPZ",
         "SELECTSIMILARMODE",
         "UCSDETECT",
@@ -1348,6 +1406,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "CLIPROMPTLINES",
         "COMMANDLINEFADETIME",
         "COMMANDLINEOPACITY",
+        "NAVVCUBEOPACITY",
         "MENUBAR",
         "RIBBON",
         "RIBBONCLOSE",
@@ -1375,6 +1434,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "WINDOWAREACOLOR",
         "CROSSINGAREACOLOR",
         "SELECTIONPREVIEW",
+        "SELECTIONPREVIEWLIMIT",
         "GRIPSIZE",
         "GRIPCOLOR",
         "GRIPHOT",
@@ -1387,6 +1447,8 @@ inventory::submit!(crate::command::CommandRegistration {
         "FILEASSOC",
         // Reset selected entities' overrides to follow their layer.
         "SETBYLAYER",
+        // One-line script form: `-SETBYLAYER [COLOR] [LTYPE] ...`.
+        "-SETBYLAYER",
         // Remove duplicate objects; set drawing base point; audit integrity;
         // read/write system variables.
         "OVERKILL",
@@ -1400,9 +1462,12 @@ inventory::submit!(crate::command::CommandRegistration {
         "3O",
         "ABOUT",
         "CHECKFORUPDATES",
+        "POPMENU",
         "ATTACH",
         "ATTDISP",
         "ATTEXT",
+        "ATTIN",
+        "ATTOUT",
         "BACKGROUND",
         "CDIMSTY",
         "CELTSCALE",
@@ -1435,6 +1500,10 @@ inventory::submit!(crate::command::CommandRegistration {
         "EXPORT",
         "EXPORTSTEP",
         "EXPORTSTL",
+        "PNGOUT",
+        "JPGOUT",
+        "BMPOUT",
+        "TIFOUT",
         "EXTERNALREFERENCES",
         "EXTERNALREFERENCESCLOSE",
         "ERSTATE",
@@ -1469,12 +1538,14 @@ inventory::submit!(crate::command::CommandRegistration {
         "LIST",
         "LTSCALE",
         "LWDISPLAY",
+        "LWEIGHT",
         "MASSPROP",
         "MLEADERSTYLE",
         "MLSTYLE",
         "MS",
         "MSPACE",
         "CHSPACE",
+        "ALIGNSPACE",
         "NAVVCUBE",
         "NEW",
         "QNEW",
@@ -1515,6 +1586,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "SA",
         "SAVE",
         "SAVEAS",
+        "DXFOUT",
         "SCALETEXT",
         "SELECTALL",
         "SELECTSIMILAR",
@@ -2070,6 +2142,39 @@ mod stretch_preselection_tests {
         };
         assert_eq!(l.start, Vector3::new(0.0, 0.0, 0.0));
         assert_eq!(l.end, Vector3::new(15.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_crossing_window_stretches_a_wipeout_frame() {
+        let mut app = fresh();
+        let i = app.active_tab;
+        let wipeout = document::EntityType::Wipeout(document::entities::Wipeout::rectangular(
+            Vector3::new(0.0, 0.0, 0.0),
+            4.0,
+            2.0,
+        ));
+        let handle = app.tabs[i].scene.document.add_entity(wipeout).unwrap();
+        app.tabs[i].scene.select_entities(&[handle]);
+        app.tabs[i].last_crossing_window = Some(([3.0, -1.0], [5.0, 3.0]));
+
+        let _ = app.dispatch_command("STRETCH");
+        for point in [DVec3::new(4.0, 0.0, 0.0), DVec3::new(6.0, 0.0, 0.0)] {
+            let res = app.tabs[i].active_cmd.as_mut().unwrap().on_point(point);
+            let _ = app.apply_cmd_result(res);
+        }
+
+        let ent = app.tabs[i].scene.document.get_entity(handle).unwrap();
+        let document::EntityType::Wipeout(w) = ent else {
+            panic!("expected wipeout");
+        };
+        let xs: Vec<f64> = w
+            .world_boundary_vertices()
+            .iter()
+            .map(|p| (p.x * 1e6).round() / 1e6)
+            .collect();
+        assert!(xs.contains(&0.0), "left side stays: {xs:?}");
+        assert!(xs.contains(&6.0), "right side moves to x = 6: {xs:?}");
+        assert!(!xs.contains(&4.0), "no corner left at x = 4: {xs:?}");
     }
 
     #[test]

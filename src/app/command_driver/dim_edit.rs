@@ -220,16 +220,35 @@ fn wire_segments(
 fn segment_intersection_xy(
     first: (glam::DVec3, glam::DVec3),
     second: (glam::DVec3, glam::DVec3),
+    half_gap: f64,
 ) -> Option<(glam::DVec3, glam::DVec3)> {
     let gap = kernel::space::segment_break_gap_xy(
         [first.0.to_array(), first.1.to_array()],
         [second.0.to_array(), second.1.to_array()],
-        0.25,
+        half_gap,
     )?;
     Some((
         glam::DVec3::from_array(gap[0]),
         glam::DVec3::from_array(gap[1]),
     ))
+}
+
+/// The gap an automatic break cuts in `dimension`: its style's break size,
+/// scaled like the rest of the dimension.
+fn dimension_break_size(document: &document::Document, dimension: Handle) -> f64 {
+    let Some(document::EntityType::Dimension(dim)) = document.get_entity(dimension) else {
+        return 0.5;
+    };
+    let name = &dim.base().style_name;
+    let Some(style) = document
+        .dim_styles
+        .iter()
+        .find(|style| style.name.eq_ignore_ascii_case(name))
+    else {
+        return 0.5;
+    };
+    let scale = if style.dimscale > 0.0 { style.dimscale } else { 1.0 };
+    crate::scene::creation_style::dim_style_extras(document, style.handle).break_size * scale
 }
 
 fn break_object_handle(document: &document::Document, dimension: Handle) -> Option<Handle> {
@@ -359,6 +378,7 @@ fn break_reference(
         first_point: document::types::Vector3::new(first.x, first.y, first.z),
         second_point: document::types::Vector3::new(second.x, second.y, second.z),
         trailing_version: 0,
+        ..Default::default()
     }
 }
 
@@ -417,6 +437,7 @@ fn apply_dimbreak(
 
     let mut pending = Vec::new();
     for dimension in &dimensions {
+        let half_gap = dimension_break_size(&scene.document, *dimension) * 0.5;
         let existing: Vec<_> = break_object_handle(&scene.document, *dimension)
             .and_then(|handle| scene.document.objects.get(&handle))
             .and_then(|object| match object {
@@ -449,7 +470,7 @@ fn apply_dimbreak(
                 for dim_segment in &dimension_segments {
                     for crossing_segment in &crossing_segments {
                         if let Some(points) =
-                            segment_intersection_xy(*dim_segment, *crossing_segment)
+                            segment_intersection_xy(*dim_segment, *crossing_segment, half_gap)
                         {
                             let center = (points.0 + points.1) * 0.5;
                             if intersections.iter().all(
@@ -824,24 +845,8 @@ fn apply_dim_distribute(
     for (handle, target) in targets {
         let target = target + shift;
         if let Some(document::EntityType::Dimension(dim)) = scene.document.get_entity_mut(handle) {
-            let slide = |point: &mut document::types::Vector3| {
-                let moved = kernel::space::move_to_dimension_spacing(
-                    [point.x, point.y, point.z],
-                    frame,
-                    target,
-                );
-                *point = document::types::Vector3::new(moved[0], moved[1], moved[2]);
-            };
-            match &mut **dim {
-                document::entities::Dimension::Linear(d) => {
-                    slide(&mut d.definition_point);
-                    d.base.definition_point = d.definition_point;
-                }
-                document::entities::Dimension::Aligned(d) => {
-                    slide(&mut d.definition_point);
-                    d.base.definition_point = d.definition_point;
-                }
-                _ => continue,
+            if !slide_dimension_line(dim, frame, target) {
+                continue;
             }
             scene.invalidate_dim_block_recorded(handle);
             changes.push((handle, crate::scene::ChangeKind::Modified));
@@ -851,6 +856,31 @@ fn apply_dim_distribute(
         scene.bump_entities(&changes);
     }
     !changes.is_empty()
+}
+
+/// Move a linear/aligned dimension line to `target` across `frame`. The text
+/// rides along by the same offset, so a placed (user-positioned) text stays
+/// with its dimension line instead of being left behind (#3102).
+fn slide_dimension_line(
+    dim: &mut document::entities::Dimension,
+    frame: kernel::space::DimensionSpacingFrame,
+    target: f64,
+) -> bool {
+    use document::entities::Dimension;
+    let (Dimension::Linear(document::entities::DimensionLinear { definition_point, .. })
+    | Dimension::Aligned(document::entities::DimensionAligned { definition_point, .. })) = dim
+    else {
+        return false;
+    };
+    let p = *definition_point;
+    let moved = kernel::space::move_to_dimension_spacing([p.x, p.y, p.z], frame, target);
+    let delta = document::types::Vector3::new(moved[0] - p.x, moved[1] - p.y, moved[2] - p.z);
+    *definition_point = p + delta;
+    let point = *definition_point;
+    let base = dim.base_mut();
+    base.definition_point = point;
+    base.text_middle_point = base.text_middle_point + delta;
+    true
 }
 
 fn apply_dimspace(
@@ -913,27 +943,10 @@ fn apply_dimspace(
     let mut changes = Vec::new();
     for (idx, &h) in others.iter().enumerate() {
         let target = frame.coordinate + effective_spacing * (idx + 1) as f64;
-        let mut changed = false;
-        if let Some(document::EntityType::Dimension(dim)) = scene.document.get_entity_mut(h) {
-            let slide = |p: &mut document::types::Vector3| {
-                let point =
-                    kernel::space::move_to_dimension_spacing([p.x, p.y, p.z], frame, target);
-                *p = document::types::Vector3::new(point[0], point[1], point[2]);
-            };
-            match &mut **dim {
-                Dimension::Linear(d) => {
-                    slide(&mut d.definition_point);
-                    d.base.definition_point = d.definition_point;
-                    changed = true;
-                }
-                Dimension::Aligned(d) => {
-                    slide(&mut d.definition_point);
-                    d.base.definition_point = d.definition_point;
-                    changed = true;
-                }
-                _ => {}
-            }
-        }
+        let changed = match scene.document.get_entity_mut(h) {
+            Some(document::EntityType::Dimension(dim)) => slide_dimension_line(dim, frame, target),
+            _ => false,
+        };
         if changed {
             // The dimension line moved, so its baked *D block is stale — drop it
             // so the next save re-bakes it. (#181)

@@ -25,6 +25,15 @@ mod raw_edit;
 mod raw_field;
 mod raw_geometry;
 mod raw_list;
+pub(crate) mod context_menu;
+mod raw_paragraph_codes;
+pub(crate) mod prefs;
+mod raw_tools;
+mod import_text;
+mod tool_dialogs;
+pub(in crate::app) use raw_tools::ClearMode;
+mod ribbon;
+mod dialogs;
 mod raw_operations;
 mod raw_span;
 mod raw_stack;
@@ -53,10 +62,14 @@ pub enum MTextFmt {
 /// Paragraph alignment written as `\pxq<l|c|r|j>;`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParaAlign {
+    /// Back to the attachment's alignment (`\pq*;`).
+    Default,
     Left,
     Center,
     Right,
     Justify,
+    /// Letters spread over the whole line, the last one too (`\pqd;`).
+    Distribute,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,6 +201,7 @@ pub struct MTextEditorState {
     pub rect_width_draft: Option<String>,
     /// A ruler drag is under way: the whole drag is one undo step.
     pub(super) box_dragging: bool,
+    pub(super) height_dragging: bool,
     pub rect_height: String,
     pub annotative: bool,
     pub column_type: i16,
@@ -250,12 +264,40 @@ pub struct MTextEditorState {
     /// Canvas-space anchor where the toolbar + text area are drawn (the
     /// insertion-point click position).
     pub screen_anchor: iced::Point,
+    /// Displacement and pointer state of the floating formatting bar.
+    pub toolbar_offset: iced::Vector,
+    pub toolbar_drag_last: Option<iced::Point>,
+    pub toolbar_dragging: bool,
     /// The entity as it was opened, when editing an existing MText. `build_mtext`
     /// starts from this so every field the toolbar doesn't touch — columns,
     /// rotation, normal, background fill, defined height, annotative flag —
     /// survives the edit instead of resetting to `MText::default()`. `None` for
     /// a freshly created MText, which has nothing to preserve.
     pub original: Option<MText>,
+    /// Tab owning the existing MTEXT hidden while its draft is displayed.
+    pub(super) hidden_source_tab: Option<u64>,
+    /// The ruler above the text shows (Text Editor > Options > Ruler).
+    pub ruler: bool,
+    /// Letters typed come in upper case (Text Editor > Tools > All CAPS).
+    pub auto_caps: bool,
+    /// Match is on: the formatting each pointer selection takes.
+    pub matching: Option<SpanProperties>,
+    /// The visible ranges of the misspelled words, and the text and
+    /// dictionary they were found for.
+    pub spell_marks: Vec<(usize, usize)>,
+    pub(super) spell_key: String,
+    /// Words Ignore All took off the marks while this text is edited.
+    pub(super) spell_ignored: Vec<String>,
+    /// The misspelled word the right-click menu was opened on.
+    pub(super) spell_word: Option<(usize, usize)>,
+    /// The tag AutoStack or an automatic list left, and whether its menu
+    /// is open.
+    pub smart_tag: Option<context_menu::SmartTag>,
+    pub smart_tag_open: bool,
+    /// The list tag's Remove ran: its Redo puts the list back.
+    pub(super) list_tag_removed: bool,
+    /// The right-click menu while it is open.
+    pub context_menu: Option<context_menu::EditorContextMenu>,
 }
 
 impl MTextEditorState {
@@ -308,6 +350,7 @@ impl MTextEditorState {
             keep_width: false,
             rect_width_draft: None,
             box_dragging: false,
+            height_dragging: false,
             rect_height: "0".to_string(),
             annotative: false,
             column_type: 0,
@@ -327,7 +370,22 @@ impl MTextEditorState {
             redo: Vec::new(),
             editing,
             screen_anchor: iced::Point::new(60.0, 90.0),
+            toolbar_offset: iced::Vector::ZERO,
+            toolbar_drag_last: None,
+            toolbar_dragging: false,
+            ruler: true,
+            auto_caps: false,
+            matching: None,
+            spell_marks: Vec::new(),
+            spell_key: String::new(),
+            spell_ignored: Vec::new(),
+            spell_word: None,
+            smart_tag: None,
+            smart_tag_open: false,
+            list_tag_removed: false,
+            context_menu: None,
             original: None,
+            hidden_source_tab: None,
         }
     }
 
@@ -366,7 +424,7 @@ impl MTextEditorState {
         let unit = if heights.is_empty() {
             self.height_value() as f32
         } else {
-            heights.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            heights.sort_by(|a, b| a.total_cmp(b));
             let (mut best_height, mut best_count, mut index) = (heights[0], 0usize, 0usize);
             while index < heights.len() {
                 let mut end = index;
@@ -483,6 +541,7 @@ fn flatten_stack(st: &StackingData) -> String {
         StackingType::Limit => '^',
         StackingType::Diagonal => '#',
         StackingType::Horizontal => '/',
+        StackingType::Decimal => '~',
     };
     let mut flat = st.numerator.clone();
     if !st.denominator.is_empty() {
@@ -731,6 +790,9 @@ impl super::OpenCADStudio {
         if handle.is_some_and(|h| self.tabs[self.active_tab].scene.is_layer_locked(h)) {
             return;
         }
+        if self.mtext_editor.is_some() {
+            self.mtext_cancel();
+        }
         let mut state = MTextEditorState::new(pos, initial, height, handle);
         if let Some(p) = self.tabs[self.active_tab]
             .scene
@@ -792,6 +854,14 @@ impl super::OpenCADStudio {
                 .working_plane()
                 .z
                 .abs_diff_eq(DVec3::Z, 1e-12);
+        }
+        // Render the draft instead of the original MTEXT so the original
+        // doesn't show through the translucent editor or duplicate its text.
+        if let Some(h) = handle.filter(|&h| matches!(
+            self.tabs[self.active_tab].scene.document.get_entity(h), Some(EntityType::MText(_))
+        )) {
+            state.hidden_source_tab = Some(self.tabs[self.active_tab].id);
+            self.tabs[self.active_tab].scene.set_mtext_editor_hidden(Some(h));
         }
         self.mtext_editor = Some(state);
         // Open centred at the editor's natural size: it renders through the
@@ -1063,11 +1133,7 @@ impl super::OpenCADStudio {
                     ed.font.clone()
                 } else {
                     // The family, not the style's bold / italic face of it.
-                    let font =
-                        crate::entities::text_support::resolve_text_style(&ed.style, doc).font_name;
-                    crate::scene::text::sysfont::split_style(&font)
-                        .0
-                        .to_string()
+                    style_font_family(&ed.style, doc)
                 }
             })
             .unwrap_or_default()
@@ -1083,11 +1149,33 @@ impl super::OpenCADStudio {
     /// Insert text (or replace the current selection) at the preview caret,
     /// patching the raw source in place (a line break goes in as `\P`).
     pub(super) fn mtext_type(&mut self, s: &str) {
+        if let Some(ed) = self.mtext_editor.as_mut() {
+            // A list tag stays while its item is typed on (measured); a
+            // paragraph break or a stack's next character takes a tag away.
+            if s == "\n" || !matches!(ed.smart_tag, Some(context_menu::SmartTag::List(_))) {
+                ed.smart_tag = None;
+            }
+            ed.smart_tag_open = false;
+            ed.list_tag_removed = false;
+        }
         // Enter in a list item continues the list or leaves it.
         if s == "\n" && self.mtext_list_enter() {
             return;
         }
-        self.raw_type(s, true);
+        // A tab after a marker that opens a paragraph makes a list item.
+        if s == "\t" && self.mtext_list_auto() {
+            return;
+        }
+        // All CAPS: letters typed come in upper case.
+        if self.mtext_editor.as_ref().is_some_and(|ed| ed.auto_caps) {
+            self.raw_type(&s.to_uppercase(), true);
+        } else {
+            self.raw_type(s, true);
+        }
+        // AutoStack: a space after `1/2` stacks it.
+        if s == " " {
+            self.mtext_autostack();
+        }
     }
 
     /// Delete the selection, or the visible character before the caret.
@@ -1175,11 +1263,7 @@ impl super::OpenCADStudio {
             self.mtext_editor
                 .as_ref()
                 .map(|ed| {
-                    let font =
-                        crate::entities::text_support::resolve_text_style(&ed.style, doc).font_name;
-                    crate::scene::text::sysfont::split_style(&font)
-                        .0
-                        .to_string()
+                    style_font_family(&ed.style, doc)
                 })
                 .unwrap_or_default()
         } else {
@@ -1270,10 +1354,24 @@ impl super::OpenCADStudio {
         self.commit_mtext_draft(true);
     }
 
+    /// Restore only the source hidden by this editor, even after a tab change.
+    pub(super) fn restore_mtext_editor_source(&mut self) {
+        let tab_id = self.mtext_editor.as_mut().and_then(|ed| ed.hidden_source_tab.take());
+        if let Some(tab) = tab_id.and_then(|id| self.tabs.iter_mut().find(|tab| tab.id == id)) {
+            tab.scene.set_mtext_editor_hidden(None);
+        }
+    }
+
+    /// Drop the draft only after restoring the source in its owning tab.
+    pub(in crate::app) fn close_mtext_editor(&mut self) {
+        self.restore_mtext_editor_source();
+        self.mtext_editor = None;
+    }
+
     /// Discard the editor without changing the drawing.
     pub(super) fn mtext_cancel(&mut self) {
         self.close_table_cell_editor();
-        self.mtext_editor = None;
+        self.close_mtext_editor();
         self.command_mtext_input = false;
         self.pending_command_editor_text = None;
         self.reset_modal_geometry();
@@ -1413,4 +1511,17 @@ mod cell_tests {
         assert_eq!(f.name, "Arial");
         assert!(f.bold);
     }
+}
+
+/// The font family of text style `style`, as a `\f` code names it. A
+/// resolved .shx font is a full path: only its file name goes in, since a
+/// path's separators are not allowed there.
+fn style_font_family(style: &str, doc: &document::Document) -> String {
+    let font = crate::entities::text_support::resolve_text_style(style, doc).font_name;
+    let family = crate::scene::text::sysfont::split_style(&font).0;
+    family
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(family)
+        .to_string()
 }

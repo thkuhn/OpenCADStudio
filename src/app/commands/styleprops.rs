@@ -211,16 +211,7 @@ impl OpenCADStudio {
                         );
                         return Some(Task::none());
                     }
-                    "BYLAYER" => Some(Color::ByLayer),
-                    "BYBLOCK" => Some(Color::ByBlock),
-                    "RED" => Some(Color::Index(1)),
-                    "YELLOW" => Some(Color::Index(2)),
-                    "GREEN" => Some(Color::Index(3)),
-                    "CYAN" => Some(Color::Index(4)),
-                    "BLUE" => Some(Color::Index(5)),
-                    "MAGENTA" => Some(Color::Index(6)),
-                    "WHITE" => Some(Color::Index(7)),
-                    n => n.parse::<i16>().ok().map(Color::from_index),
+                    other => command_color(other),
                 };
                 match color {
                     Some(c) => {
@@ -241,6 +232,12 @@ impl OpenCADStudio {
 
             // ── LINETYPE management ───────────────────────────────────────
             "LINETYPE" | "LT" => {
+                return Some(
+                    self.on_linetype_message(crate::ui::style::linetype::LinetypeMsg::Open),
+                );
+            }
+            // A bare LINETYPE in a script keeps its prompts.
+            "LINETYPE PROMPT" => {
                 use crate::command::KeywordCommand;
                 let c = KeywordCommand::new(
                     "LINETYPE",
@@ -260,9 +257,14 @@ impl OpenCADStudio {
             }
             cmd if cmd.starts_with("LINETYPE ") || cmd.starts_with("LT ") => {
                 let raw_rest = cmd.split_once(' ').map(|(_, r)| r.trim()).unwrap_or("");
-                let parts: Vec<&str> = raw_rest.split_whitespace().collect();
+                let parts = dash::split_quoted(raw_rest);
                 let sub = parts.first().map(|s| s.to_uppercase()).unwrap_or_default();
                 match sub.as_str() {
+                    "DIALOG" | "UI" => {
+                        return Some(
+                            self.on_linetype_message(crate::ui::style::linetype::LinetypeMsg::Open),
+                        );
+                    }
                     // Load the definitions of a `.lin` file (#1588).
                     "LOAD" | "L" => {
                         return Some(Task::perform(
@@ -289,7 +291,7 @@ impl OpenCADStudio {
                     }
                     // Set the current linetype applied to newly drawn entities.
                     "SET" | "CURRENT" | "S" => {
-                        let name = parts.get(1).copied().unwrap_or("");
+                        let name = parts.get(1).map(String::as_str).unwrap_or("");
                         if name.is_empty() {
                             self.command_line.push_info(
                                 crate::t!("Usage: LINETYPE SET <name | ByLayer | ByBlock>")
@@ -320,6 +322,8 @@ impl OpenCADStudio {
                                     h.current_linetype_name = nm.clone();
                                     h.current_linetype_handle = handle;
                                     self.tabs[i].dirty = true;
+                                    // New objects take the ribbon's linetype.
+                                    self.sync_ribbon_from_selection();
                                     self.command_line.push_output(
                                         crate::tf!("Current linetype set to {nm}.").as_ref(),
                                     );
@@ -616,14 +620,8 @@ impl OpenCADStudio {
                             .push_error(crate::t!("CHPROP: no entities selected.").as_ref());
                     } else {
                         // Validate value early to give clear errors
-                        let color_val: Option<document::types::Color> = if prop == "COLOR" {
-                            value
-                                .parse::<i16>()
-                                .ok()
-                                .map(document::types::Color::from_index)
-                        } else {
-                            None
-                        };
+                        let color_val: Option<document::types::Color> =
+                            if prop == "COLOR" { command_color(&value) } else { None };
                         let ltscale_val: Option<f64> = if prop == "LTSCALE" {
                             value.parse().ok()
                         } else {
@@ -724,12 +722,54 @@ impl OpenCADStudio {
                         .push_rejection("SETBYLAYERMODE requires an integer from 0 to 255.");
                 }
             }
-            "SETBYLAYER" | "-SETBYLAYER" => {
+            "SETBYLAYER" => {
                 let command = crate::modules::draw::modify::setbylayer::SetByLayerCommand::new(
                     self.tabs[i].scene.selected.iter().copied().collect(),
                 );
                 self.command_line.push_info(&command.prompt());
                 self.tabs[i].active_cmd = Some(Box::new(command));
+            }
+            "-SETBYLAYER" => {
+                // Dash form: the current mask, the ByBlock and nested-block
+                // defaults the interactive path asks for, no prompts.
+                self.apply_bylayer(i, crate::modules::draw::modify::setbylayer::mode(), false, false);
+            }
+            cmd if cmd.starts_with("-SETBYLAYER ") => {
+                // One-line script form: `-SETBYLAYER [COLOR] [LTYPE]`...
+                // `-SETBYLAYER BYBLOCK BLOCKS` sets every property with ByBlock
+                // and nested blocks honoured. No selection → an error, not a
+                // silent no-op.
+                let tokens = cmd["-SETBYLAYER ".len()..]
+                    .split_whitespace()
+                    .collect::<Vec<_>>();
+                let mut mask = 0;
+                let mut byblock = false;
+                let mut blocks = false;
+                for key in &tokens {
+                    match key.to_ascii_uppercase().as_str() {
+                        "COLOR" | "C" | "COLOUR" => mask |= 1,
+                        "LTYPE" | "LT" | "LINETYPE" => mask |= 2,
+                        "LINEWEIGHT" | "LW" => mask |= 4,
+                        "TRANSPARENCY" | "T" => mask |= 128,
+                        "MATERIAL" | "M" => mask |= 8,
+                        "PLOTSTYLE" | "PS" => mask |= 16,
+                        "BYBLOCK" | "CB" | "ALL" => byblock = true,
+                        "BLOCKS" | "INCL" => blocks = true,
+                        "" => {}
+                        _ => {
+                            self.command_line.push_error(
+                                crate::tf!("SETBYLAYER: unknown property \"{key}\".").as_ref(),
+                            );
+                            return Some(Task::none());
+                        }
+                    }
+                }
+                if mask == 0 {
+                    // No property named: fall back to the current mask, the
+                    // same default the interactive `Settings` round offers.
+                    mask = crate::modules::draw::modify::setbylayer::mode();
+                }
+                self.apply_bylayer(i, mask, byblock, blocks);
             }
             cmd if cmd.starts_with("SETBYLAYER_APPLY ") => {
                 let flags: Vec<_> = cmd.split_whitespace().skip(1).collect();
@@ -737,92 +777,7 @@ impl OpenCADStudio {
                     return Some(Task::none());
                 }
                 let mask = crate::modules::draw::modify::setbylayer::mode();
-                let change_byblock = flags[0] == "1";
-                let include_blocks = flags[1] == "1";
-                let mut handles: Vec<_> = self.tabs[i]
-                    .scene
-                    .selected_entities()
-                    .into_iter()
-                    .map(|(h, _)| h)
-                    .filter(|handle| !self.tabs[i].scene.is_layer_locked(*handle))
-                    .collect();
-                if include_blocks {
-                    let mut visited: std::collections::HashSet<_> =
-                        handles.iter().copied().collect();
-                    let mut index = 0;
-                    while index < handles.len() {
-                        let children = match self.tabs[i].scene.document.get_entity(handles[index])
-                        {
-                            Some(document::EntityType::Insert(insert)) => self.tabs[i]
-                                .scene
-                                .document
-                                .block_records
-                                .get(&insert.block_name)
-                                .map(|block| block.entity_handles.clone())
-                                .unwrap_or_default(),
-                            _ => Vec::new(),
-                        };
-                        for child in children {
-                            if visited.insert(child) && !self.tabs[i].scene.is_layer_locked(child) {
-                                handles.push(child);
-                            }
-                        }
-                        index += 1;
-                    }
-                }
-                if handles.is_empty() {
-                    self.command_line
-                        .push_error(crate::t!("SETBYLAYER: select entities first.").as_ref());
-                } else {
-                    let has_changes = handles.iter().any(|handle| {
-                        self.tabs[i]
-                            .scene
-                            .document
-                            .get_entity(*handle)
-                            .is_some_and(|entity| {
-                                let mut common = entity.common().clone();
-                                crate::modules::draw::modify::setbylayer::apply_mask(
-                                    &mut common,
-                                    mask,
-                                    change_byblock,
-                                )
-                            })
-                    });
-                    if !has_changes {
-                        self.command_line.push_output(
-                            crate::t!("SETBYLAYER: no properties required changes.").as_ref(),
-                        );
-                        return Some(Task::none());
-                    }
-                    self.push_undo_snapshot(i, "SETBYLAYER");
-                    let mut changed = Vec::new();
-                    for handle in &handles {
-                        if let Some(entity) = self.tabs[i].scene.document.get_entity_mut(*handle) {
-                            if crate::modules::draw::modify::setbylayer::apply_mask(
-                                entity.common_mut(),
-                                mask,
-                                change_byblock,
-                            ) {
-                                changed.push(*handle);
-                            }
-                        }
-                    }
-                    self.tabs[i].dirty = true;
-                    let changes: Vec<_> = changed
-                        .iter()
-                        .copied()
-                        .map(|handle| (handle, crate::scene::ChangeKind::Modified))
-                        .collect();
-                    self.tabs[i].scene.bump_entities(&changes);
-                    self.refresh_properties();
-                    self.command_line.push_output(
-                        crate::tf!(
-                            "SETBYLAYER: reset {} entity/entities to ByLayer.",
-                            changed.len()
-                        )
-                        .as_ref(),
-                    );
-                }
+                self.apply_bylayer(i, mask, flags[0] == "1", flags[1] == "1");
             }
 
             // OVERKILL gathers objects, exposes cleanup settings (dialog, or the
@@ -1036,6 +991,7 @@ impl OpenCADStudio {
                     | "HPASSOC"
                     | "HPGAPTOL"
                     | "COMMANDLINEOPACITY"
+                    | "NAVVCUBEOPACITY"
                     | "MENUBAR"
                     | "CURSORTYPE"
                     | "SNAPANG"
@@ -1119,6 +1075,7 @@ impl OpenCADStudio {
                     | "REVCLOUDAPPROXARCLEN"
                     | "PELLIPSE"
                     | "SELECTIONCYCLING"
+                    | "VPCONTROL"
                     | "OSNAPZ"
                     | "SELECTSIMILARMODE"
                     | "UCSDETECT"
@@ -1187,6 +1144,7 @@ impl OpenCADStudio {
                     | "WINDOWAREACOLOR"
                     | "CROSSINGAREACOLOR"
                     | "SELECTIONPREVIEW"
+                    | "SELECTIONPREVIEWLIMIT"
                     | "GRIPSIZE"
                     | "GRIPCOLOR"
                     | "GRIPHOT"
@@ -1206,6 +1164,10 @@ impl OpenCADStudio {
                     | "TXT2MTXTLINESPACING"
             ) =>
             {
+                return self.dispatch_styleprops(&format!("SETVAR {cmd}"), i);
+            }
+
+            cmd if user_register(cmd).is_some() => {
                 return self.dispatch_styleprops(&format!("SETVAR {cmd}"), i);
             }
 
@@ -1245,6 +1207,10 @@ impl OpenCADStudio {
                         "CANNOSCALE" | "ANNOALLVISIBLE" | "ANNOAUTOSCALE" | "HPLAYER" | "MSLTSCALE"
                     ) {
                         return Some(self.annotation_setvar(i, &name, value.as_deref()));
+                    }
+                    if let Some((kind, slot)) = user_register(&name) {
+                        self.user_register_setvar(i, kind, slot, value.as_deref());
+                        return Some(self.finish_dispatch(cmd));
                     }
                     if name == "GROUPDISPLAYMODE" {
                         self.group_display_setvar(value.as_deref());
@@ -1930,6 +1896,30 @@ impl OpenCADStudio {
                                 self.command_line.push_rejection(&crate::tf!(
                                     "Requires an integer between {min} and {max}."
                                 ));
+                                self.command_line.push_output(&prompt);
+                                self.pending_setvar = Some(name.clone());
+                            }
+                            None => {
+                                self.command_line.push_output(&prompt);
+                                self.pending_setvar = Some(name.clone());
+                            }
+                        }
+                        return Some(self.finish_dispatch(cmd));
+                    }
+                    if name == "VPCONTROL" {
+                        let current = i16::from(self.show_viewport_controls);
+                        let prompt = crate::ui::command_line::value_prompt("VPCONTROL", &current);
+                        match value
+                            .as_deref()
+                            .map(|v| v.trim().parse::<i16>().ok().filter(|v| (0..=1).contains(v)))
+                        {
+                            Some(Some(mode)) => {
+                                self.show_viewport_controls = mode == 1;
+                                self.persist_settings_if_changed();
+                            }
+                            Some(None) => {
+                                self.command_line
+                                    .push_rejection(crate::t!("Requires 0 or 1 only.").as_ref());
                                 self.command_line.push_output(&prompt);
                                 self.pending_setvar = Some(name.clone());
                             }
@@ -3018,6 +3008,16 @@ impl OpenCADStudio {
                                     false,
                                 )),
                             },
+                            "SELECTIONPREVIEWLIMIT" => match &value {
+                                Some(v) => match v.parse::<u32>() {
+                                    Ok(limit) => {
+                                        self.model_space.selection_preview_limit = limit;
+                                        Ok((format!("SELECTIONPREVIEWLIMIT = {limit}"), true))
+                                    }
+                                    _ => Err("SETVAR: non-negative integer required.".into()),
+                                },
+                                None => Ok((format!("SELECTIONPREVIEWLIMIT = {}", self.model_space.selection_preview_limit), false)),
+                            },
                             "GRIPSIZE" => match &value {
                                 Some(v) => match v.parse::<u8>() {
                                     Ok(size @ 1..=25) => {
@@ -3152,6 +3152,22 @@ impl OpenCADStudio {
                                         "COMMANDLINEOPACITY = {}",
                                         self.command_line.opacity_percent()
                                     ),
+                                    false,
+                                )),
+                            },
+                            "NAVVCUBEOPACITY" => match &value {
+                                Some(v) => match v.parse::<u8>() {
+                                    Ok(n) if n <= 100 => {
+                                        self.navvcube_opacity = n;
+                                        for tab in &self.tabs {
+                                            tab.scene.viewcube_opacity.set(f32::from(n) / 100.0);
+                                        }
+                                        Ok((format!("NAVVCUBEOPACITY = {n}"), true))
+                                    }
+                                    _ => Err("SETVAR: integer from 0 to 100 required.".into()),
+                                },
+                                None => Ok((
+                                    format!("NAVVCUBEOPACITY = {}", self.navvcube_opacity),
                                     false,
                                 )),
                             },
@@ -3790,6 +3806,7 @@ impl OpenCADStudio {
                                         | "HPASSOC"
                                         | "HPGAPTOL"
                                         | "COMMANDLINEOPACITY"
+                                        | "NAVVCUBEOPACITY"
                                         | "MENUBAR"
                                         | "CURSORTYPE"
                                         | "SNAPANG"
@@ -3807,6 +3824,7 @@ impl OpenCADStudio {
                                         | "WINDOWAREACOLOR"
                                         | "CROSSINGAREACOLOR"
                                         | "SELECTIONPREVIEW"
+                                        | "SELECTIONPREVIEWLIMIT"
                                         | "GRIPSIZE"
                                         | "GRIPCOLOR"
                                         | "GRIPHOT"
@@ -4068,48 +4086,40 @@ impl OpenCADStudio {
                 self.tabs[i].active_cmd = Some(Box::new(c));
             }
             cmd if cmd.starts_with("AUDIT ") => {
+                // Report as other CAD auditors do: "N objects audited" and
+                // "Total errors found X fixed Y".
                 let fix = cmd[6..].trim().to_uppercase().starts_with('Y');
                 let report = self.tabs[i].scene.document.audit();
-                let total = {
-                    let doc = &self.tabs[i].scene.document;
-                    doc.entities().count() + doc.objects.len()
-                };
-                self.command_line
-                    .push_output(crate::tf!("AUDIT: scanned {total} object(s).").as_ref());
-                if report.is_clean() {
-                    self.command_line
-                        .push_output(crate::t!("AUDIT: no issues found.").as_ref());
-                    return Some(Task::none());
-                }
-                self.command_line.push_error(
-                    crate::tf!(
-                        "AUDIT: {} error(s), {} warning(s) found.",
-                        report.error_count(),
-                        report.warning_count()
-                    )
-                    .as_ref(),
-                );
-                // ponytail: first 50 issues only; the counts above cover the rest.
+                // ponytail: first 50 issues only; the totals below cover the rest.
                 for issue in report.issues.iter().take(50) {
                     self.command_line
                         .push_info(&format!("  {:?}: {}", issue.code, issue.message));
                 }
-                if fix {
+                let mut fixed = 0;
+                if fix && !report.is_clean() {
                     self.push_undo_snapshot(i, "AUDIT");
                     let repair = self.tabs[i].scene.document.repair();
-                    self.command_line.push_output(
-                        crate::tf!(
-                            "AUDIT: {} repair(s) applied, {} issue(s) left unresolved.",
-                            repair.actions.len(),
-                            repair.unresolved.len()
-                        )
-                        .as_ref(),
-                    );
+                    fixed = report
+                        .error_count()
+                        .saturating_sub(repair.after.error_count());
                     if !repair.actions.is_empty() {
                         self.tabs[i].dirty = true;
                         self.tabs[i].scene.rebuild_derived_caches();
                         self.refresh_layer_panel();
                     }
+                }
+                self.command_line.push_output(
+                    crate::tf!("{} objects audited", report.scanned_records).as_ref(),
+                );
+                let total = crate::tf!(
+                    "Total errors found {} fixed {}",
+                    report.error_count(),
+                    fixed
+                );
+                if report.error_count() == 0 {
+                    self.command_line.push_output(total.as_ref());
+                } else {
+                    self.command_line.push_error(total.as_ref());
                 }
             }
 
@@ -4127,7 +4137,8 @@ impl OpenCADStudio {
             cmd if cmd.starts_with("RENAME ") => {
                 // Usage: RENAME <type> <old_name> <new_name>
                 // Types: LAYER BLOCK STYLE DIMSTYLE LINETYPE UCS VIEW
-                let parts: Vec<&str> = cmd.split_whitespace().collect();
+                // Quoted names may hold spaces; RenameCommand quotes them too.
+                let parts = dash::split_quoted(cmd);
                 let type_str = parts.get(1).map(|s| s.to_uppercase()).unwrap_or_default();
                 let old_name = parts.get(2).map(|s| s.trim()).unwrap_or("").to_string();
                 let new_name = parts.get(3).map(|s| s.trim()).unwrap_or("").to_string();
@@ -4502,6 +4513,37 @@ impl OpenCADStudio {
                     }
                 }
             }
+            "LWEIGHT" => {
+                let c = crate::command::FreeTextValuePromptCommand::new(
+                    "LWEIGHT",
+                    "LWEIGHT  default lineweight for new objects  [ByLayer / ByBlock / Default / 0.00-2.11 mm]:",
+                );
+                self.command_line.push_info(&c.prompt());
+                self.tabs[i].active_cmd = Some(Box::new(c));
+            }
+            cmd if cmd.starts_with("LWEIGHT ") => {
+                use crate::ui::window::attman_dialog::{lineweight_label, parse_lineweight};
+                let value = cmd.trim_start_matches("LWEIGHT").trim();
+                if value.is_empty() {
+                    let current = document::types::LineWeight::from_value(
+                        self.tabs[i].scene.document.header.current_line_weight,
+                    );
+                    self.command_line.push_output(
+                        crate::tf!("LWEIGHT = {}", lineweight_label(current)).as_ref(),
+                    );
+                } else if let Some(lw) = parse_lineweight(value) {
+                    self.tabs[i].scene.document.header.current_line_weight = lw.value();
+                    self.tabs[i].dirty = true;
+                    self.ribbon.active_lineweight = lw;
+                    self.refresh_properties();
+                    self.command_line.push_output(
+                        crate::tf!("LWEIGHT = {}", lineweight_label(lw)).as_ref(),
+                    );
+                } else {
+                    self.command_line
+                        .push_error(crate::t!("LWEIGHT: invalid lineweight.").as_ref());
+                }
+            }
             "CELTSCALE" => {
                 use crate::command::ValuePromptCommand;
                 let c = ValuePromptCommand::new(
@@ -4800,6 +4842,11 @@ impl OpenCADStudio {
             if type_str != "LAYER" {
                 self.tabs[i].scene.bump_geometry_no_blocks();
             }
+            if type_str == "BLOCK" {
+                // The palette's rows show definition names; a rename moves
+                // them.
+                self.refresh_block_palette();
+            }
             if type_str == "UCS" {
                 self.tabs[i].scene.bump_ucs_epoch();
                 if let Some(active) = self.tabs[i].active_ucs.as_mut() {
@@ -4834,6 +4881,24 @@ impl OpenCADStudio {
 
 /// A VSEDGECOLOR value: an index, a colour name or R,G,B, with BLACK (or 0)
 /// for the default black edges (`Some(None)`).
+/// A colour named the way the COLOR prompt accepts it: ByLayer, ByBlock, one
+/// of the seven named ACI colours, or an index.
+fn command_color(arg: &str) -> Option<document::types::Color> {
+    use document::types::Color;
+    match arg.trim().to_ascii_uppercase().as_str() {
+        "BYLAYER" => Some(Color::ByLayer),
+        "BYBLOCK" => Some(Color::ByBlock),
+        "RED" => Some(Color::Index(1)),
+        "YELLOW" => Some(Color::Index(2)),
+        "GREEN" => Some(Color::Index(3)),
+        "CYAN" => Some(Color::Index(4)),
+        "BLUE" => Some(Color::Index(5)),
+        "MAGENTA" => Some(Color::Index(6)),
+        "WHITE" => Some(Color::Index(7)),
+        index => index.parse::<i16>().ok().map(Color::from_index),
+    }
+}
+
 fn parse_edge_color(value: &str) -> Option<Option<[u8; 3]>> {
     let value = value.trim().trim_start_matches("RGB:");
     if value.eq_ignore_ascii_case("BLACK") || value == "0" {
@@ -4932,19 +4997,7 @@ fn rename_symbol(doc: &mut document::Document, ty: &str, old: &str, new: &str) -
             if !rekey(&mut doc.line_types, old, new) {
                 return false;
             }
-            for e in doc.entities_mut() {
-                if e.common().linetype.eq_ignore_ascii_case(old) {
-                    e.common_mut().linetype = new.to_string();
-                }
-            }
-            for l in doc.layers.iter_mut() {
-                if l.line_type.eq_ignore_ascii_case(old) {
-                    l.line_type = new.to_string();
-                }
-            }
-            if doc.header.current_linetype_name.eq_ignore_ascii_case(old) {
-                doc.header.current_linetype_name = new.to_string();
-            }
+            crate::scene::linetype_service::rename_references(doc, old, new);
             true
         }
         "UCS" => {
@@ -5376,6 +5429,102 @@ mod scale_validation_tests {
 }
 
 impl OpenCADStudio {
+    /// SETBYLAYER's shared workhorse: reset every selected entity's
+    /// hard-set colour, linetype, lineweight, transparency, material and
+    /// plot style back to ByLayer/ByBlock, honouring the flags and nesting
+    /// block content when `include_blocks`. One undo snapshot, one report.
+    pub(in crate::app) fn apply_bylayer(
+        &mut self,
+        i: usize,
+        mask: u8,
+        change_byblock: bool,
+        include_blocks: bool,
+    ) {
+        let mut handles: Vec<_> = self.tabs[i]
+            .scene
+            .selected_entities()
+            .into_iter()
+            .map(|(h, _)| h)
+            .filter(|handle| !self.tabs[i].scene.is_layer_locked(*handle))
+            .collect();
+        if include_blocks {
+            let mut visited: std::collections::HashSet<_> = handles.iter().copied().collect();
+            let mut index = 0;
+            while index < handles.len() {
+                let children =
+                    match self.tabs[i].scene.document.get_entity(handles[index]) {
+                        Some(document::EntityType::Insert(insert)) => self.tabs[i]
+                            .scene
+                            .document
+                            .block_records
+                            .get(&insert.block_name)
+                            .map(|block| block.entity_handles.clone())
+                            .unwrap_or_default(),
+                        _ => Vec::new(),
+                    };
+                for child in children {
+                    if visited.insert(child) && !self.tabs[i].scene.is_layer_locked(child) {
+                        handles.push(child);
+                    }
+                }
+                index += 1;
+            }
+        }
+        if handles.is_empty() {
+            self.command_line
+                .push_error(crate::t!("SETBYLAYER: select entities first.").as_ref());
+            return;
+        }
+        let has_changes = handles.iter().any(|handle| {
+            self.tabs[i]
+                .scene
+                .document
+                .get_entity(*handle)
+                .is_some_and(|entity| {
+                    let mut common = entity.common().clone();
+                    crate::modules::draw::modify::setbylayer::apply_mask(
+                        &mut common,
+                        mask,
+                        change_byblock,
+                    )
+                })
+        });
+        if !has_changes {
+            self.command_line.push_output(
+                crate::t!("SETBYLAYER: no properties required changes.").as_ref(),
+            );
+            return;
+        }
+        self.push_undo_snapshot(i, "SETBYLAYER");
+        let mut changed = Vec::new();
+        for handle in &handles {
+            if let Some(entity) = self.tabs[i].scene.document.get_entity_mut(*handle) {
+                if crate::modules::draw::modify::setbylayer::apply_mask(
+                    entity.common_mut(),
+                    mask,
+                    change_byblock,
+                ) {
+                    changed.push(*handle);
+                }
+            }
+        }
+        self.tabs[i].dirty = true;
+        let changes: Vec<_> = changed
+            .iter()
+            .copied()
+            .map(|handle| (handle, crate::scene::ChangeKind::Modified))
+            .collect();
+        self.tabs[i].scene.bump_entities(&changes);
+        self.refresh_properties();
+        self.command_line.push_output(
+            crate::tf!(
+                "SETBYLAYER: reset {} entity/entities to ByLayer.",
+                changed.len()
+            )
+            .as_ref(),
+        );
+    }
+
     /// XDWGFADECTL: store it in the profile, show it on the ribbon and redraw
     /// every tab's referenced drawings.
     pub(in crate::app) fn set_xref_fade(&mut self, fade: i32) {
@@ -5388,5 +5537,94 @@ impl OpenCADStudio {
                 tab.scene.bump_geometry();
             }
         }
+    }
+}
+
+/// `USERI1`..`USERI5`, `USERR1`..`USERR5`, `USERS1`..`USERS5`: the register
+/// kind (`I`, `R` or `S`) and its index 0..=4.
+fn user_register(name: &str) -> Option<(char, usize)> {
+    let rest = name.strip_prefix("USER")?;
+    let mut chars = rest.chars();
+    let kind = chars.next().filter(|c| matches!(c, 'I' | 'R' | 'S'))?;
+    let slot = match chars.as_str() {
+        "1" => 0,
+        "2" => 1,
+        "3" => 2,
+        "4" => 3,
+        "5" => 4,
+        _ => return None,
+    };
+    Some((kind, slot))
+}
+
+impl OpenCADStudio {
+    /// Reads or sets one user register. Integers and reals are saved with
+    /// the drawing (header USERI/USERR); strings stay with the open tab.
+    fn user_register_setvar(&mut self, i: usize, kind: char, slot: usize, value: Option<&str>) {
+        fn int(h: &mut document::document::HeaderVariables, slot: usize) -> &mut i16 {
+            match slot {
+                0 => &mut h.user_int1,
+                1 => &mut h.user_int2,
+                2 => &mut h.user_int3,
+                3 => &mut h.user_int4,
+                _ => &mut h.user_int5,
+            }
+        }
+        fn real(h: &mut document::document::HeaderVariables, slot: usize) -> &mut f64 {
+            match slot {
+                0 => &mut h.user_real1,
+                1 => &mut h.user_real2,
+                2 => &mut h.user_real3,
+                3 => &mut h.user_real4,
+                _ => &mut h.user_real5,
+            }
+        }
+        let name = format!("USER{kind}{}", slot + 1);
+        let tab = &mut self.tabs[i];
+        let h = &mut tab.scene.document.header;
+        let current = match kind {
+            'I' => int(h, slot).to_string(),
+            'R' => real(h, slot).to_string(),
+            _ => tab.user_strings[slot].clone(),
+        };
+        let accepted = match value.map(str::trim).filter(|v| !v.is_empty()) {
+            None => None,
+            Some(value) => Some(match kind {
+                'I' => value.parse::<i16>().map(|v| *int(h, slot) = v).is_ok(),
+                'R' => value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite())
+                    .map(|v| *real(h, slot) = v)
+                    .is_some(),
+                _ => {
+                    tab.user_strings[slot] = value.to_string();
+                    true
+                }
+            }),
+        };
+        match accepted {
+            Some(true) => {
+                if kind != 'S' {
+                    tab.dirty = true;
+                }
+                return;
+            }
+            Some(false) => {
+                if kind == 'I' {
+                    let (min, max) = (i16::MIN, i16::MAX);
+                    self.command_line.push_rejection(&crate::tf!(
+                        "Requires an integer between {min} and {max}."
+                    ));
+                } else {
+                    self.command_line
+                        .push_rejection(crate::t!("Requires a number.").as_ref());
+                }
+            }
+            None => {}
+        }
+        self.command_line
+            .push_output(&crate::tf!("Enter new value for {name} <{current}>:"));
+        self.pending_setvar = Some(name);
     }
 }

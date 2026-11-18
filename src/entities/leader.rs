@@ -2,11 +2,11 @@ use document::entities::{HooklineDirection, Leader, LeaderCreationType, LeaderPa
 use document::Entity;
 use glam::Vec3;
 
-use crate::command::EntityTransform;
 use crate::entities::common::{
     center_grip, edit_prop as edit, ro_prop as ro, square_grip, stepper_prop as stepper,
 };
 use crate::entities::traits::RenderConvertible;
+use crate::entities::transform::EntityTransform;
 use crate::scene::convert::acad_to_render::{RenderEntity, RenderObject};
 use crate::scene::model::object::{GripApply, GripDef, PropSection, PropValue, Property};
 use crate::scene::model::wire_model::TangentGeom;
@@ -494,17 +494,25 @@ fn apply_transform(leader: &mut Leader, t: &EntityTransform) {
         for v in &mut entity.vertices {
             crate::scene::view::transform::reflect_xy_point(&mut v.x, &mut v.y, p1, p2);
         }
+        // Offsets from the last vertex reflect as directions.
+        let axis = p2 - p1;
         crate::scene::view::transform::reflect_xy_point(
             &mut entity.block_offset.x,
             &mut entity.block_offset.y,
-            p1,
-            p2,
+            glam::DVec3::ZERO,
+            axis,
         );
         crate::scene::view::transform::reflect_xy_point(
             &mut entity.annotation_offset.x,
             &mut entity.annotation_offset.y,
-            p1,
-            p2,
+            glam::DVec3::ZERO,
+            axis,
+        );
+        crate::scene::view::transform::reflect_xy_point(
+            &mut entity.horizontal_direction.x,
+            &mut entity.horizontal_direction.y,
+            glam::DVec3::ZERO,
+            axis,
         );
     });
 }
@@ -682,8 +690,6 @@ impl LeaderTess for Leader {
             return WireModel {
                 bg_adapt: None,
                 point_marker: None,
-                taper_widths: Vec::new(),
-                pattern_stations: Vec::new(),
                 world_width: 0.0,
                 depth_override: None,
                 display_visible: true,
@@ -691,27 +697,33 @@ impl LeaderTess for Leader {
                 plot_visible: true,
                 fill_is_3d: false,
                 fill_is_2d_solid: false,
+                solid_normal: None,
                 render_instance: None,
-                pick_tris: Vec::new(),
-                pick_tris_low: Vec::new(),
                 dash_from_start: false,
-                text_verts: Vec::new(),
                 name,
-                points: vec![],
-                points_low: Vec::new(),
                 color,
                 selected,
                 aci: 0,
                 pattern_length: 0.0,
                 pattern: [0.0; 8],
                 line_weight_px,
-                snap_pts: vec![],
-                tangent_geoms: vec![],
-                key_vertices: vec![],
                 aabb: WireModel::UNBOUNDED_AABB,
                 plinegen: true,
-                fill_tris: vec![],
-                fill_tris_low: Vec::new(),
+                geom: std::sync::Arc::new(crate::scene::WireGeom {
+                    taper_widths: Vec::new(),
+                    pattern_stations: Vec::new(),
+                    pick_tris: Vec::new(),
+                    pick_tris_low: Vec::new(),
+                    text_verts: Vec::new(),
+                    points: vec![],
+                    points_low: Vec::new(),
+                    snap_pts: vec![],
+                    tangent_geoms: vec![],
+                    key_vertices: vec![],
+                    fill_tris: vec![],
+                    fill_tris_low: Vec::new(),
+                    ..crate::scene::WireGeom::default()
+                }),
                 ..Default::default()
             };
         }
@@ -862,8 +874,6 @@ impl LeaderTess for Leader {
         WireModel {
             bg_adapt: None,
             point_marker: None,
-            taper_widths: Vec::new(),
-            pattern_stations: Vec::new(),
             world_width: 0.0,
             depth_override: None,
             display_visible: true,
@@ -871,27 +881,33 @@ impl LeaderTess for Leader {
             plot_visible: true,
             fill_is_3d: false,
             fill_is_2d_solid: false,
+            solid_normal: None,
             render_instance: None,
-            pick_tris: Vec::new(),
-            pick_tris_low: Vec::new(),
             dash_from_start: false,
-            text_verts: Vec::new(),
             name,
-            points,
-            points_low,
             color,
             selected,
             aci: 0,
             pattern_length: 0.0,
             pattern: [0.0; 8],
             line_weight_px,
-            snap_pts: vec![],
-            tangent_geoms: tangents,
-            key_vertices,
             aabb: WireModel::UNBOUNDED_AABB,
             plinegen: true,
-            fill_tris,
-            fill_tris_low,
+            geom: std::sync::Arc::new(crate::scene::WireGeom {
+                taper_widths: Vec::new(),
+                pattern_stations: Vec::new(),
+                pick_tris: Vec::new(),
+                pick_tris_low: Vec::new(),
+                text_verts: Vec::new(),
+                points,
+                points_low,
+                snap_pts: vec![],
+                tangent_geoms: tangents,
+                key_vertices,
+                fill_tris,
+                fill_tris_low,
+                ..crate::scene::WireGeom::default()
+            }),
             ..Default::default()
         }
     }

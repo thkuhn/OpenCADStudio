@@ -213,6 +213,21 @@ impl OpenCADStudio {
 
     /// [`Self::attsync_block`], opening its own undo step only when `undo`.
     pub(in crate::app) fn attsync_block_with(&mut self, i: usize, block: &str, undo: bool) {
+        let changes = self.attsync_block_collect(i, block, undo);
+        if !changes.is_empty() {
+            self.tabs[i].scene.bump_entities(&changes);
+            self.tabs[i].dirty = true;
+        }
+    }
+
+    /// Apply attribute synchronization to unlocked references of `block` and
+    /// return the modified reference handles without publishing a scene bump.
+    pub(in crate::app) fn attsync_block_collect(
+        &mut self,
+        i: usize,
+        block: &str,
+        undo: bool,
+    ) -> Vec<(document::Handle, crate::scene::ChangeKind)> {
         let doc = &self.tabs[i].scene.document;
         let attdefs = block_attribute_definitions(doc, block);
         let base = crate::scene::render_graph::block_base_point(doc, block);
@@ -234,19 +249,33 @@ impl OpenCADStudio {
             })
             .collect();
         if inserts.is_empty() {
-            return;
+            return Vec::new();
         }
+        // A definition that hosts a field hands it to every reference's
+        // attribute. The rebuild below creates fresh attributes, which do not
+        // carry the definition's field dictionary, so the field has to be
+        // copied onto each reference after its attributes exist.
+        let attribute_fields = crate::entities::field::block_has_attribute_fields(doc, block);
         if undo {
             self.push_undo_snapshot(i, "ATTSYNC");
         }
         let mut changes = Vec::new();
         for handle in inserts {
-            if self.rebuild_block_attributes(i, handle, &attdefs, base) {
+            let rebuilt = self.rebuild_block_attributes(i, handle, &attdefs, base);
+            let fielded = attribute_fields
+                && !crate::entities::field::attach_attribute_fields(
+                    &mut self.tabs[i].scene.document,
+                    handle,
+                )
+                .is_empty();
+            if rebuilt || fielded {
                 changes.push((handle, crate::scene::ChangeKind::Modified));
             }
         }
-        self.tabs[i].scene.bump_entities(&changes);
-        self.tabs[i].dirty = true;
+        if !changes.is_empty() {
+            self.tabs[i].dirty = true;
+        }
+        changes
     }
 
     /// Rebuild one reference's attributes from the definitions, in their

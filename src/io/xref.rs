@@ -26,9 +26,8 @@ pub enum XrefStatus {
     Failed,
     /// File path is set but the file could not be found or read.
     NotFound,
-    /// XRef is marked Unloaded in the host DWG — we honor that and
-    /// skip resolving the external file. The user can re-load via UI.
-    #[allow(dead_code)]
+    /// XRef is marked Unloaded in the host DWG — opening honors that and
+    /// skips resolving the external file. The user can re-load via UI.
     Unloaded,
 }
 
@@ -216,6 +215,17 @@ fn read_registered_outcome(
     Ok(outcome)
 }
 
+/// Parse a registered drawing for transmittal dependency discovery without
+/// consuming the one-shot parse cache used by XREF resolution.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn registered_document(key: &str) -> Result<Document, String> {
+    let bytes =
+        registered_bytes(key).ok_or_else(|| format!("no registered bytes for xref \"{key}\""))?;
+    let mut outcome = read_outcome_from_bytes(key, bytes, None)?;
+    finalize_xref_outcome(&mut outcome);
+    Ok(outcome.document)
+}
+
 /// Apply the same post-parse fixups the file-open tail applies, so merged
 /// xref content behaves like natively loaded content.
 #[cfg(target_arch = "wasm32")]
@@ -278,7 +288,7 @@ fn read_outcome_from_bytes(
 ///
 /// Returns a list of [`XrefInfo`] describing each xref block found.
 pub fn resolve_xrefs(doc: &mut Document, base_dir: &Path) -> Vec<XrefInfo> {
-    resolve_xrefs_with_filter(doc, base_dir, None, None)
+    resolve_xrefs_with_filter(doc, base_dir, None, None, false)
 }
 
 /// Reload only the direct xref block records identified by `keys`.
@@ -291,10 +301,11 @@ pub fn resolve_xrefs_for_keys(
     base_dir: &Path,
     keys: &HashSet<Handle>,
 ) -> Vec<XrefInfo> {
-    resolve_xrefs_with_filter(doc, base_dir, None, Some(keys))
+    resolve_xrefs_with_filter(doc, base_dir, None, Some(keys), false)
 }
 
-/// Resolve XREFs while reporting completed work units.
+/// Resolve XREFs while reporting completed work units. This is the open
+/// path: a reference the file stores as unloaded stays unloaded.
 ///
 /// Each reference contributes 1000 parse units and 1000 merge units. Parsing
 /// progress comes directly from the DWG reader when available, so one large
@@ -304,7 +315,7 @@ pub fn resolve_xrefs_with_progress(
     base_dir: &Path,
     progress: Option<std::sync::Arc<dyn Fn(usize, usize) + Send + Sync>>,
 ) -> Vec<XrefInfo> {
-    resolve_xrefs_with_filter(doc, base_dir, progress, None)
+    resolve_xrefs_with_filter(doc, base_dir, progress, None, true)
 }
 
 fn resolve_xrefs_with_filter(
@@ -312,15 +323,31 @@ fn resolve_xrefs_with_filter(
     base_dir: &Path,
     progress: Option<std::sync::Arc<dyn Fn(usize, usize) + Send + Sync>>,
     only: Option<&HashSet<Handle>>,
+    honor_unloaded: bool,
 ) -> Vec<XrefInfo> {
+    let mut result = Vec::new();
     // Auto-resolve every xref — frustum + LOD culling keep GPU cost bounded.
-    let xref_entries: Vec<(String, String, Handle)> = doc
-        .block_records
-        .iter()
-        .filter(|br| (br.flags.is_xref || br.flags.is_xref_overlay) && !br.xref_path.is_empty())
-        .filter(|br| only.is_none_or(|keys| keys.contains(&br.handle)))
-        .map(|br| (br.name.clone(), br.xref_path.clone(), br.handle))
-        .collect();
+    let mut xref_entries: Vec<(String, String, Handle)> = Vec::new();
+    for br in doc.block_records.iter() {
+        if !(br.flags.is_xref || br.flags.is_xref_overlay)
+            || br.xref_path.is_empty()
+            || !only.is_none_or(|keys| keys.contains(&br.handle))
+        {
+            continue;
+        }
+        if honor_unloaded && br.flags.is_xref_unloaded {
+            result.push(XrefInfo {
+                name: br.name.clone(),
+                path: br.xref_path.clone(),
+                status: XrefStatus::Unloaded,
+                diagnostics: Vec::new(),
+                read_stats: None,
+                source_sha256: None,
+            });
+            continue;
+        }
+        xref_entries.push((br.name.clone(), br.xref_path.clone(), br.handle));
+    }
     let xref_count = xref_entries.len();
     let total_units = xref_count.saturating_mul(2000);
     if let Some(progress) = &progress {
@@ -426,7 +453,7 @@ fn resolve_xrefs_with_filter(
 
     // Phase 2 — merge each parsed xref into the host document, in the original
     // block order (par_iter preserves it), so handle allocation is deterministic.
-    let mut result = Vec::with_capacity(parsed.len());
+    result.reserve(parsed.len());
     #[allow(unused_mut, unused_variables)]
     for (
         merge_index,
@@ -661,6 +688,10 @@ pub(crate) fn resolve_path(raw: &str, base_dir: &Path) -> Option<PathBuf> {
             if c.exists() {
                 return Some(c);
             }
+            let structured = base_dir.join("xref").join(fname);
+            if structured.is_file() {
+                return Some(structured);
+            }
         }
         return None;
     }
@@ -676,6 +707,13 @@ pub(crate) fn resolve_path(raw: &str, base_dir: &Path) -> Option<PathBuf> {
         let c = base_dir.join(fname);
         if c.exists() {
             return Some(c);
+        }
+        // Flat references from older packages also resolve into the structured
+        // AutoCAD-style xref/ folder. The reverse (an xref/ path with a flat
+        // package) is covered by the bare-name fallback above.
+        let structured = base_dir.join("xref").join(fname);
+        if structured.is_file() {
+            return Some(structured);
         }
     }
 
@@ -1419,6 +1457,32 @@ pub fn collect_entries_with_prev(
     unloaded: &std::collections::HashSet<crate::io::xref_model::UnloadKey>,
     prev: &std::collections::HashMap<u64, std::time::SystemTime>,
 ) -> Vec<crate::io::xref_model::ReferenceEntry> {
+    collect_entries_impl(doc, base_dir, unloaded, prev, true)
+}
+
+/// Resolve one host-owned row without applying the manager's nested-row
+/// deduplication filter. A direct, uninserted record can intentionally be
+/// hidden by that filter immediately after a path edit; lifecycle responses
+/// still need to serialize the row they just changed.
+pub(crate) fn collect_direct_entry_with_prev(
+    doc: &document::Document,
+    base_dir: &Path,
+    unloaded: &std::collections::HashSet<crate::io::xref_model::UnloadKey>,
+    prev: &std::collections::HashMap<u64, std::time::SystemTime>,
+    key: u64,
+) -> Option<crate::io::xref_model::ReferenceEntry> {
+    collect_entries_impl(doc, base_dir, unloaded, prev, false)
+        .into_iter()
+        .find(|entry| entry.key == key && entry.parent_key.is_none())
+}
+
+fn collect_entries_impl(
+    doc: &document::Document,
+    base_dir: &Path,
+    unloaded: &std::collections::HashSet<crate::io::xref_model::UnloadKey>,
+    prev: &std::collections::HashMap<u64, std::time::SystemTime>,
+    deduplicate_nested: bool,
+) -> Vec<crate::io::xref_model::ReferenceEntry> {
     use crate::io::xref_model::{
         child_key, decide_status, normalize_lexical, RefKind, RefStatus, RefType, ReferenceEntry,
         UnloadKey,
@@ -1697,6 +1761,42 @@ pub fn collect_entries_with_prev(
             }
             entries.push(child);
         }
+    }
+
+    // A drawing saved by AutoCAD also keeps its nested xrefs' block records,
+    // so a nested reference showed up twice: once at the top, once under its
+    // parent (#2838). A top-level row the host never inserts itself, whose
+    // file the walk found under a parent, is that nested row.
+    if deduplicate_nested {
+        let nested_files: HashSet<String> = entries
+            .iter()
+            .filter(|e| e.parent_key.is_some())
+            .filter_map(|e| e.found_at.as_deref().map(normalize_lexical))
+            .collect();
+        // The host's copy of a nested record keeps the path it had where the
+        // parent was last saved (another machine's folder), so it may resolve
+        // to another file than the walk did; its name is the nested row's.
+        let nested_names: HashSet<String> = entries
+            .iter()
+            .filter(|e| e.parent_key.is_some())
+            .map(|e| e.name.to_uppercase())
+            .collect();
+        let inserted: HashSet<String> = doc
+            .entities()
+            .filter_map(|e| match e {
+                document::EntityType::Insert(insert) => Some(insert.block_name.to_uppercase()),
+                _ => None,
+            })
+            .collect();
+        entries.retain(|e| {
+            e.parent_key.is_some()
+                || e.kind != RefKind::DwgXref
+                || inserted.contains(&e.name.to_uppercase())
+                || !(nested_names.contains(&e.name.to_uppercase())
+                    || e.found_at
+                        .as_deref()
+                        .is_some_and(|found| nested_files.contains(&normalize_lexical(found))))
+        });
     }
 
     // Stale propagation (plan §3.1): a Loaded parent with a Stale descendant
@@ -2611,7 +2711,10 @@ fn bind_nested_closure(
     let children: Vec<(String, Handle, String)> = source
         .block_records
         .iter()
-        .filter(|br| (br.flags.is_xref || br.flags.is_xref_overlay) && !br.xref_path.is_empty())
+        // An overlay never re-exports through the host: it has no business
+        // being bound when the host is bound. Only drawing attachments join
+        // the closure.
+        .filter(|br| br.flags.is_xref && !br.flags.is_xref_overlay && !br.xref_path.is_empty())
         .map(|br| (br.name.clone(), br.handle, br.xref_path.clone()))
         .collect();
     let mut taken = BindTaken::capture(source);
@@ -3065,14 +3168,21 @@ pub fn set_ref_path(doc: &mut Document, key: u64, new_raw: &str) -> Result<Strin
     }
 }
 
-/// Convert one reference's stored path to `pathtype` against `host_path`.
-/// Verbatim store on success; neutral errors otherwise.
-pub fn apply_pathtype(
+#[derive(Debug)]
+pub(crate) enum ApplyPathtypeError {
+    MissingReference,
+    Conversion(crate::io::xref_model::PathtypeError),
+    Store(String),
+}
+
+/// Typed implementation shared by the UI wrapper and automation. Keeping the
+/// conversion variant intact prevents stable API errors depending on locale.
+pub(crate) fn apply_pathtype_typed(
     doc: &mut Document,
     key: u64,
     pathtype: crate::io::xref_model::Pathtype,
     host_path: &Path,
-) -> Result<String, String> {
+) -> Result<String, ApplyPathtypeError> {
     let saved = match find_target(doc, key) {
         Some(RefTarget::DwgXref { name, .. }) => doc
             .block_records
@@ -3094,7 +3204,7 @@ pub fn apply_pathtype(
             }
         }
         Some(RefTarget::PointCloud { name, .. }) => name,
-        None => return Err(crate::t!("XREF: no loaded reference with that key.").to_string()),
+        None => return Err(ApplyPathtypeError::MissingReference),
     };
     // A stored relative path first has to be resolved against its current host
     // folder.  Passing it straight to `to_pathtype_result` made `Full` a
@@ -3115,17 +3225,33 @@ pub fn apply_pathtype(
     };
     match crate::io::xref_model::to_pathtype_result(&effective, host_path, pathtype) {
         Ok(next) => {
-            set_ref_path(doc, key, &next)?;
+            set_ref_path(doc, key, &next).map_err(ApplyPathtypeError::Store)?;
             Ok(next)
         }
-        Err(crate::io::xref_model::PathtypeError::AcrossDrives) => {
-            Err(crate::t!("XREF: cannot make path relative across drives.").to_string())
-        }
-        Err(crate::io::xref_model::PathtypeError::UnsavedHost) => Err(crate::t!(
-            "XREF  Save the drawing first to resolve relative XREF paths."
-        )
-        .to_string()),
+        Err(error) => Err(ApplyPathtypeError::Conversion(error)),
     }
+}
+
+/// Convert one reference's stored path to `pathtype` against `host_path`.
+/// Verbatim store on success; localized UI errors otherwise.
+pub fn apply_pathtype(
+    doc: &mut Document,
+    key: u64,
+    pathtype: crate::io::xref_model::Pathtype,
+    host_path: &Path,
+) -> Result<String, String> {
+    apply_pathtype_typed(doc, key, pathtype, host_path).map_err(|error| match error {
+        ApplyPathtypeError::MissingReference => {
+            crate::t!("XREF: no loaded reference with that key.").to_string()
+        }
+        ApplyPathtypeError::Conversion(crate::io::xref_model::PathtypeError::AcrossDrives) => {
+            crate::t!("XREF: cannot make path relative across drives.").to_string()
+        }
+        ApplyPathtypeError::Conversion(crate::io::xref_model::PathtypeError::UnsavedHost) => {
+            crate::t!("XREF  Save the drawing first to resolve relative XREF paths.").to_string()
+        }
+        ApplyPathtypeError::Store(error) => error,
+    })
 }
 
 /// Find & Replace: rewrite `old` → `new` as a component-wise prefix replace
@@ -4006,6 +4132,51 @@ mod tests {
         }
 
         #[test]
+        fn bind_skips_nested_overlays() {
+            let dir = bind_dir("overlay");
+            let detail_path = write_xref_file(&dir, "detail.dwg", |doc| {
+                add_layer(doc, "WALLS");
+                doc.add_entity(line_on("WALLS")).unwrap();
+            });
+            let overlay_path = write_xref_file(&dir, "labels.dwg", |doc| {
+                add_layer(doc, "LABELS");
+                doc.add_entity(line_on("LABELS")).unwrap();
+            });
+            let plan_path = write_xref_file(&dir, "plan.dwg", |doc| {
+                add_layer(doc, "PLANLAYER");
+                doc.add_entity(line_on("PLANLAYER")).unwrap();
+                let mut detail = document::tables::BlockRecord::new("DETAIL");
+                detail.flags.is_xref = true;
+                detail.xref_path = detail_path.clone();
+                doc.block_records.add(detail).expect("add nested attach");
+                let mut labels = document::tables::BlockRecord::new("LABELS");
+                labels.flags.is_xref_overlay = true;
+                labels.xref_path = overlay_path.clone();
+                doc.block_records.add(labels).expect("add nested overlay");
+            });
+            let (mut host, key) = xref_doc_with("PLAN", &plan_path);
+            let outcome = bind_reference(&mut host, key, &dir, &dir).expect("bind");
+            assert_eq!(outcome.name, "PLAN");
+            assert!(
+                host.layers.get("PLAN$0$DETAIL$0$WALLS").is_some(),
+                "the attachment's layers join the binding"
+            );
+            assert!(
+                !host.layers.get("PLAN$0$LABELS").is_some(),
+                "the overlay's layers stay out of the binding"
+            );
+            let overlay = host
+                .block_records
+                .iter()
+                .find(|record| record.name == "PLAN$0$LABELS");
+            assert!(
+                overlay.is_none(),
+                "an overlay reference is not rewritten by the binding"
+            );
+            std::fs::remove_dir_all(&dir).ok();
+        }
+
+        #[test]
         fn bind_remaps_hatch_dim_block_refs() {
             let dir = bind_dir("refs");
             let xref_path = write_xref_file(&dir, "plan.dwg", |doc| {
@@ -4417,3 +4588,4 @@ mod web_registry_tests {
         assert!(unresolved_xref_names(&[]).is_empty());
     }
 }
+

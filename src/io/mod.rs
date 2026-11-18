@@ -5,14 +5,19 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod edit_lock;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod connection_workers;
 // Same split as web_session/web_autosave: the save-routing decision (and
 // its tests) is pure and compiles everywhere; the showSaveFilePicker half
 // inside is wasm-only.
 pub mod brep_build;
+pub mod crs;
 pub mod fbx;
 pub mod file_association;
 pub mod font_repo;
 pub(crate) mod fs_access;
+pub mod geopdf;
+pub mod geopdf_export;
 pub mod georef;
 pub mod iges_import;
 pub mod iges_surfaces;
@@ -24,6 +29,7 @@ pub mod ole_embed;
 pub mod paper_catalog;
 pub mod patterns;
 pub mod pdf_export;
+pub mod picture_import;
 pub mod plot;
 pub mod plot_device;
 pub mod plot_style;
@@ -40,6 +46,8 @@ pub mod svg_import;
 pub mod tds_import;
 pub mod tds_legacy;
 pub mod thumbnail;
+pub(crate) mod transmit;
+pub(crate) mod transmit_zip;
 pub mod update_check;
 pub mod visual_styles;
 #[cfg(target_arch = "wasm32")]
@@ -50,6 +58,9 @@ pub mod wmf_import;
 pub(crate) mod web_autosave;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web_drop;
+// Registered on every target so the pure helpers and unit tests compile on
+// native CI; the postMessage listener and JS transfers inside are wasm-only.
+pub(crate) mod host_bridge;
 #[cfg(target_arch = "wasm32")]
 mod web_worker;
 // Same split as web_autosave: the ?file= deep-link parser (and its tests) are
@@ -62,8 +73,10 @@ pub mod windows_media;
 pub mod xref;
 pub mod xref_model;
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::io::plot_style::PlotStyleTableExt as _;
+#[cfg(all(test, feature = "performance-audit"))]
+#[path = "save_audit.rs"]
+mod performance_audit;
+
 use crate::scene::DerivedCaches;
 use document::entities::EntityType;
 // The path-based readers are native-only; web parsing runs through the
@@ -356,6 +369,20 @@ pub async fn pick_datalink_csv_web() -> Option<(String, Vec<u8>)> {
     Some((name, bytes))
 }
 
+pub type OpenedDrawing = (
+    String,
+    PathBuf,
+    Document,
+    DerivedCaches,
+    Option<ocs_save::IfccadSession>,
+);
+
+fn is_ifccad_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(ocs_save::is_ifccad_extension)
+}
+
 /// Load a CAD file from a known path. Parsing and cache building run on a
 /// dedicated OS thread so the async executor stays free for rendering during
 /// the load. Writes phase markers into `phase` so the UI can show
@@ -366,7 +393,7 @@ pub async fn open_path_with_phase(
     path: PathBuf,
     progress: Arc<OpenProgressState>,
     model_bg: [f32; 4],
-) -> Result<(String, PathBuf, Document, DerivedCaches), OpenLoadError> {
+) -> Result<OpenedDrawing, OpenLoadError> {
     open_path_with_phase_attempt(path, progress, model_bg, OpenAttempt::Strict).await
 }
 
@@ -375,7 +402,7 @@ pub async fn open_path_with_phase(
     _path: PathBuf,
     _progress: Arc<OpenProgressState>,
     _model_bg: [f32; 4],
-) -> Result<(String, PathBuf, Document, DerivedCaches), OpenLoadError> {
+) -> Result<OpenedDrawing, OpenLoadError> {
     Err(OpenLoadError::from(
         "filesystem path opening is unavailable on this target",
     ))
@@ -388,7 +415,7 @@ pub async fn recover_path_with_phase(
     model_bg: [f32; 4],
     initial_error: String,
     initial_stats: Option<document::ReadStats>,
-) -> Result<(String, PathBuf, Document, DerivedCaches), OpenLoadError> {
+) -> Result<OpenedDrawing, OpenLoadError> {
     open_path_with_phase_attempt(
         path,
         progress,
@@ -429,7 +456,7 @@ async fn open_path_with_phase_attempt(
     progress: Arc<OpenProgressState>,
     model_bg: [f32; 4],
     attempt: OpenAttempt,
-) -> Result<(String, PathBuf, Document, DerivedCaches), OpenLoadError> {
+) -> Result<OpenedDrawing, OpenLoadError> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -479,7 +506,16 @@ async fn open_path_with_phase_attempt(
                             recoverable: false,
                         }
                     })?;
-                    let outcome = load_file_for_open(&path2, Some(parser_progress), &attempt)?;
+                    let (outcome, ifccad_session) = if is_ifccad_path(&path2) {
+                        let bytes = std::fs::read(&path2).map_err(|error| error.to_string())?;
+                        let (outcome, session) = ocs_save::read_ifccad_for_edit(&bytes)?;
+                        (finalize_loaded_outcome(&path2, outcome)?, session)
+                    } else {
+                        (
+                            load_file_for_open(&path2, Some(parser_progress), &attempt)?,
+                            None,
+                        )
+                    };
                     let read_stats = outcome.stats;
                     let mut doc = outcome.document;
                     let parse_ms = t_parse.elapsed().as_millis() as u32;
@@ -567,7 +603,7 @@ async fn open_path_with_phase_attempt(
                     caches.timings.caches_ms,
                     caches.timings.finalize_ms,
                 );
-                    Ok((doc, caches))
+                    Ok((doc, caches, ifccad_session))
                 })()
             }));
             let result = match attempted {
@@ -598,10 +634,10 @@ async fn open_path_with_phase_attempt(
             let _ = sender.send(result);
         })
         .map_err(|error| OpenLoadError::from(format!("failed to start parser thread: {error}")))?;
-    let (doc, caches) = receiver
+    let (doc, caches, ifccad_session) = receiver
         .await
         .map_err(|_| OpenLoadError::from("parser thread stopped without a result"))??;
-    Ok((name, path, doc, caches))
+    Ok((name, path, doc, caches, ifccad_session))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -639,7 +675,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 pub struct WebOpenOutcome {
     pub name: String,
     pub size_bytes: u64,
-    pub result: Result<(String, PathBuf, Document, DerivedCaches), OpenLoadError>,
+    pub result: Result<OpenedDrawing, OpenLoadError>,
     pub recovery_bytes: Option<Arc<[u8]>>,
     pub cache_bytes: Option<Arc<[u8]>>,
     pub record_recent: bool,
@@ -794,11 +830,15 @@ async fn load_web_bytes(
     recovery_mode: bool,
     initial_error: &str,
     mut initial_stats: Option<document::ReadStats>,
-) -> Result<(String, PathBuf, Document, DerivedCaches), OpenLoadError> {
+) -> Result<OpenedDrawing, OpenLoadError> {
     progress.set(crate::app::OPEN_PHASE_PARSING, 1000, 0, 1);
-    let (outcome, mut source_sha256) =
+    let (outcome, mut source_sha256, ifccad_session) = if is_ifccad_path(Path::new(name)) {
+        let (outcome, session) =
+            ocs_save::read_ifccad_for_edit(bytes).map_err(OpenLoadError::from)?;
+        (outcome, None, session)
+    } else {
         match web_worker::parse_document(name, bytes, recovery_mode, initial_error).await {
-            Ok(result) => result,
+            Ok((outcome, sha256)) => (outcome, sha256, None),
             Err(error) => {
                 let recoverable_parse_error = error.recovery_available;
                 let mut source_sha256 = error.source_sha256;
@@ -821,7 +861,8 @@ async fn load_web_bytes(
                     read_stats,
                 });
             }
-        };
+        }
+    };
     let mut outcome = outcome;
     if let Some(initial_stats) = initial_stats.take() {
         merge_read_diagnostics(&mut outcome.stats, initial_stats);
@@ -858,7 +899,7 @@ async fn load_web_bytes(
     caches.source_sha256 = source_sha256;
     progress.set(crate::app::OPEN_PHASE_FINALIZING, 9900, 1, 1);
     let path = PathBuf::from(name);
-    Ok((name.to_string(), path, doc, caches))
+    Ok((name.to_string(), path, doc, caches, ifccad_session))
 }
 
 /// Web: parse a *second* drawing (a block to insert, a layer-standards
@@ -1002,6 +1043,11 @@ pub fn load_bytes(name: &str, bytes: Vec<u8>) -> Result<Document, String> {
     } else {
         ext.as_str()
     };
+    // Share the converter route used by GUI/worker opening, including IFCCAD.
+    // Headless automation must not reject a format the application supports.
+    if let Some(converter) = ocs_save::external_format(format) {
+        return ocs_save::read_external(converter, &bytes).map(|outcome| outcome.document);
+    }
     match format {
         // Templates (.dwt) and standards (.dws) are drawings in the DWG format.
         "dwg" | "dwt" | "dws" => {
@@ -1042,6 +1088,7 @@ pub fn load_bytes_finalized(path: &Path, bytes: Vec<u8>) -> Result<Document, Str
     crate::scene::center_native::import(&mut doc);
     resolve_raster_image_paths(&mut doc, path.parent());
     doc.source_path = Some(path.to_string_lossy().into_owned());
+    crate::scene::text::sysfont::load_drawing_fonts(path.parent(), &doc);
     // Opening is a field evaluation event (FIELDEVAL bit 1).
     crate::entities::field::update_fields(&mut doc, 1, None);
     Ok(doc)
@@ -1067,6 +1114,15 @@ fn sniff_dwg_or_dxf_bytes(bytes: &[u8]) -> &'static str {
     } else {
         "dxf"
     }
+}
+
+/// The folder of the drawing `doc` was read from, where resources stored
+/// relative to it are looked up first.
+pub(crate) fn drawing_dir(doc: &Document) -> Option<&Path> {
+    doc.source_path
+        .as_deref()
+        .map(Path::new)
+        .and_then(Path::parent)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1317,6 +1373,7 @@ fn finalize_loaded_outcome(
     crate::entities::field::local_header_dates(doc);
     resolve_raster_image_paths(doc, path.parent());
     doc.source_path = Some(path.to_string_lossy().into_owned());
+    crate::scene::text::sysfont::load_drawing_fonts(path.parent(), doc);
     // Opening is a field evaluation event (FIELDEVAL bit 1).
     crate::entities::field::update_fields(doc, 1, None);
     Ok(outcome)
@@ -1631,8 +1688,15 @@ fn resolve_raster_image_paths(doc: &mut Document, base_dir: Option<&Path>) {
         })
         .collect();
 
-    for e in doc.entities_mut() {
-        if let EntityType::RasterImage(img) = e {
+    // Mutable access drops an entity's verbatim record, so only images whose
+    // path actually changes are touched; the rest of the drawing stays raw.
+    let updates: Vec<(document::Handle, String)> = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::RasterImage(img) => Some(img),
+            _ => None,
+        })
+        .filter_map(|img| {
             let raw = if !img.file_path.trim().is_empty() {
                 img.file_path.clone()
             } else {
@@ -1641,14 +1705,16 @@ fn resolve_raster_image_paths(doc: &mut Document, base_dir: Option<&Path>) {
                     .unwrap_or_default()
             };
             if raw.trim().is_empty() {
-                continue;
+                return None;
             }
-            if let Some(resolved) = resolve_image_file(&raw, base_dir) {
-                img.file_path = resolved;
-            } else {
-                // At least surface the stored path so the renderer can try it.
-                img.file_path = raw;
-            }
+            // Fall back to the stored path so the renderer can at least try it.
+            let path = resolve_image_file(&raw, base_dir).unwrap_or(raw);
+            (path != img.file_path).then_some((img.common.handle, path))
+        })
+        .collect();
+    for (handle, path) in updates {
+        if let Some(EntityType::RasterImage(img)) = doc.get_entity_mut(handle) {
+            img.file_path = path;
         }
     }
 
@@ -1864,13 +1930,23 @@ pub fn drawing_properties_lost_on_save(
 /// bytes — that would be DROPPED when saving `doc` to `target_version` (or to
 /// DXF). Returns 0 for a same-version DWG save, where they round-trip verbatim.
 /// Used to warn the user before a lossy Save-As.
+///
+/// Also counts OLE2FRAMEs read from a file whose embedded compound file was
+/// changed: the writer then rebuilds it, and other DWG readers can reject the
+/// rebuilt object and drop the frame (#2862), whatever the target.
 pub fn dropped_on_save_count(
     doc: &document::Document,
     target_version: document::DxfVersion,
     is_dxf: bool,
 ) -> usize {
+    let rebuilt_ole = doc
+        .entities()
+        .filter(
+            |e| matches!(e, document::EntityType::Ole2Frame(ole) if ole.rewrites_source_storage()),
+        )
+        .count();
     if !is_dxf && doc.dwg_source_version == Some(target_version) {
-        return 0;
+        return rebuilt_ole;
     }
 
     let mut n = doc
@@ -1911,7 +1987,7 @@ pub fn dropped_on_save_count(
             n += 1;
         }
     }
-    n
+    n + rebuilt_ole
 }
 
 /// MTEXT data the pinned codec's writer has no place for in an older target.
@@ -2059,7 +2135,6 @@ impl SaveFailure {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn externally_modified(path: &Path) -> Self {
         Self {
             message: format!("{} changed on disk after it was opened", path.display()),
@@ -2180,6 +2255,9 @@ mod save_failure_tests {
             Some(expected),
             None,
             false,
+            false,
+            None,
+            None,
         )
         .unwrap_err();
 
@@ -2215,11 +2293,48 @@ mod save_failure_tests {
             Some(expected),
             Some(reader),
             false,
+            false,
+            None,
+            None,
         )
         .unwrap_err();
 
         assert!(error.externally_modified);
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn create_only_save_refuses_even_a_matching_destination_fingerprint() {
+        let path = std::env::temp_dir().join(format!(
+            "ocs_create_only_{}_{}.dxf",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        // The destination appeared before verification captured its baseline.
+        // A matching fingerprint must not grant permission to replace it.
+        std::fs::write(&path, b"another application's drawing").unwrap();
+        let observed = super::edit_lock::FileFingerprint::capture(&path).unwrap();
+        let error = super::save_owned_as_version_atomic(
+            document::Document::new(),
+            &path,
+            document::DxfVersion::AC1032,
+            true,
+            Some(observed),
+            None,
+            false,
+            true,
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(error.externally_modified);
+        assert_eq!(std::fs::read(&path).unwrap(), b"another application's drawing");
+        assert!(!path.with_extension("bak").exists());
         let _ = std::fs::remove_file(path);
     }
 }
@@ -2232,9 +2347,44 @@ mod save_failure_tests {
 /// picked from outside the plot styles folder is copied into it (unless a
 /// file of that name is already there), so the dialog lists it from now on
 /// and page setups naming it resolve after a restart.
-/// Pick a `.lin` linetype definition file and return its folder (where the
-/// shape files it names are looked for; none on the web) and text (#1588).
-pub async fn pick_linetype_file() -> Option<(Option<std::path::PathBuf>, String)> {
+/// Where a linetype export is written, or `None` when the user cancelled.
+pub async fn pick_linetype_export_path(suggested: String) -> Option<String> {
+    let handle = crate::sys::file_dialog()
+        .set_title(crate::t!("Export Linetypes").as_ref())
+        .add_filter(crate::t!("Linetype Files").as_ref(), &["lin", "LIN"])
+        .set_file_name(suggested)
+        .save_file()
+        .await?;
+    Some(crate::sys::handle_path(&handle).display().to_string())
+}
+
+/// A picked `.lin` linetype definition file: its file name, its folder
+/// (where the shape files it names are looked for; none on the web) and its
+/// text.
+#[derive(Debug, Clone)]
+pub struct PickedLinetypeFile {
+    pub name: String,
+    pub dir: Option<std::path::PathBuf>,
+    pub source: String,
+}
+
+impl PickedLinetypeFile {
+    /// The file at `path`, read as a picked one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read(path: &Path) -> std::io::Result<Self> {
+        Ok(Self {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            dir: path.parent().map(Path::to_path_buf),
+            source: String::from_utf8_lossy(&std::fs::read(path)?).into_owned(),
+        })
+    }
+}
+
+/// Pick a `.lin` linetype definition file (#1588).
+pub async fn pick_linetype_file_named() -> Option<PickedLinetypeFile> {
     let handle = crate::sys::file_dialog()
         .set_title(crate::t!("Load Linetypes").as_ref())
         .add_filter(crate::t!("Linetype Files").as_ref(), &["lin", "LIN"])
@@ -2244,18 +2394,27 @@ pub async fn pick_linetype_file() -> Option<(Option<std::path::PathBuf>, String)
     let dir = handle.path().parent().map(Path::to_path_buf);
     #[cfg(target_arch = "wasm32")]
     let dir = None;
-    Some((
+    Some(PickedLinetypeFile {
+        name: handle.file_name(),
         dir,
-        String::from_utf8_lossy(&handle.read().await).into_owned(),
-    ))
+        source: String::from_utf8_lossy(&handle.read().await).into_owned(),
+    })
 }
 
-pub async fn pick_plot_style() -> Result<Option<plot_style::PlotStyleTable>, String> {
+/// Pick a `.lin` linetype definition file and return its folder and text.
+pub async fn pick_linetype_file() -> Option<(Option<std::path::PathBuf>, String)> {
+    pick_linetype_file_named()
+        .await
+        .map(|file| (file.dir, file.source))
+}
+
+pub async fn pick_plot_style() -> Result<Option<plot_style::PickedPlotStyle>, String> {
     let dialog = crate::sys::file_dialog()
         .set_title(crate::t!("Load Plot Style Table").as_ref())
-        .add_filter(crate::t!("Plot Style Tables").as_ref(), &["ctb", "CTB"])
-        .add_filter(crate::t!("CTB Files").as_ref(), &["ctb", "CTB"])
-        .add_filter(crate::t!("All Files").as_ref(), &["*"]);
+        .add_filter(
+            crate::t!("Plot Style Tables").as_ref(),
+            &["ctb", "CTB", "stb", "STB"],
+        );
     #[cfg(not(target_arch = "wasm32"))]
     let dialog = match plot_style::ensure_plot_styles_dir() {
         Ok(dir) => dialog.set_directory(dir),
@@ -2264,39 +2423,13 @@ pub async fn pick_plot_style() -> Result<Option<plot_style::PlotStyleTable>, Str
     let Some(handle) = dialog.pick_file().await else {
         return Ok(None);
     };
+    let name = handle.file_name();
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let path = crate::sys::handle_path(&handle);
-        let table = plot_style::PlotStyleTable::load(&path)?;
-        if let (Ok(dir), Some(file_name)) = (plot_style::ensure_plot_styles_dir(), path.file_name())
-        {
-            let destination = dir.join(file_name);
-            let same_place = path.parent().is_some_and(|parent| {
-                parent
-                    .canonicalize()
-                    .ok()
-                    .zip(dir.canonicalize().ok())
-                    .is_some_and(|(a, b)| a == b)
-            });
-            if !same_place && !destination.exists() {
-                let _ = std::fs::copy(&path, &destination);
-            }
-        }
-        Ok(Some(table))
-    }
-    // Web: read the picked file's bytes now — the name-only path has nothing
-    // behind it — parse them, and remember them in the session registry so
-    // `load_named` resolves the name afterwards. There is no plot-styles
-    // folder on the web, so registration lasts for the session.
+    let bytes =
+        std::fs::read(crate::sys::handle_path(&handle)).map_err(|error| error.to_string())?;
     #[cfg(target_arch = "wasm32")]
-    {
-        let name = handle.file_name();
-        let bytes: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(handle.read().await);
-        let table =
-            plot_style::PlotStyleTable::from_bytes(&name, &bytes).map_err(|e| e.to_string())?;
-        plot_style::register_session_table(&name, bytes);
-        Ok(Some(table))
-    }
+    let bytes = handle.read().await;
+    plot_style::PickedPlotStyle::from_bytes(name, bytes).map(Some)
 }
 
 // ── Image file picker ─────────────────────────────────────────────────────
@@ -2365,28 +2498,43 @@ pub fn image_file_size(path: PathBuf) -> Result<(PathBuf, u32, u32), String> {
 }
 
 /// INSERTOBJ: the system Insert Object window, then the file it names is
-/// prepared for embedding. A picture from a file is what can be embedded;
-/// elsewhere than Windows the file picker stands in for the window.
+/// prepared for embedding: a picture as it is, any other file as an OLE
+/// package. Elsewhere than Windows the file picker stands in for the window;
+/// the web embeds pictures only.
+#[cfg(target_arch = "wasm32")]
+pub async fn pick_insert_object() -> Result<ole_embed::EmbeddedImage, String> {
+    pick_embedded_image_file().await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn pick_insert_object() -> Result<ole_embed::EmbeddedImage, String> {
     #[cfg(target_os = "windows")]
-    {
+    let path = {
         let (tx, rx) = iced::futures::channel::oneshot::channel();
         std::thread::spawn(move || {
             let _ = tx.send(ole_embed::insert_object_dialog());
         });
-        let path = rx.await.map_err(|_| "Cancelled".to_string())??;
-        ole_embed::EmbeddedImage::from_file(&path).map_err(|_| {
-            format!(
-                "\"{}\" {}",
-                path.display(),
-                crate::tr!("ole-props", "not-embeddable")
-            )
-        })
-    }
+        rx.await.map_err(|_| "Cancelled".to_string())??
+    };
     #[cfg(not(target_os = "windows"))]
-    {
-        pick_embedded_image_file().await
-    }
+    let path = crate::sys::file_dialog()
+        .set_title(crate::t!("Select File").as_ref())
+        .add_filter(crate::t!("All Files").as_ref(), &["*"])
+        .pick_file()
+        .await
+        .ok_or_else(|| "Cancelled".to_string())?
+        .path()
+        .to_path_buf();
+    // A picture embeds as it is; any other file is packaged whole, its
+    // picture drawn by LibreOffice off the executor.
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let embedded = ole_embed::EmbeddedImage::from_file(&path)
+            .or_else(|_| ole_embed::EmbeddedImage::from_document(&path))
+            .map_err(|e| format!("\"{}\" {e}", path.display()));
+        let _ = tx.send(embedded);
+    });
+    rx.await.map_err(|_| "Cancelled".to_string())?
 }
 
 /// Pick an image file and prepare it for embedding (IMAGEEMBED). The bytes
@@ -2419,8 +2567,18 @@ pub fn save_as_version(
     let clone_started = iced::time::Instant::now();
     let snapshot = doc.clone();
     let clone_ms = clone_started.elapsed().as_secs_f64() * 1000.0;
-    save_owned_as_version_inner(snapshot, path, version, false, false, clone_ms, |_| Ok(()))
-        .map_err(|error| error.to_string())
+    save_owned_as_version_inner(
+        snapshot,
+        path,
+        version,
+        false,
+        false,
+        clone_ms,
+        false,
+        None,
+        |_| Ok(()),
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Save an owned document snapshot. Preparation, serialization, compression and
@@ -2436,23 +2594,64 @@ pub fn save_owned_as_version_atomic(
     expected_fingerprint: Option<edit_lock::FileFingerprint>,
     verify_reader: Option<std::fs::File>,
     allow_loss: bool,
+    require_new_destination: bool,
+    logical_path: Option<&Path>,
+    ifccad_session: Option<&ocs_save::IfccadSession>,
 ) -> Result<(), SaveFailure> {
-    save_owned_as_version_inner(doc, path, version, backup, allow_loss, 0.0, move |path| {
-        let Some(expected) = expected_fingerprint else {
-            return Ok(());
-        };
-        let current = match verify_reader {
-            Some(mut file) => match edit_lock::path_matches_file(path, &file) {
-                Ok(true) => edit_lock::FileFingerprint::capture_from(&mut file),
-                Ok(false) | Err(_) => return Err(SaveFailure::externally_modified(path)),
-            },
-            None => edit_lock::FileFingerprint::capture(path),
-        };
-        match current {
-            Ok(current) if current == expected => Ok(()),
-            _ => Err(SaveFailure::externally_modified(path)),
-        }
-    })
+    if let Some(logical) = logical_path {
+        verify_save_destination(logical, path)?;
+    }
+    save_owned_as_version_inner(
+        doc,
+        path,
+        version,
+        backup,
+        allow_loss,
+        0.0,
+        require_new_destination,
+        ifccad_session,
+        move |path| {
+            if let Some(logical) = logical_path {
+                verify_save_destination(logical, path)?;
+            }
+            let Some(expected) = expected_fingerprint else {
+                return Ok(());
+            };
+            let current = match verify_reader {
+                Some(mut file) => match edit_lock::path_matches_file(path, &file) {
+                    Ok(true) => edit_lock::FileFingerprint::capture_from(&mut file),
+                    Ok(false) | Err(_) => return Err(SaveFailure::externally_modified(path)),
+                },
+                None => edit_lock::FileFingerprint::capture(path),
+            };
+            match current {
+                Ok(current) if current == expected => Ok(()),
+                _ => Err(SaveFailure::externally_modified(path)),
+            }
+        },
+    )?;
+    if let Some(logical) = logical_path {
+        verify_save_destination(logical, path)?;
+    }
+    Ok(())
+}
+
+/// Keep a current drawing's logical name bound to the writer's destination.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn verify_save_destination(logical: &Path, physical: &Path) -> Result<(), SaveFailure> {
+    let extension = |path: &Path| {
+        path.extension()
+            .map(|ext| ext.to_string_lossy().to_lowercase())
+    };
+    if extension(logical) != extension(physical) {
+        return Err(SaveFailure::other(
+            "Current-file alias has a different destination extension; save to a new matching path",
+        ));
+    }
+    match (std::fs::canonicalize(logical), std::fs::canonicalize(physical)) {
+        (Ok(logical), Ok(physical)) if logical == physical => Ok(()),
+        _ => Err(SaveFailure::externally_modified(logical)),
+    }
 }
 
 fn save_owned_as_version_inner<F>(
@@ -2462,6 +2661,8 @@ fn save_owned_as_version_inner<F>(
     backup: bool,
     allow_loss: bool,
     clone_ms: f64,
+    require_new_destination: bool,
+    ifccad_session: Option<&ocs_save::IfccadSession>,
     before_replace: F,
 ) -> Result<(), SaveFailure>
 where
@@ -2482,6 +2683,11 @@ where
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
+    if let Some(session) = ifccad_session {
+        session
+            .check_destination(&doc, &ext)
+            .map_err(SaveFailure::other)?;
+    }
     let write_started = iced::time::Instant::now();
     if ext == "dxf" {
         crate::entities::spline::complete_nurbs_for_dxf(&mut doc);
@@ -2492,9 +2698,11 @@ where
             .write_to_file(&temp_path)
             .map_err(|e| SaveFailure::other(e.to_string())),
         other => match ocs_save::external_format(other) {
-            Some(format) => ocs_save::write_external(&doc, format, allow_loss)
-                .and_then(|bytes| std::fs::write(&temp_path, bytes).map_err(|e| e.to_string()))
-                .map_err(SaveFailure::other),
+            Some(format) => {
+                ocs_save::write_external_for_edit(&doc, format, allow_loss, ifccad_session)
+                    .and_then(|bytes| std::fs::write(&temp_path, bytes).map_err(|e| e.to_string()))
+                    .map_err(SaveFailure::other)
+            }
             None => DwgWriter::write_to_file(&temp_path, &doc)
                 .map_err(|e| SaveFailure::other(e.to_string())),
         },
@@ -2507,11 +2715,14 @@ where
         let _ = std::fs::remove_file(&temp_path);
         return Err(error);
     }
-    if backup {
+    if backup && !require_new_destination {
         write_backup(path);
     }
-    if let Err(error) = replace_save_file(&temp_path, path) {
+    if let Err(error) = replace_save_file(&temp_path, path, require_new_destination) {
         let _ = std::fs::remove_file(&temp_path);
+        if require_new_destination && error.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(SaveFailure::externally_modified(path));
+        }
         return Err(SaveFailure::replacing(path, error));
     }
     if perf {
@@ -2549,12 +2760,28 @@ fn save_temp_path(path: &Path) -> PathBuf {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn replace_save_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
+fn replace_save_file(
+    temp_path: &Path,
+    path: &Path,
+    require_new_destination: bool,
+) -> std::io::Result<()> {
+    if require_new_destination {
+        // Both names are in the same directory. Creating a hard link is
+        // atomic and never replaces an existing name, including a symlink.
+        // Fail safely on filesystems that cannot support this operation.
+        std::fs::hard_link(temp_path, path)?;
+        let _ = std::fs::remove_file(temp_path);
+        return Ok(());
+    }
     std::fs::rename(temp_path, path)
 }
 
 #[cfg(target_os = "windows")]
-fn replace_save_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
+fn replace_save_file(
+    temp_path: &Path,
+    path: &Path,
+    require_new_destination: bool,
+) -> std::io::Result<()> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
     // The temp name starts with a dot, and a Samba share stores such files
@@ -2566,7 +2793,7 @@ fn replace_save_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
     // freshly written drawing for a moment without delete sharing, which
     // refuses the replace. Retry briefly before reporting the file in use.
     let mut attempt = 0;
-    while let Err(error) = replace_save_file_inner(temp_path, path) {
+    while let Err(error) = replace_save_file_inner(temp_path, path, require_new_destination) {
         attempt += 1;
         if attempt >= 10 || !replace_error_is_file_in_use(&error) {
             return Err(error);
@@ -2592,7 +2819,26 @@ fn replace_save_file(temp_path: &Path, path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "windows")]
-fn replace_save_file_inner(temp_path: &Path, path: &Path) -> std::io::Result<()> {
+fn replace_save_file_inner(
+    temp_path: &Path,
+    path: &Path,
+    require_new_destination: bool,
+) -> std::io::Result<()> {
+    if require_new_destination {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+        let source: Vec<u16> = temp_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // Omitting MOVEFILE_REPLACE_EXISTING makes the final placement
+        // reject a name that appeared after the control request.
+        return if unsafe {
+            MoveFileExW(source.as_ptr(), destination.as_ptr(), MOVEFILE_WRITE_THROUGH)
+        } == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        };
+    }
     if !path.exists() {
         return std::fs::rename(temp_path, path);
     }
@@ -2619,6 +2865,28 @@ fn replace_save_file_inner(temp_path: &Path, path: &Path) -> std::io::Result<()>
 /// Save using the document's existing version.
 pub fn save(doc: &Document, path: &Path) -> Result<(), String> {
     save_as_version(doc, path, doc.version)
+}
+
+/// Write a WBLOCK snapshot, including retained IFCCAD entities for a whole drawing.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_wblock_snapshot(
+    doc: Document,
+    path: &Path,
+    ifccad_session: Option<&ocs_save::IfccadSession>,
+) -> Result<(), String> {
+    let version = doc.version;
+    save_owned_as_version_inner(
+        doc,
+        path,
+        version,
+        false,
+        false,
+        0.0,
+        false,
+        ifccad_session,
+        |_| Ok(()),
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Serialize a document to an in-memory byte buffer, format chosen by `ext`
@@ -2712,6 +2980,7 @@ pub fn prepare_document_for_save(mut doc: Document, version: document::DxfVersio
         }
     }
     let attributes_ms = crate::perf::elapsed_ms(attributes_started);
+    sync_justified_text_insertion(&mut doc);
     if perf {
         crate::perf_record!(
             "[perf] save-prepare styles={:.1} dimensions={:.1} attributes={:.1} entities={} objects={}",
@@ -2725,6 +2994,56 @@ pub fn prepare_document_for_save(mut doc: Document, version: document::DxfVersio
     doc
 }
 
+/// A justified TEXT is drawn from its alignment point, but readers that do not
+/// lay text out (viewers, DWG consumers) draw it from the insertion point,
+/// which must be the left end of the baseline. Text placed here kept the
+/// alignment point in both, so it showed left-aligned elsewhere (#3130).
+/// Only that stale case is filled in; a computed insertion point is kept.
+fn sync_justified_text_insertion(doc: &mut Document) {
+    use document::entities::{TextHorizontalAlignment as HA, TextVerticalAlignment as VA};
+    let stale: Vec<(document::Handle, [f64; 2])> = doc
+        .entities()
+        .filter_map(|entity| {
+            let document::EntityType::Text(t) = entity else {
+                return None;
+            };
+            if matches!(t.horizontal_alignment, HA::Aligned | HA::Fit)
+                || matches!(
+                    (t.horizontal_alignment, t.vertical_alignment),
+                    (HA::Left, VA::Baseline)
+                )
+            {
+                return None;
+            }
+            let a = t.alignment_point?;
+            let same = (a.x - t.insertion_point.x).hypot(a.y - t.insertion_point.y) <= 1e-9;
+            let origin = crate::entities::text::text_run_placement_at_scale(t, doc, 1.0).origin;
+            let moved = (origin[0] - a.x).hypot(origin[1] - a.y) > 1e-9;
+            (same && moved && origin.iter().all(|v| v.is_finite()))
+                .then(|| (t.common.handle, origin))
+        })
+        .collect();
+    for (handle, [x, y]) in stale {
+        if let Some(document::EntityType::Text(t)) = doc.get_entity_mut(handle) {
+            t.insertion_point.x = x;
+            t.insertion_point.y = y;
+        }
+    }
+}
+
+/// Prepare captured save snapshots on demand. Keep the original capture point
+/// (including documents whose tabs are later edited or closed), but only bake
+/// the next document's styles/dimension blocks when its writer is ready.
+/// Callers should finish writing and drop each prepared document before asking
+/// for the next one; collecting this iterator would retain all baked copies.
+pub fn prepare_save_batch<T>(
+    snapshots: impl IntoIterator<Item = (T, Document, document::DxfVersion)>,
+) -> impl Iterator<Item = (T, Document)> {
+    snapshots
+        .into_iter()
+        .map(|(context, document, version)| (context, prepare_document_for_save(document, version)))
+}
+
 /// Web SAVE/AUTOSAVE: offload the DWG/DXF writer pass to the browser worker.
 /// `prepared` comes from [`prepare_document_for_save`] — the serialization
 /// itself (the expensive half) runs off the UI thread and the encoded bytes
@@ -2736,11 +3055,20 @@ pub async fn serialize_prepared_document(
     prepared: &Document,
     ext: &str,
     allow_conversion_loss: bool,
+    ifccad_session: Option<&ocs_save::IfccadSession>,
 ) -> Result<Vec<u8>, String> {
+    if let Some(session) = ifccad_session {
+        session.check_destination(prepared, ext)?;
+    }
     // A converter writes inline: the worker only carries the DWG/DXF writers,
     // and the user's "Save anyway" lives on this side.
     if let Some(format) = ocs_save::external_format(ext) {
-        return ocs_save::write_external(prepared, format, allow_conversion_loss);
+        return ocs_save::write_external_for_edit(
+            prepared,
+            format,
+            allow_conversion_loss,
+            ifccad_session,
+        );
     }
     let encoded = match ocs_save::encode_request(prepared, ext) {
         Ok(encoded) => encoded,
@@ -3125,15 +3453,21 @@ fn fix_double_placed_dimension_pictures(doc: &mut Document) {
 /// Files from AutoCAD and other tools always set bit 15 for active viewports, leaving bit 0
 /// clear, so document reads every such viewport as off.  Correct that here after loading.
 fn fix_viewport_status_flags(doc: &mut Document) {
-    for entity in doc.entities_mut() {
-        if let EntityType::Viewport(vp) = entity {
-            let bits = vp.status.to_bits();
-            // If bit 0 is not set but bit 15 is, this is an external-format viewport:
-            // treat bit 15 as "on" and bit 14 as "locked".
-            if (bits & 0x0001) == 0 && (bits & 0x8000) != 0 {
-                vp.turn_on();
-                vp.status.locked = (bits & 0x4000) != 0;
-            }
+    // If bit 0 is not set but bit 15 is, this is an external-format viewport:
+    // treat bit 15 as "on" and bit 14 as "locked". Only those viewports are
+    // borrowed mutably, which keeps every other entity's verbatim record.
+    let fix: Vec<_> = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Viewport(vp) => Some((vp.common.handle, vp.status.to_bits())),
+            _ => None,
+        })
+        .filter(|(_, bits)| (bits & 0x0001) == 0 && (bits & 0x8000) != 0)
+        .collect();
+    for (handle, bits) in fix {
+        if let Some(EntityType::Viewport(vp)) = doc.get_entity_mut(handle) {
+            vp.turn_on();
+            vp.status.locked = (bits & 0x4000) != 0;
         }
     }
 }
@@ -3613,6 +3947,76 @@ mod prepare_save_tests {
     use document::tables::TextStyle;
     use document::types::Vector3;
 
+    fn batch_dimension_document(x: f64) -> (Document, document::Handle) {
+        let mut doc = Document::new();
+        crate::io::linetypes::populate_document(&mut doc);
+        let mut dim =
+            DimensionLinear::new(Vector3::new(x, 0.0, 0.0), Vector3::new(x + 10.0, 0.0, 0.0));
+        dim.definition_point = Vector3::new(x + 5.0, 7.0, 0.0);
+        dim.base.common.handle = doc.allocate_handle();
+        let handle = dim.base.common.handle;
+        doc.add_entity(EntityType::Dimension(Box::new(Dimension::Linear(dim))))
+            .unwrap();
+        (doc, handle)
+    }
+
+    #[test]
+    fn save_batch_prepares_only_the_next_snapshot_and_releases_pending_ones_on_drop() {
+        let (first, first_handle) = batch_dimension_document(0.0);
+        let (second, second_handle) = batch_dimension_document(20.0);
+        let first_image = std::sync::Arc::downgrade(&first.get_entity_arc(first_handle).unwrap());
+        let second_image =
+            std::sync::Arc::downgrade(&second.get_entity_arc(second_handle).unwrap());
+        let mut pending = prepare_save_batch(vec![
+            ("first", first, document::DxfVersion::AC1027),
+            ("second", second, document::DxfVersion::AC1032),
+        ]);
+        assert_eq!(first_image.strong_count(), 1);
+        assert_eq!(second_image.strong_count(), 1);
+        let (name, prepared) = pending.next().unwrap();
+        assert_eq!(name, "first");
+        assert_eq!(prepared.version, document::DxfVersion::AC1027);
+        assert!(
+            prepared.entities().count() > 1,
+            "dimension geometry was baked"
+        );
+        assert_eq!(
+            first_image.strong_count(),
+            0,
+            "the first dimension image was replaced"
+        );
+        assert_eq!(
+            second_image.strong_count(),
+            1,
+            "the queued snapshot is still unprepared"
+        );
+        drop(prepared);
+        drop(pending);
+        assert_eq!(second_image.strong_count(), 0);
+    }
+
+    #[test]
+    fn save_batch_preserves_captured_contents_and_matches_eager_writer_output() {
+        let (mut live, handle) = batch_dimension_document(0.0);
+        let captured = live.clone();
+        let expected = prepare_document_for_save(captured.clone(), document::DxfVersion::AC1027);
+        live.remove_entity(handle);
+        drop(live); // Closing or editing the tab cannot alter the captured copy.
+        let (context, actual) =
+            prepare_save_batch(vec![(7, captured, document::DxfVersion::AC1027)])
+                .next()
+                .unwrap();
+        assert_eq!(context, 7);
+        assert!(actual.get_entity(handle).is_some());
+        for ext in ["dxf", "dwg"] {
+            assert_eq!(
+                ocs_save::serialize_document(&actual, ext).unwrap(),
+                ocs_save::serialize_document(&expected, ext).unwrap(),
+                "{ext} output changed"
+            );
+        }
+    }
+
     // The live document must never observe the save preparation: version
     // stamp, style sync and dimension baking all happen on the clone only.
     #[test]
@@ -3918,5 +4322,48 @@ mod dxf_annotation_scale_tests {
             doc.header.annotation_scale_value,
             default.header.annotation_scale_value
         );
+    }
+}
+
+#[cfg(test)]
+mod ole_save_loss_tests {
+    use document::types::Vector3;
+
+    /// An OLE2FRAME as read from a file, with a synthetic (non-image) payload.
+    fn read_frame() -> document::entities::Ole2Frame {
+        let image = super::ole_embed::EmbeddedImage {
+            bytes: vec![7; 600],
+            pixel_width: 1,
+            pixel_height: 1,
+            name: "synthetic.png".into(),
+            source: None,
+        };
+        let built = super::ole_embed::build_embedded_ole(
+            &image,
+            Vector3::new(0.0, 10.0, 0.0),
+            Vector3::new(10.0, 0.0, 0.0),
+        );
+        let mut frame = document::entities::Ole2Frame::new();
+        frame.set_payload(&built.encoded_payload());
+        frame
+    }
+
+    fn dropped(frame: document::entities::Ole2Frame) -> usize {
+        let mut doc = document::Document::new();
+        doc.dwg_source_version = Some(document::DxfVersion::AC1032);
+        doc.add_entity(document::EntityType::Ole2Frame(Box::new(frame)))
+            .unwrap();
+        super::dropped_on_save_count(&doc, document::DxfVersion::AC1032, false)
+    }
+
+    // #2862: a rebuilt compound file is dropped by other DWG readers, so a
+    // read frame whose storage changed must be reported even on a same-version save.
+    #[test]
+    fn rebuilt_ole_storage_is_reported_as_a_save_loss() {
+        assert_eq!(dropped(read_frame()), 0);
+        let mut edited = read_frame();
+        edited.storage.trailing_records =
+            document::compound_file::BinaryRecord::split(&[1, 2, 3], 4096);
+        assert_eq!(dropped(edited), 1);
     }
 }

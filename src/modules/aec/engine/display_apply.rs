@@ -419,6 +419,17 @@ pub fn apply_display_config_to_scene_with_representation(
 
     touched.sort_by_key(|h| h.value());
     touched.dedup();
+    // Regenerated members of block definitions (xref content) refresh the
+    // definitions' cached display and the inserts that show them.
+    if !touched.is_empty() {
+        let changes: Vec<_> = touched
+            .iter()
+            .map(|&h| (h, crate::scene::ChangeKind::Modified))
+            .collect();
+        if scene.changes_touch_block_definition(&changes) {
+            scene.bump_entities_with_block_deps(&changes, &[], &[], false);
+        }
+    }
     touched
 }
 

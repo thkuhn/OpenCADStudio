@@ -112,8 +112,7 @@ impl OpenCADStudio {
                 i,
                 super::tab_document::HistoryLabel::Message("Reset block references"),
             );
-            self.apply_action_document(i, staged);
-            self.tabs[i].scene.bump_geometry();
+            self.apply_action_document_and_bump(i, staged);
             self.tabs[i].dirty = true;
             self.finish_pending_history(i);
             self.refresh_properties();
@@ -180,7 +179,15 @@ impl OpenCADStudio {
         self.tabs[self.active_tab].active_cmd = Some(Box::new(command));
         Task::none()
     }
-    pub(super) fn apply_action_document(&mut self, i: usize, mut staged: document::Document) {
+    pub(super) fn apply_action_document_diff(
+        &mut self,
+        i: usize,
+        mut staged: document::Document,
+    ) -> (
+        Vec<(document::Handle, crate::scene::ChangeKind)>,
+        Vec<String>,
+    ) {
+        use crate::scene::ChangeKind;
         let doc = &mut self.tabs[i].scene.document;
         // Drawable entity iteration omits BLOCK and ENDBLK. Their records
         // still carry evaluated origins and delimit the published body.
@@ -191,6 +198,8 @@ impl OpenCADStudio {
             .flat_map(|record| [record.block_entity_handle, record.block_end_handle])
             .filter(|handle| !handle.is_null())
             .collect::<rustc_hash::FxHashSet<_>>();
+        let mut seen_handles = rustc_hash::FxHashSet::default();
+        let mut delta_changes = Vec::new();
         let changes = staged
             .entities()
             .chain(
@@ -198,15 +207,47 @@ impl OpenCADStudio {
                     .iter()
                     .filter_map(|&handle| staged.get_entity(handle)),
             )
-            .filter(|e| doc.get_entity(e.common().handle) != Some(*e))
-            .cloned()
+            .filter_map(|e| {
+                let handle = e.common().handle;
+                if !seen_handles.insert(handle) {
+                    return None;
+                }
+                let next_arc = staged.get_entity_arc(handle)?;
+                match doc.get_entity_arc(handle) {
+                    Some(prev_arc) if std::sync::Arc::ptr_eq(&prev_arc, &next_arc) => None,
+                    Some(prev_arc) if *prev_arc == *next_arc => None,
+                    Some(_) => {
+                        delta_changes.push((handle, ChangeKind::Modified));
+                        Some(e.clone())
+                    }
+                    None => {
+                        delta_changes.push((handle, ChangeKind::Added));
+                        Some(e.clone())
+                    }
+                }
+            })
             .collect::<Vec<_>>();
+        seen_handles.clear();
         let removed = doc
             .entities()
             .chain(markers.iter().filter_map(|&handle| doc.get_entity(handle)))
             .map(|e| e.common().handle)
-            .filter(|h| staged.get_entity(*h).is_none())
+            .filter(|h| seen_handles.insert(*h) && staged.get_entity(*h).is_none())
             .collect::<Vec<_>>();
+        for &handle in &removed {
+            delta_changes.push((handle, ChangeKind::Removed));
+        }
+        let mut touched_blocks = Vec::new();
+        for next in staged.block_records.iter() {
+            if doc.block_records.get(&next.name) != Some(next) {
+                touched_blocks.push(next.name.clone());
+            }
+        }
+        for prev in doc.block_records.iter() {
+            if staged.block_records.get(&prev.name).is_none() {
+                touched_blocks.push(prev.name.clone());
+            }
+        }
         doc.swap_structure(staged.snapshot_structure());
         for handle in removed {
             doc.remove_entity_arc(handle);
@@ -219,6 +260,31 @@ impl OpenCADStudio {
                 doc.restore_entity_arc(std::sync::Arc::new(entity));
             }
         }
+        (delta_changes, touched_blocks)
+    }
+
+    #[cfg(test)]
+    pub(super) fn apply_action_document(&mut self, i: usize, staged: document::Document) {
+        let _ = self.apply_action_document_diff(i, staged);
+    }
+
+    pub(super) fn apply_action_document_and_bump(
+        &mut self,
+        i: usize,
+        staged: document::Document,
+    ) {
+        let (delta_changes, touched_blocks) = self.apply_action_document_diff(i, staged);
+        let scene = &mut self.tabs[i].scene;
+        for &(handle, _) in &delta_changes {
+            scene.reseed_derived_caches(handle);
+        }
+        if delta_changes.is_empty() && touched_blocks.is_empty() {
+            if let Some(edited) = scene.block_edit_block {
+                scene.bump_block_definition(edited);
+            }
+            return;
+        }
+        scene.bump_entities_with_block_deps(&delta_changes, &[], &touched_blocks, false);
     }
     /// Lookup has no geometry action of its own: choose the parameter whose
     /// property table the new action edits.
@@ -432,8 +498,7 @@ impl OpenCADStudio {
                                     "Associate block action",
                                 ),
                             );
-                            self.apply_action_document(i, staged);
-                            self.tabs[i].scene.bump_geometry();
+                            self.apply_action_document_and_bump(i, staged);
                             self.tabs[i].dirty = true;
                             self.finish_pending_history(i);
                         }
@@ -515,8 +580,7 @@ impl OpenCADStudio {
                                 i,
                                 super::tab_document::HistoryLabel::Message("Action selection set"),
                             );
-                            self.apply_action_document(i, staged);
-                            self.tabs[i].scene.bump_geometry();
+                            self.apply_action_document_and_bump(i, staged);
                             self.tabs[i].dirty = true;
                             self.finish_pending_history(i);
                         }
@@ -620,8 +684,7 @@ impl OpenCADStudio {
                                 super::tab_document::HistoryLabel::Message(kind.name()),
                             ),
                         );
-                        self.apply_action_document(i, staged);
-                        self.tabs[i].scene.bump_geometry();
+                        self.apply_action_document_and_bump(i, staged);
                         self.tabs[i].dirty = true;
                         self.tabs[i].active_cmd = None;
                         self.tabs[i].scene.clear_preview_wire();
@@ -749,8 +812,7 @@ impl OpenCADStudio {
                                 i,
                                 super::tab_document::HistoryLabel::Message("Test block parameter"),
                             );
-                            self.apply_action_document(i, staged);
-                            self.tabs[i].scene.bump_geometry();
+                            self.apply_action_document_and_bump(i, staged);
                             self.tabs[i].dirty = true;
                             self.finish_pending_history(i);
                         }
@@ -869,11 +931,7 @@ impl OpenCADStudio {
                     world: actions::v(transform.apply(actions::native(grip.point)))
                         - glam::DVec3::from_array(wo),
                     is_midpoint: false,
-                    shape: if p.flip {
-                        crate::scene::model::object::GripShape::Arrow
-                    } else {
-                        crate::scene::model::object::GripShape::Triangle
-                    },
+                    shape: parameter_grip_shape(&p),
                     dir: grip.direction.and_then(|direction| {
                         actions::v(transform.apply_rotation(actions::native(direction)))
                             .try_normalize()
@@ -987,15 +1045,26 @@ impl OpenCADStudio {
 }
 
 impl OpenCADStudio {
+    /// Parameter grips of every selected dynamic block reference; the
+    /// alignment markers only for a single selected reference.
     fn refresh_reference_action_grips(&mut self, wo: [f64; 3]) {
         let i = self.active_tab;
-        let tab = &self.tabs[i];
-        if tab.active_block_edit_session().is_some() || tab.scene.selected.len() != 1 {
+        if self.tabs[i].active_block_edit_session().is_some() {
             return;
         }
-        let Some(handle) = tab.selected_handle else {
+        let handles = self.tabs[i].scene.selected_handles_in_order();
+        let limit = self.grip_object_limit;
+        if limit > 0 && handles.len() > limit as usize {
             return;
-        };
+        }
+        let single = handles.len() == 1;
+        for handle in handles {
+            self.push_reference_action_grips(handle, single, wo);
+        }
+    }
+    fn push_reference_action_grips(&mut self, handle: Handle, alignment: bool, wo: [f64; 3]) {
+        let i = self.active_tab;
+        let tab = &self.tabs[i];
         let Some(def) = actions::instance::definition(&tab.scene.document, handle) else {
             return;
         };
@@ -1031,11 +1100,7 @@ impl OpenCADStudio {
                     world: actions::v(transform.apply(actions::native(grip.point)))
                         - glam::DVec3::from_array(wo),
                     is_midpoint: false,
-                    shape: if p.flip {
-                        crate::scene::model::object::GripShape::Arrow
-                    } else {
-                        crate::scene::model::object::GripShape::Triangle
-                    },
+                    shape: parameter_grip_shape(&p),
                     dir: grip.direction.and_then(|direction| {
                         actions::v(transform.apply_rotation(actions::native(direction)))
                             .try_normalize()
@@ -1044,7 +1109,9 @@ impl OpenCADStudio {
                 });
             }
         }
-        grips.extend(self.alignment_grip_markers(handle, wo));
+        if alignment {
+            grips.extend(self.alignment_grip_markers(handle, wo));
+        }
         for grip in grips {
             self.tabs[i].selected_grips.push(grip);
             self.tabs[i].selected_grip_handles.push(handle);
@@ -1053,7 +1120,7 @@ impl OpenCADStudio {
     fn start_reference_action_grip(&mut self, handle: Handle, id: usize) -> bool {
         let i = self.active_tab;
         let tab = &self.tabs[i];
-        if tab.active_block_edit_session().is_some() || tab.selected_handle != Some(handle) {
+        if tab.active_block_edit_session().is_some() || !tab.scene.selected.contains(&handle) {
             return false;
         }
         let Some(def) = actions::instance::definition(&tab.scene.document, handle) else {
@@ -1172,8 +1239,7 @@ impl OpenCADStudio {
                         i,
                         super::tab_document::HistoryLabel::Message("Block reference parameter"),
                     );
-                    self.apply_action_document(i, staged);
-                    self.tabs[i].scene.bump_geometry();
+                    self.apply_action_document_and_bump(i, staged);
                     self.tabs[i].dirty = true;
                     self.finish_pending_history(i);
                 }
@@ -1215,5 +1281,665 @@ impl OpenCADStudio {
         self.grip_hover = None;
         self.grip_popup = None;
         true
+    }
+}
+
+#[doc(hidden)]
+pub struct BlockBenchHarness(OpenCADStudio);
+
+impl BlockBenchHarness {
+    fn new_app() -> OpenCADStudio {
+        let mut app = OpenCADStudio::new();
+        app.apply_config(crate::app::config::AppConfig::default());
+        app.last_saved_config = Some(app.current_config());
+        let _ = app.update(Message::TabNew);
+        app
+    }
+
+    fn populate_background(scene: &mut crate::scene::Scene, bg_lines: usize, other_blocks: usize, entities_per_block: usize, prefix: &str) {
+        use document::entities::{Insert, Line};
+        use document::types::Vector3;
+
+        for k in 0..bg_lines {
+            let y = (k as f64) * 2.0;
+            scene.add_entity(EntityType::Line(Line::from_points(
+                Vector3::new(100.0, y, 0.0),
+                Vector3::new(200.0, y, 0.0),
+            )));
+        }
+        for b in 0..other_blocks {
+            let name = format!("{prefix}_{b}");
+            let ents = (0..entities_per_block)
+                .map(|j| {
+                    EntityType::Line(Line::from_points(
+                        Vector3::new(0.0, (j as f64) * 0.5, 0.0),
+                        Vector3::new(5.0, (j as f64) * 0.5, 0.0),
+                    ))
+                })
+                .collect();
+            scene.define_block_raw(&name, Vector3::ZERO, ents);
+            let mut ins = Insert::new(&name, Vector3::new((b as f64) * 10.0, -50.0, 0.0));
+            ins.common.handle = Handle::NULL;
+            scene.add_entity(EntityType::Insert(ins));
+        }
+    }
+
+    fn setup_edit_block_app(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> (OpenCADStudio, Handle) {
+        use document::entities::{Insert, Line};
+        use document::types::Vector3;
+
+        let mut app = Self::new_app();
+        let i = app.active_tab;
+        Self::populate_background(
+            &mut app.tabs[i].scene,
+            bg_lines,
+            other_blocks,
+            entities_per_block,
+            "OtherBlock",
+        );
+        let edit_ents = (0..entities_per_block)
+            .map(|j| {
+                EntityType::Line(Line::from_points(
+                    Vector3::new(0.0, (j as f64) * 0.5, 0.0),
+                    Vector3::new(8.0, (j as f64) * 0.5, 0.0),
+                ))
+            })
+            .collect();
+        app.tabs[i]
+            .scene
+            .define_block_raw("EditBenchBlock", Vector3::ZERO, edit_ents);
+        let edit_line = app.tabs[i]
+            .scene
+            .document
+            .block_records
+            .get("EditBenchBlock")
+            .unwrap()
+            .entity_handles[0];
+        let mut ins_edit = Insert::new("EditBenchBlock", Vector3::new(10.0, 20.0, 0.0));
+        ins_edit.common.handle = Handle::NULL;
+        app.tabs[i].scene.add_entity(EntityType::Insert(ins_edit));
+        let _ = app.tabs[i].scene.entity_wires();
+        (app, edit_line)
+    }
+
+    pub fn setup_block_edit_undo(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> Self {
+        let (mut app, edit_line) =
+            Self::setup_edit_block_app(bg_lines, other_blocks, entities_per_block);
+        let i = app.active_tab;
+
+        app.push_undo_snapshot(
+            i,
+            super::tab_document::HistoryLabel::Message("Edit block geometry"),
+        );
+        if let Some(EntityType::Line(line)) = app.tabs[i].scene.document.get_entity_mut(edit_line)
+        {
+            line.end.x = 16.0;
+        }
+        app.tabs[i].scene.bump_geometry();
+        app.finish_pending_history(i);
+        let _ = app.tabs[i].scene.entity_wires();
+        Self(app)
+    }
+
+    pub fn undo_redo_cycle(&mut self) -> usize {
+        let i = self.0.active_tab;
+        self.0.undo_active_tab();
+        let a = self.0.tabs[i].scene.entity_wires().len();
+        self.0.redo_active_tab();
+        let b = self.0.tabs[i].scene.entity_wires().len();
+        a.wrapping_add(b)
+    }
+
+    pub fn setup_visibility(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> (Self, Handle, Handle) {
+        let (scene, _insert, def, param) = crate::scene::Scene::bench_setup_visibility_scene(
+            bg_lines,
+            other_blocks,
+            entities_per_block,
+        );
+        let mut app = Self::new_app();
+        let i = app.active_tab;
+        app.tabs[i].scene = scene;
+        let _ = app.tabs[i].scene.entity_wires();
+        app.push_undo_snapshot(
+            i,
+            super::tab_document::HistoryLabel::Message("Visibility state"),
+        );
+        app.show_visibility_state(i, def, param, 1);
+        app.finish_pending_history(i);
+        let _ = app.tabs[i].scene.entity_wires();
+        (Self(app), def, param)
+    }
+
+    pub fn show_visibility_state(
+        &mut self,
+        def_block: Handle,
+        param: Handle,
+        state_idx: usize,
+    ) -> usize {
+        let i = self.0.active_tab;
+        self.0.show_visibility_state(i, def_block, param, state_idx);
+        self.0.tabs[i].scene.entity_wires().len()
+    }
+
+    pub fn setup_dynamic_action(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> (Self, Handle, Handle, Handle) {
+        use document::entities::{Insert, Line};
+        use document::types::Vector3;
+
+        let (mut scene, insert, stretch_param, _flip_param) =
+            crate::scene::Scene::bench_setup_dynamic_block_scene(bg_lines, 0, entities_per_block);
+        for b in 0..other_blocks {
+            let name = format!("ActionOtherBlock_{b}");
+            let ents = (0..entities_per_block)
+                .map(|j| {
+                    EntityType::Line(Line::from_points(
+                        Vector3::new(0.0, (j as f64) * 0.5, 0.0),
+                        Vector3::new(5.0, (j as f64) * 0.5, 0.0),
+                    ))
+                })
+                .collect();
+            scene.define_block_raw(&name, Vector3::ZERO, ents);
+            let mut ins = Insert::new(&name, Vector3::new((b as f64) * 10.0, -50.0, 0.0));
+            ins.common.handle = Handle::NULL;
+            scene.add_entity(EntityType::Insert(ins));
+        }
+        let def = actions::instance::definition(&scene.document, insert).expect("dynamic def");
+        let _ = scene.entity_wires();
+        let mut app = Self::new_app();
+        let i = app.active_tab;
+        app.tabs[i].scene = scene;
+        let _ = app.tabs[i].scene.entity_wires();
+        (Self(app), insert, def, stretch_param)
+    }
+
+    pub fn evaluate_dynamic_action(
+        &mut self,
+        insert: Handle,
+        definition: Handle,
+        parameter: Handle,
+        stretch_x: f64,
+    ) -> usize {
+        let _ = self.0.evaluate_reference_parameter(
+            insert,
+            definition,
+            parameter,
+            actions::Value::Point(glam::DVec3::new(stretch_x, 0.0, 0.0)),
+        );
+        let i = self.0.active_tab;
+        self.0.tabs[i].scene.entity_wires().len()
+    }
+
+    pub fn setup_block_prop_edit(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> (Self, Handle) {
+        let (app, edit_line) =
+            Self::setup_edit_block_app(bg_lines, other_blocks, entities_per_block);
+        (Self(app), edit_line)
+    }
+
+    pub fn prop_edit_in_block(&mut self, member: Handle, step: usize) -> usize {
+        let i = self.0.active_tab;
+        if let Some(EntityType::Line(line)) = self.0.tabs[i].scene.document.get_entity_mut(member) {
+            line.end.x = 12.0 + (step % 5) as f64;
+        }
+        self.0.invalidate_property_targets_or_blocks(i, &[member]);
+        self.0.tabs[i].scene.entity_wires().len()
+    }
+
+    pub fn setup_bedit_save(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> (Self, Handle) {
+        let (mut scene, _insert, _stretch_param, _flip_param) =
+            crate::scene::Scene::bench_setup_dynamic_block_scene(bg_lines, 0, entities_per_block);
+        Self::populate_background(
+            &mut scene,
+            0,
+            other_blocks,
+            entities_per_block,
+            "SaveOtherBlock",
+        );
+        let edit_line = scene
+            .document
+            .block_records
+            .get("DynBenchBlock")
+            .unwrap()
+            .entity_handles[0];
+        let mut app = Self::new_app();
+        let i = app.active_tab;
+        app.tabs[i].scene = scene;
+        let _ = app.tabs[i].scene.entity_wires();
+        (Self(app), edit_line)
+    }
+
+    pub fn bedit_save_step(&mut self, member: Handle, step: usize) -> usize {
+        let _ = self.0.dispatch_command("BEDIT_OPEN:DynBenchBlock");
+        let i = self.0.active_tab;
+        assert!(self.0.tabs[i].active_block_edit.is_some());
+        self.0.push_undo_snapshot(
+            i,
+            super::tab_document::HistoryLabel::Message("Edit block geometry"),
+        );
+        if let Some(EntityType::Line(line)) = self.0.tabs[i].scene.document.get_entity_mut(member) {
+            line.end.x = 12.0 + (step % 5) as f64;
+        }
+        self.0.tabs[i]
+            .scene
+            .bump_entities(&[(member, crate::scene::ChangeKind::Modified)]);
+        self.0.finish_pending_history(i);
+        assert!(self.0.save_block_edit(i));
+        self.0.close_block_edit(i, false);
+        self.0.tabs[i].scene.entity_wires().len()
+    }
+
+    pub fn setup_find_replace(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> Self {
+        use document::entities::{Insert, Text};
+        use document::types::Vector3;
+
+        let mut app = Self::new_app();
+        let i = app.active_tab;
+        Self::populate_background(
+            &mut app.tabs[i].scene,
+            bg_lines,
+            other_blocks,
+            entities_per_block,
+            "FindOtherBlock",
+        );
+
+        let mut top_text = Text::new();
+        top_text.value = "FIND_TOK_0".into();
+        top_text.height = 2.5;
+        app.tabs[i].scene.add_entity(EntityType::Text(top_text));
+
+        let mut blk_text = Text::new();
+        blk_text.value = "FIND_TOK_0".into();
+        blk_text.height = 2.5;
+        app.tabs[i].scene.define_block_raw(
+            "FindBenchBlock",
+            Vector3::ZERO,
+            vec![EntityType::Text(blk_text)],
+        );
+        let mut ins = Insert::new("FindBenchBlock", Vector3::new(15.0, 25.0, 0.0));
+        ins.common.handle = Handle::NULL;
+        app.tabs[i].scene.add_entity(EntityType::Insert(ins));
+        app.find_replace.options.blocks = true;
+        let _ = app.tabs[i].scene.entity_wires();
+        Self(app)
+    }
+
+    pub fn find_replace_cycle(&mut self, step: usize) -> usize {
+        use crate::ui::window::find_replace::{FindAnswer, FindMsg};
+
+        let (search, replace) = if step % 2 == 0 {
+            ("FIND_TOK_0", "FIND_TOK_1")
+        } else {
+            ("FIND_TOK_1", "FIND_TOK_0")
+        };
+        self.0.find_replace.changed.clear();
+        self.0.find_replace.search = search.to_string();
+        self.0.find_replace.replacement = replace.to_string();
+        let _ = self.0.find_replace_all();
+        if self.0.find_replace.run.is_some() {
+            let _ = self
+                .0
+                .on_find_message(FindMsg::Answer(FindAnswer::AllBlocks));
+        }
+        let i = self.0.active_tab;
+        self.0.tabs[i].scene.entity_wires().len()
+    }
+
+    pub fn setup_battman(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> Self {
+        use document::entities::{AttributeDefinition, AttributeEntity, Insert, Line};
+        use document::types::Vector3;
+
+        let mut app = Self::new_app();
+        let i = app.active_tab;
+        Self::populate_background(
+            &mut app.tabs[i].scene,
+            bg_lines,
+            other_blocks,
+            entities_per_block,
+            "AttOtherBlock",
+        );
+
+        let att1 = AttributeDefinition::new("TAG_A".into(), "Prompt A".into(), "VAL_0".into());
+        let att2 = AttributeDefinition::new("TAG_B".into(), "Prompt B".into(), "INIT".into());
+        let mut line = Line::from_points(Vector3::ZERO, Vector3::new(5.0, 0.0, 0.0));
+        line.common.handle = Handle::NULL;
+        app.tabs[i].scene.define_block_raw(
+            "AttBenchBlock",
+            Vector3::ZERO,
+            vec![
+                EntityType::Line(line),
+                EntityType::AttributeDefinition(att1.clone()),
+                EntityType::AttributeDefinition(att2.clone()),
+            ],
+        );
+        for k in 0..5 {
+            let mut ins = Insert::new("AttBenchBlock", Vector3::new((k as f64) * 12.0, 40.0, 0.0));
+            ins.common.handle = Handle::NULL;
+            ins.attributes
+                .push(AttributeEntity::from_definition(&att1, Some("VAL_0".into())));
+            ins.attributes
+                .push(AttributeEntity::from_definition(&att2, Some("INIT".into())));
+            app.tabs[i].scene.add_entity(EntityType::Insert(ins));
+        }
+        let _ = app.tabs[i].scene.entity_wires();
+        let _ = app.open_attman(i, &[]);
+        Self(app)
+    }
+
+    pub fn battman_apply(&mut self, step: usize) -> usize {
+        use crate::ui::window::attman_dialog::AttManMsg;
+
+        let tag = if step % 2 == 0 { "TAG_X" } else { "TAG_A" };
+        let _ = self.0.on_attman(AttManMsg::Tag(tag.to_string()));
+        let _ = self.0.on_attman(AttManMsg::Sync);
+        let i = self.0.active_tab;
+        self.0.tabs[i].scene.entity_wires().len()
+    }
+
+    pub fn setup_bcycleorder(
+        bg_lines: usize,
+        other_blocks: usize,
+        entities_per_block: usize,
+    ) -> Self {
+        use document::entities::{Insert, Line};
+        use document::types::Vector3;
+
+        let (mut scene, _insert, _stretch_param, _flip_param) =
+            crate::scene::Scene::bench_setup_dynamic_block_scene(bg_lines, 0, entities_per_block);
+        for b in 0..other_blocks {
+            let name = format!("CycleOtherBlock_{b}");
+            let ents = (0..entities_per_block)
+                .map(|j| {
+                    EntityType::Line(Line::from_points(
+                        Vector3::new(0.0, (j as f64) * 0.5, 0.0),
+                        Vector3::new(5.0, (j as f64) * 0.5, 0.0),
+                    ))
+                })
+                .collect();
+            scene.define_block_raw(&name, Vector3::ZERO, ents);
+            let mut ins = Insert::new(&name, Vector3::new((b as f64) * 10.0, -50.0, 0.0));
+            ins.common.handle = Handle::NULL;
+            scene.add_entity(EntityType::Insert(ins));
+        }
+        let mut app = Self::new_app();
+        let i = app.active_tab;
+        app.tabs[i].scene = scene;
+        let _ = app.tabs[i].scene.entity_wires();
+        Self(app)
+    }
+
+    pub fn bcycleorder_apply(&mut self) -> usize {
+        let _ = self.0.dispatch_command("BEDIT_OPEN:DynBenchBlock");
+        let i = self.0.active_tab;
+        assert!(self.0.tabs[i].active_block_edit.is_some());
+        let _ = self.0.open_block_cycle_order();
+        assert!(self
+            .0
+            .block_cycle_order
+            .as_ref()
+            .is_some_and(|s| s.rows.len() >= 2));
+        let _ = self.0.update(Message::BlockCycleEnable(0, true));
+        let _ = self.0.update(Message::BlockCycleEnable(1, true));
+        let _ = self.0.update(Message::BlockCycleMove(0, false));
+        let _ = self.0.update(Message::BlockCycleApply);
+        self.0.close_block_edit(i, false);
+        self.0.tabs[i].scene.entity_wires().len()
+    }
+}
+
+/// Grip shape by parameter kind: flip = arrow, rotation = circle,
+/// linear = triangle, point / XY / polar = square.
+fn parameter_grip_shape(p: &actions::Parameter) -> crate::scene::model::object::GripShape {
+    use crate::scene::model::object::GripShape;
+    if p.flip {
+        GripShape::Arrow
+    } else if p.rotation {
+        GripShape::Circle
+    } else if p.linear {
+        GripShape::Triangle
+    } else {
+        GripShape::Square
+    }
+}
+
+#[cfg(test)]
+mod item1_incremental_tests {
+    use super::*;
+
+    fn first_top_level_line(app: &OpenCADStudio) -> Handle {
+        let i = app.active_tab;
+        app.tabs[i]
+            .scene
+            .document
+            .entities()
+            .find_map(|e| matches!(e, EntityType::Line(_)).then(|| e.common().handle))
+            .expect("top-level line")
+    }
+
+    #[test]
+    fn invalidate_property_targets_or_blocks_is_incremental_for_block_members() {
+        let (mut harness, member) = BlockBenchHarness::setup_block_prop_edit(5, 2, 2);
+        let i = harness.0.active_tab;
+        let top_line = first_top_level_line(&harness.0);
+        let keep_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr("OtherBlock_0")
+            .unwrap();
+        let edit_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr("EditBenchBlock")
+            .unwrap();
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+
+        harness.prop_edit_in_block(member, 1);
+
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+        assert_eq!(
+            keep_before,
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr("OtherBlock_0")
+                .unwrap()
+        );
+        assert_ne!(
+            edit_before,
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr("EditBenchBlock")
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn bedit_save_preserves_unrelated_blocks_and_top_level_cache() {
+        let (mut harness, member) = BlockBenchHarness::setup_bedit_save(5, 2, 2);
+        let i = harness.0.active_tab;
+        let top_line = first_top_level_line(&harness.0);
+        let keep_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr("SaveOtherBlock_0")
+            .unwrap();
+        let insert_block = harness.0.tabs[i]
+            .scene
+            .document
+            .entities()
+            .find_map(|e| match e {
+                EntityType::Insert(ins) if !ins.block_name.starts_with("SaveOtherBlock") => {
+                    Some(ins.block_name.clone())
+                }
+                _ => None,
+            })
+            .expect("dynamic insert");
+        let dyn_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr(&insert_block)
+            .unwrap();
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+
+        harness.bedit_save_step(member, 1);
+
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+        assert_eq!(
+            keep_before,
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr("SaveOtherBlock_0")
+                .unwrap()
+        );
+        let insert_block_after = harness.0.tabs[i]
+            .scene
+            .document
+            .entities()
+            .find_map(|e| match e {
+                EntityType::Insert(ins) if !ins.block_name.starts_with("SaveOtherBlock") => {
+                    Some(ins.block_name.clone())
+                }
+                _ => None,
+            })
+            .expect("dynamic insert");
+        assert_ne!(
+            Some(dyn_before),
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr(&insert_block_after)
+        );
+    }
+
+    #[test]
+    fn find_replace_preserves_unrelated_blocks_and_top_level_cache() {
+        let mut harness = BlockBenchHarness::setup_find_replace(5, 2, 2);
+        let i = harness.0.active_tab;
+        let top_line = first_top_level_line(&harness.0);
+        let keep_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr("FindOtherBlock_0")
+            .unwrap();
+        let edited_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr("FindBenchBlock")
+            .unwrap();
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+
+        harness.find_replace_cycle(0);
+
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+        assert_eq!(
+            keep_before,
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr("FindOtherBlock_0")
+                .unwrap()
+        );
+        assert_ne!(
+            edited_before,
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr("FindBenchBlock")
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn battman_sync_preserves_unrelated_blocks_and_top_level_cache() {
+        let mut harness = BlockBenchHarness::setup_battman(5, 2, 2);
+        let i = harness.0.active_tab;
+        let top_line = first_top_level_line(&harness.0);
+        let keep_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr("AttOtherBlock_0")
+            .unwrap();
+        let att_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr("AttBenchBlock")
+            .unwrap();
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+
+        harness.battman_apply(0);
+
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+        assert_eq!(
+            keep_before,
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr("AttOtherBlock_0")
+                .unwrap()
+        );
+        assert_ne!(
+            att_before,
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr("AttBenchBlock")
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn bcycleorder_apply_preserves_unrelated_blocks_and_top_level_cache() {
+        let mut harness = BlockBenchHarness::setup_bcycleorder(5, 2, 2);
+        let i = harness.0.active_tab;
+        let top_line = first_top_level_line(&harness.0);
+        let keep_before = harness.0.tabs[i]
+            .scene
+            .active_block_cache_arc()
+            .defn_ptr("CycleOtherBlock_0")
+            .unwrap();
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+
+        harness.bcycleorder_apply();
+
+        assert!(harness.0.tabs[i].scene.has_resident_tess_memo(top_line));
+        assert_eq!(
+            keep_before,
+            harness.0.tabs[i]
+                .scene
+                .active_block_cache_arc()
+                .defn_ptr("CycleOtherBlock_0")
+                .unwrap()
+        );
     }
 }

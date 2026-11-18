@@ -98,6 +98,9 @@ impl Scene {
                 let view = (cam_frame.rotation * glam::Vec3::Z).as_dvec3().to_array();
                 let mesh_wires = self.mesh_plot_wires(&meshes, view, Some(vp_handle));
                 model_wires.to_mut().extend(mesh_wires);
+                for wire in model_wires.to_mut() {
+                    wire.resample_plot_curve();
+                }
             }
 
             // ── Project and clip wires into viewport ──────────────────────
@@ -670,11 +673,15 @@ impl Scene {
                     }
                     if !points.is_empty() {
                         let mut wire = WireModel::solid(
-                            "viewport_hatch_pattern".into(),
+                            hatch
+                                .entity
+                                .map(|handle| handle.value().to_string())
+                                .unwrap_or_else(|| "viewport_hatch_pattern".to_string()),
                             points,
                             hatch.color,
                             false,
                         );
+                        wire.effective_layer = hatch.effective_layer.clone();
                         wire.aci = hatch.aci;
                         wire.line_weight_px = hatch.line_weight_px;
                         wire.aabb = aabb;
@@ -868,6 +875,7 @@ impl Scene {
             }
             let color = set.display_color().unwrap_or([0.0, 0.0, 0.0, 1.0]);
             let mut wire = WireModel::solid_f64(handle.value().to_string(), points, color, false);
+            wire.effective_layer = set.effective_layer.clone();
             if let Some(entity) = self.document.get_entity(handle) {
                 wire.line_weight_px =
                     view::render::render_style_for_viewport(&self.document, entity, viewport).3;

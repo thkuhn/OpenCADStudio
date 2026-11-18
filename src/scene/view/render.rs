@@ -139,6 +139,7 @@ pub struct ViewportData {
     /// Non-current scale representations of selected or hovered annotative
     /// entities. Uploaded with the xray highlight instead of the resident set.
     pub(in crate::scene) annotation_context_wires: Arc<Vec<WireModel>>,
+    pub(in crate::scene) selected_annotation_context_wires: Arc<Vec<WireModel>>,
     /// One/few live hatch models for grip editing. Uploaded through a separate
     /// tiny GPU batch so the resident hatch buffer remains untouched.
     pub(in crate::scene) preview_hatches: Arc<Vec<HatchModel>>,
@@ -185,6 +186,7 @@ pub struct ViewportData {
     /// N/E/S/W stay aligned to world even as the cube reorients with the UCS.
     pub(in crate::scene) compass_rotation: Mat4,
     pub(in crate::scene) hover_region: Option<usize>,
+    pub(in crate::scene) viewcube_opacity: f32,
     pub(in crate::scene) show_viewcube: bool,
     /// Set when REDRAW/REDRAWALL requested a forced re-rasterize of this
     /// viewport this frame — bypasses the scene-render cache even if the
@@ -383,7 +385,39 @@ impl shader::Primitive for Primitive {
             }
         }
         let errors_at_entry = crate::scene::pipeline::gpu_errors_seen();
-        let recovering = pipeline.gpu_error_epoch != errors_at_entry;
+        let mut recovering = pipeline.gpu_error_epoch != errors_at_entry;
+        if recovering {
+            pipeline.gpu_error_streak = pipeline.gpu_error_streak.saturating_add(1);
+            pipeline.gpu_clean_frames = 0;
+        } else {
+            // Not every prepare is followed by a draw that can fail, so one
+            // clean prepare does not end a run of failing frames.
+            pipeline.gpu_clean_frames = pipeline.gpu_clean_frames.saturating_add(1);
+            if pipeline.gpu_clean_frames >= 8 {
+                pipeline.gpu_error_streak = 0;
+            }
+        }
+        // Rebuilding the caches answers a rejected allocation. When the
+        // frame keeps failing after that, the fault is in the draw itself:
+        // rebuilding again only re-uploads the whole scene every frame, and
+        // that memory piles up until the system runs out (#3189). Keep the
+        // caches then, and retry the rebuild only now and then.
+        const REBUILD_TRIES: u32 = 4;
+        const RETRY_EVERY: u32 = 256;
+        let streak = pipeline.gpu_error_streak;
+        if streak > REBUILD_TRIES && streak % RETRY_EVERY != 0 {
+            static REPORTED: std::sync::Once = std::sync::Once::new();
+            REPORTED.call_once(|| {
+                eprintln!(
+                    "[gpu] every frame fails the same way; keeping GPU caches instead of rebuilding them each frame"
+                );
+            });
+            pipeline.gpu_error_epoch = errors_at_entry;
+            for inner in &mut pipeline.inners {
+                inner.absorb_gpu_errors(errors_at_entry);
+            }
+            recovering = false;
+        }
         if recovering {
             pipeline.wire_buffer_cache.clear();
             pipeline.mesh_batch_cache.clear();
@@ -526,6 +560,7 @@ impl shader::Primitive for Primitive {
                         vp.cam_rotation,
                         vp.compass_rotation,
                         vp.hover_region,
+                        vp.viewcube_opacity,
                         self.viewcube_text_color,
                     );
                 }
@@ -1243,37 +1278,41 @@ retained_contributors={}",
                     !(previous.is_empty() && vp.annotation_context_wires.is_empty())
                         && !Arc::ptr_eq(previous, &vp.annotation_context_wires)
                 });
-            if selection_changed || highlighted_geometry_changed || annotation_context_changed {
+            let selected_annotation_changed = inner
+                .cached_selected_annotation_source
+                .as_ref()
+                .map_or(!vp.selected_annotation_context_wires.is_empty(), |previous| {
+                    !(previous.is_empty() && vp.selected_annotation_context_wires.is_empty())
+                        && !Arc::ptr_eq(previous, &vp.selected_annotation_context_wires)
+                });
+            if selection_changed
+                || highlighted_geometry_changed
+                || annotation_context_changed
+                || selected_annotation_changed
+            {
+                inner.prepare_highlight_wire_cache(vp.wire_content_id, vp.draw_depth_generation);
                 let sel_color = if self.selection_effect {
                     Some(self.selection_color)
                 } else {
                     None
                 };
-                inner.upload_selected_wires(
+                inner.upload_split_highlights(
                     device,
                     queue,
                     &vp_wires[..],
                     &vp.selected_handles,
                     &vp.hover_handles,
+                    &vp.selected_annotation_context_wires,
                     &vp.annotation_context_wires,
                     &draw_depths,
                     sel_color,
-                );
-                // Text highlight rides the same selection key: a pick / rollover
-                // recolours the selected / hovered glyphs without touching the
-                // base text buffer.
-                inner.upload_text_highlight(
-                    device,
-                    queue,
-                    &vp_wires[..],
-                    &vp.selected_handles,
-                    &vp.hover_handles,
-                    &vp.annotation_context_wires,
-                    &draw_depths,
-                    sel_color,
+                    vp.wire_content_id,
+                    vp.draw_depth_generation,
                 );
                 inner.cached_annotation_highlight_source =
                     Some(Arc::clone(&vp.annotation_context_wires));
+                inner.cached_selected_annotation_source =
+                    Some(Arc::clone(&vp.selected_annotation_context_wires));
             }
             // Advance the content id even when an unrelated entity patch kept
             // the existing overlay valid, so future deltas compare to the
@@ -1301,6 +1340,7 @@ retained_contributors={}",
                 inner.cached_mesh_source = Some(Arc::clone(&vp.meshes));
             }
             inner.cached_mesh_content_id = vp.wire_content_id;
+            inner.select_mesh_lods();
             // Selection / hover highlight overlay — tinted copies of just the
             // picked solids, rebuilt only when the highlight set (or geometry)
             // changes. Drawn over the static batch so the base never re-packs.
@@ -1308,11 +1348,15 @@ retained_contributors={}",
                 Arc::as_ptr(&vp.meshes) as usize as u64,
                 vp.selection_generation,
             );
-            if hl_key != inner.cached_highlight_key {
+            if hl_key != inner.cached_highlight_key
+                || selected_annotation_changed
+                || annotation_context_changed
+            {
                 inner.update_mesh_highlight(
                     &vp.selected_handles,
                     &vp.hover_handles,
                     &vp.annotation_context_wires,
+                    &vp.selected_annotation_context_wires,
                 );
                 inner.cached_highlight_key = hl_key;
             }
@@ -1427,6 +1471,7 @@ retained_contributors={}",
                     vp.cam_rotation,
                     vp.compass_rotation,
                     vp.hover_region,
+                    vp.viewcube_opacity,
                     self.viewcube_text_color,
                 );
             }
@@ -1774,6 +1819,7 @@ fn hash_preview_wires(wires: &[WireModel], h: &mut impl std::hash::Hasher) {
         w.display_visible.hash(h);
         w.fill_is_3d.hash(h);
         w.fill_is_2d_solid.hash(h);
+        w.solid_normal.map(|normal| normal.map(f32::to_bits)).hash(h);
         bytemuck::cast_slice::<_, u8>(&w.text_verts).hash(h);
         w.point_marker.is_some().hash(h);
         if let Some(marker) = w.point_marker {
@@ -2404,6 +2450,11 @@ fn solar_direction(
 /// numbers move a handful of times. RSS is deliberately not used — the
 /// allocator and the driver both retain high-water memory that RSS cannot tell
 /// apart from live resources.
+#[cfg(all(test, feature = "performance-audit"))]
+pub(crate) fn performance_audit_report_gpu_live(pipeline: &crate::scene::pipeline::MultiPipeline) {
+    report_gpu_live(pipeline);
+}
+
 fn report_gpu_live(pipeline: &crate::scene::pipeline::MultiPipeline) {
     use std::cell::Cell;
     if !crate::perf::enabled() {
@@ -2430,6 +2481,17 @@ text_atlas={:.1} wire_arena={:.1} block_geometry={:.1}",
             mib(now.text_atlas),
             mib(now.wire_arena),
             mib(now.block_geometry),
+        );
+        // Exact byte counts for automated comparisons. The human-readable
+        // diagnostic above remains compatible with existing traces.
+        crate::perf_record!(
+            "[perf] gpu-live-json {}",
+            serde_json::json!({
+                "schema": 1,
+                "scope": "logical live resources; excludes driver heaps/alignment, staging, iced and ViewCube; Depth24Plus estimated",
+                "total_bytes": now.total(),
+                "categories": now,
+            })
         );
     });
 }
@@ -3568,10 +3630,13 @@ impl Scene {
         if let Some(style) = self.display_plot_style_cache.borrow().get(&key) {
             return style.clone();
         }
-        let style =
-            crate::io::plot_style::PlotStyleTable::load_named(&settings.current_style_sheet)
-                .ok()
-                .map(Arc::new);
+        let base = crate::io::drawing_dir(&self.document);
+        let style = crate::io::plot_style::PlotStyleTable::load_named_at(
+            &settings.current_style_sheet,
+            base,
+        )
+        .ok()
+        .map(Arc::new);
         self.display_plot_style_cache
             .borrow_mut()
             .insert(key, style.clone());
@@ -3626,8 +3691,9 @@ impl Scene {
                 if let Some(mm) = style.resolve_lineweight(wire.aci) {
                     wire.line_weight_px = (mm * MM_TO_PX).max(1.0);
                 }
+                let aci = wire.aci;
                 for vertex in &mut wire.text_verts {
-                    self.apply_display_plot_style(&mut vertex.color, wire.aci, &style);
+                    self.apply_display_plot_style(&mut vertex.color, aci, &style);
                 }
             }
         }
@@ -3754,6 +3820,8 @@ impl Scene {
                 }
                 boundary.push(boundary[0]);
                 hatches.push(HatchModel {
+                    entity: None,
+                    effective_layer: wire.effective_layer.clone(),
                     pattern_origin: None,
                     render_instance: wire.render_instance,
                     world_origin: [0.0, 0.0],
@@ -3791,14 +3859,18 @@ impl Scene {
     }
 }
 
+/// Whether a named layer is currently locked (safe from parallel tessellation).
+pub(in crate::scene) fn layer_locked_by_name(document: &Document, layer: &str) -> bool {
+    document
+        .layers
+        .get(layer)
+        .is_some_and(|l| l.is_locked())
+}
+
 /// Whether an entity sits on a locked layer (via the document's layer table).
 /// Document-only so it is safe from the parallel tessellation path.
 pub(in crate::scene) fn layer_locked(document: &Document, e: &EntityType) -> bool {
-    document
-        .layers
-        .get(&e.common().layer)
-        .map(|l| l.is_locked())
-        .unwrap_or(false)
+    layer_locked_by_name(document, &e.common().layer)
 }
 
 // ── Document-only render-style helpers (no &self, safe to call from parallel contexts) ──
@@ -3899,18 +3971,56 @@ pub(crate) fn pack_layer_override_color(color: &AcadColor) -> Option<i32> {
     Some(packed as i32)
 }
 
+fn viewport_override_for_layer(
+    document: &Document,
+    layer: Option<&document::tables::Layer>,
+    viewport: Option<Handle>,
+    kind: document::objects::KnownXRecordKind,
+) -> Option<document::objects::XRecordValue> {
+    let viewport = viewport.filter(|handle| handle.is_valid())?;
+    let layer = layer?;
+    document
+        .layer_viewport_overrides(layer.handle, kind)
+        .into_iter()
+        .find_map(|(handle, value)| (handle == viewport).then_some(value))
+}
+
 fn viewport_override(
     document: &Document,
     layer_name: &str,
     viewport: Option<Handle>,
     kind: document::objects::KnownXRecordKind,
 ) -> Option<document::objects::XRecordValue> {
-    let viewport = viewport.filter(|handle| handle.is_valid())?;
-    let layer = document.layers.get(layer_name)?;
-    document
-        .layer_viewport_overrides(layer.handle, kind)
-        .into_iter()
-        .find_map(|(handle, value)| (handle == viewport).then_some(value))
+    viewport.filter(|handle| handle.is_valid())?;
+    viewport_override_for_layer(document, document.layers.get(layer_name), viewport, kind)
+}
+
+fn layer_linetype_for_layer<'a>(
+    document: &'a Document,
+    layer: Option<&'a document::tables::Layer>,
+    viewport: Option<Handle>,
+) -> &'a str {
+    if viewport.is_some() {
+        if let Some(handle) = viewport_override_for_layer(
+            document,
+            layer,
+            viewport,
+            document::objects::KnownXRecordKind::LayerViewportLinetypeOverride,
+        )
+        .and_then(|value| value.as_handle())
+        {
+            if let Some(line_type) = document
+                .line_types
+                .iter()
+                .find(|line_type| line_type.handle == handle)
+            {
+                return line_type.name.as_str();
+            }
+        }
+    }
+    layer
+        .map(|l| l.line_type.as_str())
+        .unwrap_or("Continuous")
 }
 
 pub(crate) fn render_style_for_common_viewport(
@@ -3922,6 +4032,7 @@ pub(crate) fn render_style_for_common_viewport(
         return crate::scene::block_construction::display_style();
     }
     let layer_name = &common.layer;
+    let layer = document.layers.get(layer_name);
     let (entity_color, aci) = {
         let book_color = common
             .color_book_handle
@@ -3935,9 +4046,9 @@ pub(crate) fn render_style_for_common_viewport(
         let viewport_color =
             (book_color.is_none() && *ec == AcadColor::ByLayer && viewport.is_some())
                 .then(|| {
-                    viewport_override(
+                    viewport_override_for_layer(
                         document,
-                        layer_name,
+                        layer,
                         viewport,
                         document::objects::KnownXRecordKind::LayerViewportColorOverride,
                     )
@@ -3946,13 +4057,9 @@ pub(crate) fn render_style_for_common_viewport(
                 })
                 .flatten();
         let resolved = if *ec == AcadColor::ByLayer {
-            viewport_color.as_ref().unwrap_or_else(|| {
-                document
-                    .layers
-                    .get(layer_name)
-                    .map(|l| &l.color)
-                    .unwrap_or(&AcadColor::WHITE)
-            })
+            viewport_color
+                .as_ref()
+                .unwrap_or_else(|| layer.map(|l| &l.color).unwrap_or(&AcadColor::WHITE))
         } else {
             ec
         };
@@ -3963,9 +4070,9 @@ pub(crate) fn render_style_for_common_viewport(
         let [r, g, b, _] = tess_util::aci_to_rgba(resolved);
         let transparency = if common.transparency.is_by_layer() {
             let vp_trans = if viewport.is_some() {
-                viewport_override(
+                viewport_override_for_layer(
                     document,
-                    layer_name,
+                    layer,
                     viewport,
                     document::objects::KnownXRecordKind::LayerViewportAlphaOverride,
                 )
@@ -3975,12 +4082,7 @@ pub(crate) fn render_style_for_common_viewport(
                 None
             };
             vp_trans
-                .or_else(|| {
-                    document
-                        .layers
-                        .get(layer_name)
-                        .map(|layer| layer.transparency)
-                })
+                .or_else(|| layer.map(|l| l.transparency))
                 .unwrap_or(common.transparency)
         } else {
             common.transparency
@@ -3989,7 +4091,12 @@ pub(crate) fn render_style_for_common_viewport(
         ([r, g, b, alpha], aci)
     };
 
-    let lt_name = linetype_name_for_common_viewport(document, common, viewport);
+    let elt = &common.linetype;
+    let lt_name = if elt.is_empty() || elt.eq_ignore_ascii_case("bylayer") {
+        layer_linetype_for_layer(document, layer, viewport)
+    } else {
+        elt.as_str()
+    };
     // Effective scale = global LTSCALE × per-entity scale (both default to 1.0).
     let lt_scale = document.header.linetype_scale as f32 * common.linetype_scale as f32;
     let (pattern_length, pattern) = resolve_pattern(&document.line_types, lt_name, lt_scale);
@@ -3999,9 +4106,9 @@ pub(crate) fn render_style_for_common_viewport(
         let viewport_lineweight = (viewport.is_some()
             && matches!(ew, LineWeight::ByLayer | LineWeight::Default))
         .then(|| {
-            viewport_override(
+            viewport_override_for_layer(
                 document,
-                layer_name,
+                layer,
                 viewport,
                 document::objects::KnownXRecordKind::LayerViewportLineweightOverride,
             )
@@ -4012,7 +4119,7 @@ pub(crate) fn render_style_for_common_viewport(
         let resolved = match ew {
             LineWeight::ByLayer | LineWeight::ByBlock | LineWeight::Default => viewport_lineweight
                 .as_ref()
-                .or_else(|| document.layers.get(layer_name).map(|l| &l.line_weight))
+                .or_else(|| layer.map(|l| &l.line_weight))
                 .unwrap_or(&LineWeight::Default),
             _ => ew,
         };
@@ -4322,8 +4429,9 @@ pub(crate) fn resolve_colors_for_bg(wires: &mut [WireModel], bg: [f32; 4]) {
         } else {
             adapt_to_bg(adapt.raw_color, contrast)
         };
-        if !adapt.preserve_color {
-            for (vertex, raw) in wire.text_verts.iter_mut().zip(&adapt.text_raw_colors) {
+        if !adapt.preserve_color && !wire.text_verts.is_empty() {
+            let geom = std::sync::Arc::make_mut(&mut wire.geom);
+            for (vertex, raw) in geom.text_verts.iter_mut().zip(&adapt.text_raw_colors) {
                 vertex.color = adapt_to_bg(*raw, contrast);
             }
         }
@@ -4433,7 +4541,11 @@ impl Scene {
         verts
     }
 
-    fn annotation_context_highlight_wires(&self, inst: &ViewportInstance) -> Arc<Vec<WireModel>> {
+    pub(in crate::scene) fn annotation_context_highlight_wires(
+        &self,
+        inst: &ViewportInstance,
+        selected_part: bool,
+    ) -> Arc<Vec<WireModel>> {
         if self.selected.is_empty()
             && self.hover_highlight.is_none()
             && self.constraint_hover_highlights.is_empty()
@@ -4487,15 +4599,18 @@ impl Scene {
         let mut mix =
             |value: u64| key = key.rotate_left(17) ^ value.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         mix(self.geometry_epoch);
-        mix(self.selection_generation);
+        if !selected_part {
+            mix(self.selection_generation);
+        }
         mix(target_block.value());
         mix(annotation_scale_handle.map_or(0, |handle| handle.value()));
         mix(annotation_scale.to_bits() as u64);
         mix(u64::from(content_viewport));
         mix(u64::from(all_visible));
+        mix(crate::scene::annotative::selection_anno_display() as u64);
         mix(self.active_viewport.map_or(0, |handle| handle.value()));
         mix(crate::scene::text::sdf_atlas::generation());
-        for component in bg {
+        for component in bg.into_iter().chain(self.selection_color) {
             mix(component.to_bits() as u64);
         }
         let mut frozen_sig = frozen.len() as u64;
@@ -4504,27 +4619,42 @@ impl Scene {
         }
         mix(frozen_sig);
 
-        if let Some(wires) = self.annotation_highlight_cache.borrow().get(&key) {
+        if selected_part {
+            if let Some((selected, segments, wires)) =
+                self.annotation_selected_cache.borrow().get(&key)
+            {
+                if selected == &self.selected && segments == &self.sub_segments {
+                    return Arc::clone(wires);
+                }
+            }
+        } else if let Some(wires) = self.annotation_highlight_cache.borrow().get(&key) {
             return Arc::clone(wires);
         }
 
-        let mut highlighted: Vec<(Handle, bool)> = self
-            .selected
-            .iter()
-            .copied()
-            .map(|handle| (handle, true))
-            .collect();
-        highlighted.extend(
+        let mut highlighted: Vec<(Handle, bool)> = if selected_part {
+            self.selected.iter().copied().map(|handle| (handle, true)).collect()
+        } else {
             self.hover_highlight_handles()
                 .into_iter()
                 .filter(|handle| !self.selected.contains(handle))
-                .map(|handle| (handle, false)),
-        );
+                .map(|handle| (handle, false))
+                .collect()
+        };
         highlighted.sort_unstable_by_key(|(handle, _)| handle.value());
 
         let empty_selection = rustc_hash::FxHashSet::default();
         let interaction_meshes = self.interaction_meshes_arc();
+        // Avoid rescanning every mesh for every highlighted entity. A large
+        // cumulative selection contains mostly non-mesh entities, so index
+        // the comparatively small mesh set once for this rebuild.
+        let mut meshes_by_handle = rustc_hash::FxHashMap::<Handle, Vec<_>>::default();
+        for mesh in interaction_meshes.iter() {
+            if let Some(handle) = mesh.entity_handle() {
+                meshes_by_handle.entry(handle).or_default().push(mesh);
+            }
+        }
         let mut wires = Vec::new();
+        let mut edge_prototypes = rustc_hash::FxHashMap::default();
         for (handle, selected) in highlighted {
             let Some(entity) = self.document.get_entity(handle) else {
                 continue;
@@ -4556,39 +4686,20 @@ impl Scene {
                 ));
                 continue;
             }
-            for set in interaction_meshes
-                .iter()
-                .filter(|set| set.entity_handle() == Some(handle))
-            {
+            for set in meshes_by_handle.get(&handle).into_iter().flatten() {
+                let name = format!("mesh-edge:{}", handle.value());
+                if let Some(stub) =
+                    moved_edge_outline(set, &mut edge_prototypes, &name, tint, selected)
+                {
+                    wires.push(stub);
+                    continue;
+                }
                 let (edges, edges_low) = set.geometry_edges();
                 if edges.len() < 2 {
                     continue;
                 }
-                let mut points = Vec::with_capacity(edges.len() / 2 * 3);
-                for pair_start in (0..edges.len() - 1).step_by(2) {
-                    for index in [pair_start, pair_start + 1] {
-                        let high = edges[index];
-                        let low = edges_low.get(index).copied().unwrap_or([0.0; 3]);
-                        let local = document::types::Vector3::new(
-                            high[0] as f64 + low[0] as f64,
-                            high[1] as f64 + low[1] as f64,
-                            high[2] as f64 + low[2] as f64,
-                        );
-                        let world = set
-                            .instance_transform
-                            .map_or(local, |transform| transform.apply(local));
-                        points.push([world.x, world.y, world.z]);
-                    }
-                    points.push([f64::NAN; 3]);
-                }
-                let mut edge_wire = WireModel::solid_f64(
-                    format!("mesh-edge:{}", handle.value()),
-                    points,
-                    tint,
-                    selected,
-                );
-                edge_wire.line_weight_px = 2.0;
-                wires.push(edge_wire);
+                let points = edge_outline_points(edges, edges_low, set.instance_transform.as_ref());
+                wires.push(edge_outline(name, points, tint, selected));
             }
 
             if matches!(entity, EntityType::Hatch(_)) {
@@ -4612,7 +4723,12 @@ impl Scene {
                 continue;
             }
 
-            if !crate::scene::annotative::is_annotative(&self.document, entity) {
+            // SELECTIONANNODISPLAY: a selected annotative object shows its
+            // other scale representations; a hovered one does not.
+            if !selected
+                || crate::scene::annotative::selection_anno_display() == 0
+                || !crate::scene::annotative::is_annotative(&self.document, entity)
+            {
                 continue;
             }
 
@@ -4665,11 +4781,20 @@ impl Scene {
                     content_viewport.then_some(1.0),
                     self.reference_only.handles(),
                 );
+                // Dimmed: the selection colour halfway to the background,
+                // without the selected object's own highlight (measured: the
+                // other scales draw only in the halo colour).
+                let dim = [
+                    tint[0] + (bg[0] - tint[0]) * 0.5,
+                    tint[1] + (bg[1] - tint[1]) * 0.5,
+                    tint[2] + (bg[2] - tint[2]) * 0.5,
+                    tint[3],
+                ];
                 for wire in &mut context_wires {
-                    wire.color = tint;
-                    wire.selected = selected;
+                    wire.color = dim;
+                    wire.selected = false;
                     for vertex in &mut wire.text_verts {
-                        vertex.color = [tint[0], tint[1], tint[2], vertex.color[3]];
+                        vertex.color = [dim[0], dim[1], dim[2], vertex.color[3]];
                     }
                 }
                 wires.extend(context_wires);
@@ -4677,11 +4802,26 @@ impl Scene {
         }
 
         let wires = Arc::new(wires);
-        let mut cache = self.annotation_highlight_cache.borrow_mut();
-        if cache.len() > 16 {
-            cache.clear();
+        if selected_part {
+            let mut cache = self.annotation_selected_cache.borrow_mut();
+            if cache.len() > 16 {
+                cache.clear();
+            }
+            cache.insert(
+                key,
+                (
+                    self.selected.clone(),
+                    self.sub_segments.clone(),
+                    Arc::clone(&wires),
+                ),
+            );
+        } else {
+            let mut cache = self.annotation_highlight_cache.borrow_mut();
+            if cache.len() > 16 {
+                cache.clear();
+            }
+            cache.insert(key, Arc::clone(&wires));
         }
-        cache.insert(key, Arc::clone(&wires));
         wires
     }
 
@@ -4857,6 +4997,22 @@ impl Scene {
         show_interaction: bool,
         force_rasterize: bool,
     ) -> Option<ViewportData> {
+        // Cumulative stage times for the PERF trace: which step of building a
+        // viewport's data is slow after an edit. The clock covers the whole
+        // body, the wire-source acquisition included — it used to start after
+        // that acquisition, one line below the `vp_mark("wires")` meant to
+        // report it, so `vp-build wires=` read 0.0 ms however long it took and
+        // an edit frame measured at `build=141.52ms` reported 0.0 ms for every
+        // stage it had.
+        let vp_started = crate::perf::enabled().then(iced::time::Instant::now);
+        let vp_mark = |stage: &str| {
+            if let Some(started) = vp_started {
+                crate::perf_record!(
+                    "[perf] vp-build {stage}={:.1}ms",
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+        };
         let display = self.viewport_display_settings(inst);
         let mut flags = render_mode_flags(inst.render_mode);
         if let Some(style) = display.visual_style.as_ref() {
@@ -4897,34 +5053,40 @@ impl Scene {
         // are all skipped while the content is unchanged, and
         // `render_signature` stays stable so paper hits the single-blit scene
         // cache exactly like Model.
-        let base_arc = if let Some(tile_idx) = inst.tile_idx {
+        let (base_arc, wire_source) = if let Some(tile_idx) = inst.tile_idx {
             let aspect = if full.height > 0.0 {
                 full.width / full.height
             } else {
                 1.0
             };
-            self.model_tile_wires_arc(tile_idx, &inst.camera, aspect, full.height)
+            (
+                self.model_tile_wires_arc(tile_idx, &inst.camera, aspect, full.height),
+                "tile",
+            )
         } else if inst.paper_sheet {
             // The sheet renders the paper block's own entities + viewport
             // borders — NOT the projected viewport content (the GPU content
             // viewports draw that themselves).
-            self.paper_sheet_wires_arc()
+            (self.paper_sheet_wires_arc(), "sheet")
         } else if inst.handle == document::Handle::NULL {
-            self.entity_wires_arc()
+            (self.entity_wires_arc(), "entity")
         } else {
-            self.model_wires_for_viewport_arc(inst.handle, full.height)
+            (
+                self.model_wires_for_viewport_arc(inst.handle, full.height),
+                "viewport",
+            )
         };
-        // Cumulative stage times for the PERF trace: which step of building a
-        // viewport's data is slow after an edit.
-        let vp_started = crate::perf::enabled().then(iced::time::Instant::now);
-        let vp_mark = |stage: &str| {
-            if let Some(started) = vp_started {
-                crate::perf_record!(
-                    "[perf] vp-build {stage}={:.1}ms",
-                    started.elapsed().as_secs_f64() * 1000.0
-                );
-            }
-        };
+        // Which source paid, and for how many wires: the four branches are
+        // very different amounts of work and the cumulative stage line cannot
+        // tell them apart.
+        if let Some(started) = vp_started {
+            crate::perf_record!(
+                "[perf] vp-wires {:>7.2}ms source={} wires={}",
+                started.elapsed().as_secs_f64() * 1000.0,
+                wire_source,
+                base_arc.len(),
+            );
+        }
         vp_mark("wires");
         let source_gen = self.last_model_wire_gen.get();
         let styled_fill_source = Arc::clone(&base_arc);
@@ -5039,10 +5201,13 @@ impl Scene {
             } else {
                 inst.paper_sheet
             };
-        let annotation_context_wires = if show_live_overlay {
-            self.annotation_context_highlight_wires(inst)
+        let (selected_annotation_context_wires, annotation_context_wires) = if show_live_overlay {
+            (
+                self.annotation_context_highlight_wires(inst, true),
+                self.annotation_context_highlight_wires(inst, false),
+            )
         } else {
-            Arc::new(Vec::new())
+            (Arc::new(Vec::new()), Arc::new(Vec::new()))
         };
         vp_mark("annotation-highlight");
         // 2D wireframe draws no cloud points; the clouds show their extents
@@ -5055,7 +5220,9 @@ impl Scene {
         };
         let (indicator_wires, indicator_hatches) = if show_live_overlay {
             let pixel = 2.0 * inst.camera.ortho_size() as f64 / f64::from(full.height.max(1.0));
-            self.table_indicator_overlay(pixel)
+            let (wires, mut hatches) = self.table_indicator_overlay(pixel);
+            hatches.extend(self.anno_monitor_overlay(pixel));
+            (wires, hatches)
         } else {
             (Vec::new(), Vec::new())
         };
@@ -5063,6 +5230,7 @@ impl Scene {
             || (self.interim_wire.is_none()
                 && self.preview_wires.is_empty()
                 && self.constraint_hover_wires.is_empty()
+                && self.ducs_face_wires.is_empty()
                 && cloud_2d_wires.is_empty()
                 && indicator_wires.is_empty())
         {
@@ -5079,6 +5247,7 @@ impl Scene {
             }
             v.extend(self.preview_wires.iter().cloned());
             v.extend(self.constraint_hover_wires.iter().cloned());
+            v.extend(self.ducs_face_wires.iter().cloned());
             v.extend(cloud_2d_wires);
             v.extend(indicator_wires);
             Arc::new(v)
@@ -5405,6 +5574,7 @@ impl Scene {
             clip_boundary_ndc,
             preview_wires,
             annotation_context_wires,
+            selected_annotation_context_wires,
             preview_hatches,
             face3d_wires,
             text_verts,
@@ -5430,6 +5600,7 @@ impl Scene {
             compass_rotation: inst.camera.view_rotation_mat(),
             // Only the active viewport gets the hovered-region highlight.
             hover_region: if inst.active { hover_region } else { None },
+            viewcube_opacity: self.viewcube_opacity.get(),
             // The cube shows only on the active viewport, and only while the
             // caller (the widget) says there is room for it beside the render
             // bar — so it hides adaptively when the viewport gets narrow.
@@ -5439,12 +5610,14 @@ impl Scene {
             show_2d_solid_fills: flags.show_2d_solid_fills,
             mesh_fill: flags.mesh_fill,
             show_3d_edges: flags.show_3d_edges,
+            // The wireframe styles show silhouettes by DISPSILH alone; the
+            // style's silhouette edges apply to the shaded and hidden ones.
             display_silhouette: flags.hidden_line
-                || display
-                    .visual_style
-                    .as_ref()
-                    .is_some_and(|style| style.silhouette_width > 0 && style.edges_visible())
-                || self.document.header.display_silhouette,
+                || self.document.header.display_silhouette
+                || (!view_wireframe
+                    && display.visual_style.as_ref().is_some_and(|style| {
+                        style.silhouette_width > 0 && style.edges_visible()
+                    })),
             hidden_line: flags.hidden_line,
             // Interaction LOD: suppress the costly hatch pass while the view is
             // actively moving; the scene-render cache holds the full-quality
@@ -5556,7 +5729,7 @@ pub(crate) fn resolve_pattern(
     }
 
     // Keep dots (element length exactly 0) as 0.0 so the shader can render
-    // them as a fixed ~1 px mark; trailing array slots stay 0.0 padding and
+    // them round at the stroke's width; trailing array slots stay 0.0 padding and
     // the shader tells the two apart by position (a 0.0 before the last
     // non-zero element is a dot, trailing 0.0s are padding). The old code
     // encoded dots as `0.01 * scale` — a tiny world-length dash that went
@@ -6051,4 +6224,91 @@ static DEVICE_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32
 /// Device pixels per logical pixel of the drawing viewport.
 pub fn device_scale() -> f32 {
     f32::from_bits(DEVICE_SCALE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The edge outline of a highlighted solid: its edge pairs as one line broken
+/// between pairs, placed by `transform` when the solid is a block's.
+fn edge_outline_points(
+    edges: &[[f32; 3]],
+    edges_low: &[[f32; 3]],
+    transform: Option<&document::types::Transform>,
+) -> Vec<[f64; 3]> {
+    let mut points = Vec::with_capacity(edges.len() / 2 * 3);
+    for pair_start in (0..edges.len().saturating_sub(1)).step_by(2) {
+        for index in [pair_start, pair_start + 1] {
+            let high = edges[index];
+            let low = edges_low.get(index).copied().unwrap_or([0.0; 3]);
+            let local = document::types::Vector3::new(
+                high[0] as f64 + low[0] as f64,
+                high[1] as f64 + low[1] as f64,
+                high[2] as f64 + low[2] as f64,
+            );
+            let world = transform.map_or(local, |transform| transform.apply(local));
+            points.push([world.x, world.y, world.z]);
+        }
+        points.push([f64::NAN; 3]);
+    }
+    points
+}
+
+fn edge_outline(name: String, points: Vec<[f64; 3]>, tint: [f32; 4], selected: bool) -> WireModel {
+    let mut wire = WireModel::solid_f64(name, points, tint, selected);
+    wire.line_weight_px = 2.0;
+    wire
+}
+
+/// The edge outline of a solid that a block reference only moves: the block's
+/// own outline, built once for every reference that shares its geometry, and
+/// a stub that moves it. The GPU draws such stubs as instances of the one
+/// outline, as it draws the references themselves, instead of each reference
+/// carrying a copy of every edge point (#1872). `None` when the solid is not
+/// a block's, or the reference turns, scales or mirrors it.
+fn moved_edge_outline(
+    set: &crate::scene::model::mesh_model::MeshLodSet,
+    prototypes: &mut rustc_hash::FxHashMap<(usize, bool), Arc<Vec<WireModel>>>,
+    name: &str,
+    tint: [f32; 4],
+    selected: bool,
+) -> Option<WireModel> {
+    let source = set.instance_source.as_ref()?;
+    let delta = translation_only(set.instance_transform.as_ref()?)?;
+    if source.edge_verts.len() < 2 {
+        return None;
+    }
+    let prototype = prototypes
+        // The tint follows `selected`, so a hovered and a selected
+        // reference of one block each get their own shape.
+        .entry((Arc::as_ptr(source) as usize, selected))
+        .or_insert_with(|| {
+            let points = edge_outline_points(&source.edge_verts, &source.edge_verts_low, None);
+            let mut outline = edge_outline(name.to_string(), points, tint, selected);
+            outline.render_instance = Some(crate::scene::model::instance_model::RenderInstance {
+                source_id: crate::scene::model::instance_model::next_source_id(),
+                translation: [0.0; 3],
+            });
+            Arc::new(vec![outline])
+        });
+    let mut stub = WireModel::solid_f64(name.to_string(), Vec::new(), tint, selected);
+    stub.line_weight_px = 2.0;
+    stub.stub = Some(Arc::new(
+        crate::scene::model::instance_model::InstanceStub {
+            prototype: Arc::clone(prototype),
+            delta,
+            depth_delta: 0.0,
+        },
+    ));
+    Some(stub)
+}
+
+/// The move of a transform that only moves.
+fn translation_only(transform: &document::types::Transform) -> Option<[f64; 3]> {
+    let m = &transform.matrix.m;
+    let identity = (0..3).all(|row| {
+        (0..3).all(|column| {
+            let expected = if row == column { 1.0 } else { 0.0 };
+            (m[row][column] - expected).abs() <= 1e-12
+        })
+    }) && m[3] == [0.0, 0.0, 0.0, 1.0];
+    let delta = [m[0][3], m[1][3], m[2][3]];
+    (identity && delta.iter().all(|value| value.is_finite())).then_some(delta)
 }

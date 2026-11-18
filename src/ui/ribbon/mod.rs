@@ -39,6 +39,7 @@ mod app_menu;
 mod collapse;
 mod floating;
 mod keytips;
+pub(crate) use keytips::text_width;
 mod layout;
 mod locate;
 mod minimize;
@@ -47,8 +48,9 @@ mod qat;
 mod ribbon_menu;
 mod search;
 mod stretch_column;
+pub mod text_editor;
 use crate::t;
-use crate::ui::style::{chrome, ribbon_metrics as metrics};
+use crate::ui::style::{chrome, ribbon_metrics as metrics, text as ui_text};
 use crate::ui::wrap_bar::{PosReport, WrapBar, WrapFlow};
 pub use app_menu::{works_without_drawing, APP_MENU_ID};
 pub use collapse::CollapseMode;
@@ -71,14 +73,6 @@ pub(crate) use qat::{list_source as qat_list_source, QAT_SWITCH_ID};
 pub use qat::{QatMsg, QatOutcome, QAT_PICKER_INPUT};
 pub use ribbon_menu::{MenuTarget, RibbonMenuMsg, Submenu};
 pub use search::{results_scroll_id, SearchMsg, SearchOutcome, SEARCH_INPUT_ID};
-
-pub(crate) fn tooltip_content(text: String) -> Element<'static, Message> {
-    widgets::make_tip(text)
-}
-
-pub(crate) fn tooltip_style(theme: &Theme) -> container::Style {
-    widgets::tip_style(theme)
-}
 
 /// A line over the items of a split button whose face names the chosen item.
 fn dropdown_header(id: &str) -> Option<&'static str> {
@@ -184,8 +178,30 @@ fn panel_measure_key(
     style_ctx: &StyleContext<'_>,
     visibility: Option<&crate::ui::window::block_visibility::RibbonContext>,
 ) -> u64 {
+    // Panel titles and labels are measured translated, so a language switch
+    // has to measure them again.
+    panel_measure_key_at(
+        (
+            crate::sys::ui_font::generation(),
+            crate::i18n::language_generation(),
+        ),
+        groups,
+        last_cmd,
+        style_ctx,
+        visibility,
+    )
+}
+
+/// [`panel_measure_key`] under the given font and language generations.
+fn panel_measure_key_at(
+    generations: (u32, u64),
+    groups: &[&RibbonGroup],
+    last_cmd: &HashMap<&'static str, &'static str>,
+    style_ctx: &StyleContext<'_>,
+    visibility: Option<&crate::ui::window::block_visibility::RibbonContext>,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
-    crate::sys::ui_font::generation().hash(&mut hasher);
+    generations.hash(&mut hasher);
     groups.len().hash(&mut hasher);
     for group in groups {
         group.title.hash(&mut hasher);
@@ -237,7 +253,7 @@ fn floating_id(key: &str) -> String {
 /// Height of a tab, and of the tab row it stands at the bottom of.
 const TAB_H: f32 = metrics::TAB_H;
 const TAB_ROW_H: f32 = metrics::TAB_ROW_H;
-const TAB_TEXT_SIZE: f32 = 12.5;
+const TAB_TEXT_SIZE: f32 = crate::ui::style::text::UI_LARGE;
 /// The list of a ribbon dropdown: a large icon and the name on each row,
 /// the room around a row and the gap between its parts.
 const DD_LABEL: f32 = 13.0;
@@ -250,8 +266,11 @@ const DD_PAD: Padding = Padding {
 const DD_GAP: f32 = 6.0;
 /// The least width of a list with a header, which wraps within it.
 const DD_HEADER_MIN_W: f32 = 190.0;
-/// Width of the accent outline of a contextual tab.
-const TAB_OUTLINE: f32 = 1.5;
+/// Width of the accent outline of a contextual tab: a hairline, one
+/// physical pixel like every other line.
+fn tab_outline_w() -> f32 {
+    crate::ui::style::kit_metrics::line()
+}
 
 /// The contextual tab, which the tool area's accent line leaves a gap
 /// under.
@@ -269,15 +288,15 @@ fn tab_outline(tab: Element<'_, Message>) -> Element<'_, Message> {
     };
     iced::widget::stack![
         tab,
-        container(line(Fill, Length::Fixed(TAB_OUTLINE)))
+        container(line(Fill, Length::Fixed(tab_outline_w())))
             .width(Fill)
             .height(Fill)
             .align_top(Fill),
-        container(line(Length::Fixed(TAB_OUTLINE), Fill))
+        container(line(Length::Fixed(tab_outline_w()), Fill))
             .width(Fill)
             .height(Fill)
             .align_left(Fill),
-        container(line(Length::Fixed(TAB_OUTLINE), Fill))
+        container(line(Length::Fixed(tab_outline_w()), Fill))
             .width(Fill)
             .height(Fill)
             .align_right(Fill),
@@ -300,14 +319,12 @@ fn start_shield<'a>(colour: fn(&Theme) -> Color) -> Element<'a, Message> {
     )
     .on_press(Message::CloseRibbonDropdown)
     .interaction(iced::mouse::Interaction::Idle);
-    let shield = iced::widget::tooltip(
+    let shield = crate::ui::kit::tooltip_gap(
         shield,
-        make_tip(t!("Open or create a drawing to use ribbon commands.").into_owned()),
+        t!("Open or create a drawing to use ribbon commands.").into_owned(),
         iced::widget::tooltip::Position::Bottom,
-    )
-    .gap(6.0)
-    .delay(std::time::Duration::from_millis(400))
-    .style(tip_style);
+        crate::ui::style::ribbon_metrics::TIP_GAP,
+    );
     iced::widget::opaque(shield)
 }
 
@@ -320,15 +337,10 @@ fn panel_height(titles: bool) -> f32 {
     }
 }
 
-/// The width of a contextual tab's outline and of the line along the top of
-/// its tool area. The design's 1.5 px draws as one faint pixel on a 1x
-/// screen; 2 px stays crisp.
-const CONTEXTUAL_LINE: f32 = 2.0;
-
 /// Whether module `id`'s tab is contextual: shown only while its context
 /// lasts (a block being edited).
 fn is_contextual(id: &str) -> bool {
-    matches!(id, "block_editor" | "table_cell")
+    matches!(id, "block_editor" | "table_cell" | "text_editor")
 }
 
 // ── Ribbon state ───────────────────────────────────────────────────────────
@@ -434,6 +446,9 @@ pub struct Ribbon {
     /// While table cells are picked: the tab that was active before the
     /// Table Cell tab came up.
     table_cell_open: Option<usize>,
+    /// The tab shown before the Text Editor tab opened, while a multiline
+    /// text is edited.
+    text_editor_open: Option<usize>,
     block_testing: Option<usize>,
     /// XDWGFADECTL as the Reference slide-out shows it (negative = off).
     pub xref_fade: i32,
@@ -597,6 +612,7 @@ impl Ribbon {
             point_cloud_ctx: None,
             block_editing: None,
             table_cell_open: None,
+            text_editor_open: None,
             block_testing: None,
             xref_fade: 50,
             text_find: String::new(),
@@ -652,6 +668,39 @@ impl Ribbon {
     /// Change the user's panels and rebuild their tab.
     pub fn set_custom_panels(&mut self, panels: Vec<CustomPanel>) {
         self.layout.custom_panels = panels;
+        self.refresh_user_tab();
+    }
+
+    /// Whether a panel of the user's has `command`.
+    pub fn my_tools_has(&self, command: &str) -> bool {
+        let command = command.trim();
+        self.layout
+            .custom_panels
+            .iter()
+            .any(|panel| panel.commands.iter().any(|c| c.trim().eq_ignore_ascii_case(command)))
+    }
+
+    /// Take `command` off the user's panels, or add it to the last one (a
+    /// first panel is made for it).
+    pub fn my_tools_toggle(&mut self, command: &str) {
+        if self.my_tools_has(command) {
+            let command = command.trim();
+            for panel in &mut self.layout.custom_panels {
+                panel
+                    .commands
+                    .retain(|c| !c.trim().eq_ignore_ascii_case(command));
+            }
+        } else {
+            if self.layout.custom_panels.is_empty() {
+                self.layout.custom_panels.push(CustomPanel {
+                    title: crate::tr!("ribbon-customize", "default-title", n = 1),
+                    commands: Vec::new(),
+                });
+            }
+            if let Some(panel) = self.layout.custom_panels.last_mut() {
+                panel.commands.push(command.trim().to_string());
+            }
+        }
         self.refresh_user_tab();
     }
 
@@ -824,6 +873,38 @@ impl Ribbon {
         }
     }
 
+    /// Show the Text Editor tab while a multiline text is edited, and return
+    /// to the previous tab when the editor closes.
+    pub fn set_text_editor_context(&mut self, editing: bool) {
+        let Some(index) = self
+            .modules
+            .iter()
+            .position(|module| module.id() == "text_editor")
+        else {
+            return;
+        };
+        match (editing, self.text_editor_open) {
+            (true, None) => {
+                self.text_editor_open = Some(self.active);
+                self.active = index;
+            }
+            (false, Some(previous)) => {
+                self.text_editor_open = None;
+                if self.active == index {
+                    self.active = previous.min(self.modules.len().saturating_sub(1));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the Text Editor tab is on show (the in-place editor then
+    /// leaves out its own toolbar, MTEXTTOOLBAR 2).
+    pub fn text_editor_tab_shown(&self) -> bool {
+        self.text_editor_open.is_some()
+            && self.modules.get(self.active).is_some_and(|m| m.id() == "text_editor")
+    }
+
     /// The id of the tab shown now, and whether the tab `id` is in the bar.
     #[cfg(test)]
     pub(crate) fn tab_state(&self, id: &str) -> (&'static str, bool) {
@@ -835,6 +916,7 @@ impl Ribbon {
     fn contextual_off(&self, id: &str) -> bool {
         (id == "block_editor" && self.block_editing.is_none())
             || (id == "table_cell" && self.table_cell_open.is_none())
+            || (id == "text_editor" && self.text_editor_open.is_none())
     }
 
     pub fn set_block_testing(&mut self, testing: bool) {
@@ -1284,6 +1366,7 @@ impl Ribbon {
                             module.title(),
                         ))
                         .size(TAB_TEXT_SIZE)
+                        .line_height(crate::ui::style::text::large_line())
                         .wrapping(iced::widget::text::Wrapping::None),
                     )
                     .center_y(Fill)
@@ -1609,7 +1692,7 @@ impl Ribbon {
                 container(
                     iced::widget::Space::new()
                         .width(width)
-                        .height(CONTEXTUAL_LINE),
+                        .height(tab_outline_w()),
                 )
                 .style(|theme: &Theme| container::Style {
                     background: Some(Background::Color(chrome::accent(theme))),
@@ -1619,9 +1702,9 @@ impl Ribbon {
             let line: Element<'_, Message> =
                 match crate::ui::wrap_bar::recent_bounds(CONTEXTUAL_TAB_ID) {
                     Some(tab) => row![
-                        line(Length::Fixed((tab.x + TAB_OUTLINE).max(0.0))),
+                        line(Length::Fixed((tab.x + tab_outline_w()).max(0.0))),
                         iced::widget::Space::new()
-                            .width(Length::Fixed((tab.width - 2.0 * TAB_OUTLINE).max(0.0))),
+                            .width(Length::Fixed((tab.width - 2.0 * tab_outline_w()).max(0.0))),
                         line(Fill),
                     ]
                     .into(),
@@ -1702,9 +1785,9 @@ impl Ribbon {
                     } else {
                         Message::RedoMany(step)
                     };
-                    let btn = button(text(label.clone()).size(11))
+                    let btn = button(text(label.clone()).size(ui_text::UI))
                         .on_press(msg.clone())
-                        .style(popup_row_style)
+                        .style(crate::ui::kit::dropdown_row_style)
                         .width(Fill)
                         .padding([5, 10]);
                     DropdownRow::item(btn, label.clone(), msg)
@@ -1715,7 +1798,7 @@ impl Ribbon {
                 .selected(Some(0))
                 .on_escape(Message::CloseRibbonDropdown);
             let panel = container(list)
-                .style(popup_panel_style)
+                .style(crate::ui::kit::menu::frame_style)
                 .width(Length::Fixed(170.0));
 
             let (align_right, h_pad, top) = self.dd_anchor(open_id, 170.0, win.0);
@@ -1900,13 +1983,13 @@ impl Ribbon {
                 row![
                     crate::ui::icons::themed_check_cell(on),
                     swatch,
-                    text(label.clone()).size(11)
+                    text(label.clone()).size(ui_text::UI)
                 ]
                 .spacing(6)
                 .align_y(iced::Center),
             )
             .on_press(msg.clone())
-            .style(popup_row_style)
+            .style(crate::ui::kit::dropdown_row_style)
             .width(Fill)
             .padding([3, 8])
             .into();
@@ -1933,7 +2016,7 @@ impl Ribbon {
                 .selected(initial_selected)
                 .on_escape(Message::CloseRibbonDropdown);
         let panel = container(list)
-            .style(popup_panel_style)
+            .style(crate::ui::kit::menu::frame_style)
             .padding(2)
             .width(Length::Fixed(W));
         let (align_right, h_pad, top) = self.dd_anchor(id, W, win.0);
@@ -1954,7 +2037,7 @@ impl Ribbon {
         let icon_btn = |bytes: &'static [u8], msg: Message| -> Element<'_, Message> {
             button(crate::ui::icons::tool(bytes, SMALL_ICON))
                 .on_press(msg)
-                .style(popup_row_style)
+                .style(crate::ui::kit::dropdown_row_style)
                 .padding([2, 4])
                 .into()
         };
@@ -1993,7 +2076,7 @@ impl Ribbon {
                     "LAYER_COLOR:{id}:{}",
                     info.name
                 )))
-                .style(popup_row_style)
+                .style(crate::ui::kit::dropdown_row_style)
                 .padding([2, 4]);
 
             let vis = icon_btn(
@@ -2019,14 +2102,14 @@ impl Ribbon {
             // the displayed one (the selection's layer).
             let checkmark: Element<'_, Message> =
                 crate::ui::icons::themed_check_cell(info.name == self.current_layer);
-            let label = text(&info.name).size(11);
+            let label = text(&info.name).size(ui_text::UI);
 
             // The label area selects the layer as active; the
             // icon buttons above handle their own toggles.
             let select_msg = Message::RibbonLayerChanged(name.clone());
             let select = button(label)
                 .on_press(select_msg.clone())
-                .style(popup_row_style)
+                .style(crate::ui::kit::dropdown_row_style)
                 .width(Fill)
                 .padding([4, 4]);
 
@@ -2055,7 +2138,7 @@ impl Ribbon {
         let search = iced::widget::text_input(t!("Search layers…").as_ref(), &self.layer_filter)
             .id(iced::widget::Id::new(widgets::LAYER_SEARCH_ID))
             .on_input(Message::RibbonLayerFilterChanged)
-            .size(11)
+            .size(ui_text::UI)
             .padding([4, 6]);
         let list = DropdownList::with_options(rows, Length::Fixed(list_h), Length::Fill, 0.0, 0.0)
             .selected(initial_selected)
@@ -2064,21 +2147,21 @@ impl Ribbon {
         let state_manager = button(
             row![
                 crate::ui::icons::themed_arrow_right(9.0),
-                text(t!("Layer State Manager…")).size(11),
+                text(t!("Layer State Manager…")).size(ui_text::UI),
             ]
             .spacing(7)
             .align_y(iced::Center),
         )
         .on_press(Message::LayerStateManagerOpen)
-        .style(popup_row_style)
+        .style(crate::ui::kit::dropdown_row_style)
         .width(Fill)
         .padding([6, 10]);
         // Saved layer states restore with one click, as the manager's
         // Restore does.
         let states = column(self.layer_states.iter().map(|name| {
-            button(text(name).size(11))
+            button(text(name).size(ui_text::UI))
                 .on_press(Message::RibbonLayerStateRestore(name.clone()))
-                .style(popup_row_style)
+                .style(crate::ui::kit::dropdown_row_style)
                 .width(Fill)
                 .padding([4, 26])
                 .into()
@@ -2102,7 +2185,7 @@ impl Ribbon {
             ]
             .spacing(2),
         )
-        .style(popup_panel_style)
+        .style(crate::ui::kit::menu::frame_style)
         .width(Length::Fixed(300.0));
 
         let (align_right, h_pad, top) = self.dd_anchor(id, 300.0, win.0);
@@ -2194,12 +2277,12 @@ impl Ribbon {
                 };
                 let checkmark: Element<Message> = crate::ui::icons::themed_check_cell(is_sel);
                 let btn = button(
-                    row![checkmark, text(name.clone()).size(11),]
+                    row![checkmark, text(name.clone()).size(ui_text::UI),]
                         .spacing(4)
                         .align_y(iced::Center),
                 )
                 .on_press(msg.clone())
-                .style(popup_row_style)
+                .style(crate::ui::kit::dropdown_row_style)
                 .width(Fill)
                 .padding([4, 10]);
                 DropdownRow::item(btn, name.clone(), msg)
@@ -2210,9 +2293,9 @@ impl Ribbon {
             let label = t!("Manage…").into_owned();
             let msg = Message::Command(mgr.to_string());
             rows.push(DropdownRow::item(
-                button(text(label.clone()).size(11))
+                button(text(label.clone()).size(ui_text::UI))
                     .on_press(msg.clone())
-                    .style(popup_row_style)
+                    .style(crate::ui::kit::dropdown_row_style)
                     .width(Fill)
                     .padding([4, 10]),
                 label,
@@ -2224,7 +2307,7 @@ impl Ribbon {
             .selected(initial_selected)
             .on_escape(Message::CloseRibbonDropdown);
         let panel = container(list)
-            .style(popup_panel_style)
+            .style(crate::ui::kit::menu::frame_style)
             .width(Length::Fixed(LARGE_W * 2.3));
 
         let (align_right, h_pad, top) = self.dd_anchor(anchor, LARGE_W * 2.3, win.0);
@@ -2288,7 +2371,9 @@ impl Ribbon {
                 }
                 let check: Element<'_, Message> = crate::ui::icons::themed_check_cell(is_cur);
                 let disp = linetype_display_name(&lt.name);
-                let name_col = text(disp.clone()).size(11).width(Length::Fixed(90.0));
+                let name_col = text(disp.clone())
+                    .size(ui_text::UI)
+                    .width(Length::Fixed(90.0));
                 let art_col = text(lt.art.clone()).size(9).style(muted_text_style);
                 let msg = Message::RibbonLinetypeChanged(lt.name);
                 let btn = button(
@@ -2297,7 +2382,7 @@ impl Ribbon {
                         .align_y(iced::Center),
                 )
                 .on_press(msg.clone())
-                .style(popup_row_style)
+                .style(crate::ui::kit::dropdown_row_style)
                 .width(Fill)
                 .padding([4, 6]);
                 DropdownRow::item(btn, disp, msg)
@@ -2309,7 +2394,7 @@ impl Ribbon {
                 .selected(initial_selected)
                 .on_escape(Message::CloseRibbonDropdown);
         let list = container(dd_list)
-            .style(popup_panel_style)
+            .style(crate::ui::kit::menu::frame_style)
             .width(Length::Fixed(220.0));
 
         let (align_right, h_pad, top) = self.dd_anchor(anchor, 220.0, win.0);
@@ -2337,12 +2422,12 @@ impl Ribbon {
                 let check: Element<'_, Message> = crate::ui::icons::themed_check_cell(is_cur);
                 let msg = Message::RibbonLineweightChanged(item.0);
                 let btn = button(
-                    row![check, text(label.clone()).size(11)]
+                    row![check, text(label.clone()).size(ui_text::UI)]
                         .spacing(5)
                         .align_y(iced::Center),
                 )
                 .on_press(msg.clone())
-                .style(popup_row_style)
+                .style(crate::ui::kit::dropdown_row_style)
                 .width(Fill)
                 .padding([4, 8]);
                 DropdownRow::item(btn, label, msg)
@@ -2353,7 +2438,7 @@ impl Ribbon {
             .selected(initial_selected)
             .on_escape(Message::CloseRibbonDropdown);
         let panel = container(list)
-            .style(popup_panel_style)
+            .style(crate::ui::kit::menu::frame_style)
             .width(Length::Fixed(140.0));
 
         let (align_right, h_pad, top) = self.dd_anchor(anchor, 140.0, win.0);
@@ -2395,7 +2480,12 @@ fn dropdown_list<'a>(
     let mut rows: Vec<DropdownRow<Message>> = Vec::with_capacity(items.len() + 1);
     if let Some(header) = &header {
         rows.push(DropdownRow::header(
-            container(text(header.clone()).size(10).style(muted_text_style)).padding([4, 10]),
+            container(
+                text(header.clone())
+                    .size(ui_text::UI_SMALL)
+                    .style(muted_text_style),
+            )
+            .padding([4, 10]),
         ));
     }
     let mut initial_selected: Option<usize> = None;
@@ -2403,7 +2493,13 @@ fn dropdown_list<'a>(
     for (cmd, label, item_icon) in items {
         let is_current = *cmd == last_cmd;
         let disabled = widgets::is_disabled_item(cmd);
-        let icon_el: Element<Message> = container(make_icon(*item_icon, LARGE_ICON))
+        // A setting the item switches shows a check mark while it is on.
+        let item_icon = if text_editor::lit(cmd) {
+            IconKind::Glyph("✓")
+        } else {
+            *item_icon
+        };
+        let icon_el: Element<Message> = container(make_icon(item_icon, LARGE_ICON))
             .width(Length::Fixed(LARGE_ICON))
             .into();
         let translated = t!(*label).into_owned();
@@ -2426,9 +2522,9 @@ fn dropdown_list<'a>(
         .on_press_maybe(msg.clone())
         .style(move |theme: &Theme, status| {
             if is_current && !matches!(status, button::Status::Hovered) {
-                popup_row_style(theme, button::Status::Hovered)
+                crate::ui::kit::dropdown_row_style(theme, button::Status::Hovered)
             } else {
-                popup_row_style(theme, status)
+                crate::ui::kit::dropdown_row_style(theme, status)
             }
         })
         .width(Fill)
@@ -2460,7 +2556,7 @@ fn dropdown_list<'a>(
         .selected(initial_selected)
         .on_escape(Message::CloseRibbonDropdown);
     let panel = container(list)
-        .style(popup_panel_style)
+        .style(crate::ui::kit::menu::frame_style)
         .width(Length::Fixed(panel_w));
     (panel.into(), panel_w)
 }
@@ -2555,6 +2651,11 @@ fn render_group<'a>(
         }
     }
     flush_small_col(&mut small_buf, &mut items_row);
+    // The Text Editor's Style and Formatting panels end with lists and boxes
+    // drawn from the open editor.
+    if let Some(trail) = text_editor::trail(key) {
+        items_row.push(trail);
+    }
 
     let tools_el = items_row.into_iter().fold(
         row![]
@@ -2694,7 +2795,9 @@ pub(super) fn collapsed_button<'a>(
         // Narrow: as wide as the title's longest word.
         face.into()
     } else {
-        automatic_large_button(localized_title, face.into())
+        // The title is drawn on one line, so the button is as wide as that
+        // line; measured as a wrapping label it overlapped its neighbour.
+        automatic_one_line_button(localized_title, face.into())
     };
     let face = mouse_area(face)
         .on_enter(Message::RibbonMinimize(minimize::MinimizeMsg::EnterOpener(
@@ -2718,7 +2821,7 @@ impl Default for Ribbon {
 #[cfg(test)]
 mod tests {
     use super::widgets::is_active_tool;
-    use super::{panel_measure_key, CollapseMode, Ribbon, RibbonLayout, StyleContext};
+    use super::{panel_measure_key_at, CollapseMode, Ribbon, RibbonLayout, StyleContext};
     use crate::modules::{IconKind, ModuleEvent, RibbonGroup, RibbonItem, ToolDef};
     use rustc_hash::FxHashMap;
 
@@ -2784,6 +2887,16 @@ mod tests {
     }
 
     fn measurement_key(tool_id: &'static str, selected_command: &'static str) -> u64 {
+        // Fixed generations: other tests switch the UI font and language
+        // while this one runs.
+        measurement_key_at((0, 0), tool_id, selected_command)
+    }
+
+    fn measurement_key_at(
+        generations: (u32, u64),
+        tool_id: &'static str,
+        selected_command: &'static str,
+    ) -> u64 {
         let groups = [RibbonGroup {
             title: "Test",
             tools: vec![RibbonItem::LargeTool(ToolDef {
@@ -2812,7 +2925,7 @@ mod tests {
         let groups: Vec<_> = groups.iter().collect();
         let mut last_cmd = FxHashMap::default();
         last_cmd.insert("TEST_DROPDOWN", selected_command);
-        panel_measure_key(&groups, &last_cmd, &style_ctx, None)
+        panel_measure_key_at(generations, &groups, &last_cmd, &style_ctx, None)
     }
 
     #[test]
@@ -2828,6 +2941,69 @@ mod tests {
         assert_ne!(
             measurement_key("TEST", "TEST"),
             measurement_key("TEST", "OTHER")
+        );
+    }
+
+    /// A collapsed panel draws its title on one line, so its button has to
+    /// be at least as wide as that line or the title runs over the next one.
+    #[test]
+    fn collapsed_panel_button_is_as_wide_as_its_one_line_title() {
+        use iced::advanced::{layout::Limits, widget::Tree};
+        let _one = crate::headless_ui_lock();
+        let renderer = iced_test::futures::futures::executor::block_on(
+            <iced::Renderer as iced_test::core::renderer::Headless>::new(
+                iced_test::core::renderer::Settings::default(),
+                std::env::var("ICED_TEST_BACKEND").ok().as_deref(),
+            ),
+        )
+        .expect("headless renderer");
+        let width = |mut element: iced::Element<'static, crate::app::Message>| {
+            let mut tree = Tree::new(element.as_widget());
+            element.as_widget_mut().diff(&mut tree);
+            element
+                .as_widget_mut()
+                .layout(
+                    &mut tree,
+                    &renderer,
+                    &Limits::new(
+                        iced::Size::ZERO,
+                        iced::Size::new(f32::INFINITY, f32::INFINITY),
+                    ),
+                )
+                .size()
+                .width
+        };
+        let title = "Linking & Extraction";
+        let line = width(
+            iced::widget::text(title)
+                .size(super::PANEL_TITLE_SIZE)
+                .wrapping(iced::advanced::text::Wrapping::None)
+                .into(),
+        );
+        let button = width(super::collapsed_button(
+            title, None, true, false, false, false,
+        ));
+        assert!(button >= line, "button {button} < title line {line}");
+    }
+
+    /// Panel widths are measured with translated labels, so switching the
+    /// language must not reuse the old measurements.
+    #[test]
+    fn panel_measure_fingerprint_changes_with_the_language() {
+        let generations = || {
+            (
+                crate::sys::ui_font::generation(),
+                crate::i18n::language_generation(),
+            )
+        };
+        let before = generations();
+        // Reloading English bumps the language generation like any switch,
+        // without changing the locale other tests see.
+        crate::i18n::set_language(crate::i18n::Language::EnUs)
+            .expect("English locale must be available");
+        assert_ne!(
+            measurement_key_at(before, "TEST", "TEST"),
+            measurement_key_at(generations(), "TEST", "TEST")
         );
     }
 

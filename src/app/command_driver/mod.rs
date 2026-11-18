@@ -113,7 +113,15 @@ impl OpenCADStudio {
     /// pick-first selector relaunching MOVE on the picked set works this way).
     /// Pure-selection commands (SELECTALL, QSELECT, …) run without an active
     /// command, so `was_active` is false and their selection is preserved.
-    pub(crate) fn apply_cmd_result(&mut self, mut result: CmdResult) -> Task<Message> {
+    pub(crate) fn apply_cmd_result(&mut self, result: CmdResult) -> Task<Message> {
+        let task = self.apply_cmd_result_outer(result);
+        if self.result_depth == 0 {
+            self.ask_annotation_scale_after_first_point();
+        }
+        task
+    }
+
+    fn apply_cmd_result_outer(&mut self, mut result: CmdResult) -> Task<Message> {
         let i = self.active_tab;
         // A constraint addition records the geometry its solve moved outside
         // the command's own list. Only the outermost result owns the record:
@@ -127,11 +135,7 @@ impl OpenCADStudio {
             .as_mut()
             .map(|c| c.take_pending_panel_updates())
             .unwrap_or_default();
-        for (panel_id, values) in panel_updates {
-            if let Some(panel) = self.plugin_panels.get_mut(&panel_id) {
-                panel.update_values(values);
-            }
-        }
+        self.apply_panel_or_dialog_updates(panel_updates);
         if let CmdResult::ReturnPoint(pt) = result {
             self.tabs[i].scene.clear_preview_wire();
             if let Some(mut suspended) = self.tabs[i].suspended_cmd.take() {
@@ -247,6 +251,8 @@ impl OpenCADStudio {
                 | CmdResult::SliceSurfaceEntities { .. }
                 // An array arrow keeps the array selected for the next arrow.
                 | CmdResult::EditAssocArray { .. }
+                // A parameter grip keeps its references selected, as other grips do.
+                | CmdResult::EvaluateBlockParameter { insert: Some(_), .. }
         );
         self.result_depth += 1;
         let task = self.apply_cmd_result_inner(result);
@@ -800,12 +806,6 @@ impl OpenCADStudio {
             result @ CmdResult::PlaceBlockSingleParameter { .. } => {
                 return self.handle_place_block_single_parameter(result);
             }
-            CmdResult::StartBlockLookupAction {
-                document,
-                definition,
-            } => {
-                return self.start_block_lookup_action(document, definition);
-            }
             CmdResult::OpenBlockLookupTable {
                 document,
                 definition,
@@ -878,8 +878,12 @@ impl OpenCADStudio {
                     return task;
                 }
             }
-            CmdResult::AssocArray { handles, spec } => {
-                self.handle_assoc_array(handles, spec);
+            CmdResult::AssocArray {
+                handles,
+                spec,
+                base_point,
+            } => {
+                self.handle_assoc_array(handles, spec, base_point);
             }
             CmdResult::ReplaceMany(replacements, additions) => {
                 if let Some(task) = self.handle_replace_many(replacements, additions) {
@@ -929,12 +933,17 @@ impl OpenCADStudio {
                 self.attach_point_cloud(i, label, placement);
                 self.restore_pre_cmd_tangent();
             }
-            CmdResult::AttachPdfPages { kind, path, pages } => {
+            CmdResult::AttachPdfPages {
+                kind,
+                path,
+                pages,
+                auto_place,
+            } => {
                 let label = self.history_label_from_active_cmd(i, "PDFATTACH");
                 self.tabs[i].scene.clear_preview_wire();
                 self.tabs[i].active_cmd = None;
                 self.tabs[i].snap_result = None;
-                self.attach_pdf_pages(i, label, kind, &path, pages);
+                self.attach_pdf_pages(i, label, kind, &path, pages, auto_place);
                 self.restore_pre_cmd_tangent();
             }
             CmdResult::PdfImport(request) => {
@@ -1201,6 +1210,20 @@ impl OpenCADStudio {
             CmdResult::PasteClipboard { base_pt } => {
                 self.handle_paste_clipboard(base_pt);
             }
+            CmdResult::PlaceLinkedTable(link) => {
+                self.tabs[i].active_cmd = None;
+                self.tabs[i].snap_result = None;
+                self.tabs[i].scene.clear_preview_wire();
+                self.restore_pre_cmd_tangent();
+                self.place_linked_table(link);
+            }
+            CmdResult::PlacePastedImage { image, embedded } => {
+                self.tabs[i].active_cmd = None;
+                self.tabs[i].snap_result = None;
+                self.tabs[i].scene.clear_preview_wire();
+                self.restore_pre_cmd_tangent();
+                dispatched = self.place_pasted_image(image, embedded);
+            }
             CmdResult::CreateGroup { handles, name } => {
                 if let Some(task) = self.handle_create_group(handles, name) {
                     return task;
@@ -1211,6 +1234,15 @@ impl OpenCADStudio {
                     return task;
                 }
             }
+            CmdResult::VpLayerOverride {
+                vp_handle,
+                layer,
+                channel,
+                value,
+            } => {
+                self.handle_vp_layer_override(vp_handle, &layer, channel, &value);
+            }
+
             CmdResult::VpLayerUpdate {
                 vp_handle,
                 freeze,
@@ -1384,6 +1416,10 @@ impl OpenCADStudio {
                 distance,
             } => return self.handle_solid_shell(handle, actions, distance),
 
+            CmdResult::SolidEdit(request) => return self.handle_solid_edit(*request),
+
+            CmdResult::ExtractEdges(handles) => return self.handle_extract_edges(handles),
+
             CmdResult::SolidSubtract {
                 bases,
                 cutters,
@@ -1464,7 +1500,13 @@ impl OpenCADStudio {
             self.focus_cmd_input()
         };
         crate::ui::ribbon::keytip_note_command_finished();
-        Task::batch([dispatched, focus])
+        // MULTIPLE: the command ended without Escape, so it starts again.
+        let tab = &self.tabs[self.active_tab];
+        let again = match (&tab.active_cmd, &tab.multiple_cmd) {
+            (None, Some(cmd)) => Task::done(Message::Command(cmd.clone())),
+            _ => Task::none(),
+        };
+        Task::batch([dispatched, focus, again])
     }
 
     // --- C2a handlers: flow / lifecycle (thin-router targets, bodies moved verbatim) ---
@@ -1484,10 +1526,47 @@ impl OpenCADStudio {
             .as_ref()
             .and_then(|c| c.attedit_pending_handle());
         if let Some(ins_handle) = attedit_handle {
+            let mode = self.tabs[i]
+                .active_cmd
+                .as_ref()
+                .and_then(|c| c.attedit_mode());
+            if let Some((kind, current)) = mode {
+                // Back to the window's block (Enter / Esc at Select block),
+                // or a pick the prompt refuses: say why and ask again.
+                let back = current == Some(ins_handle);
+                let refusal = (!back)
+                    .then(|| self.attedit_refusal(i, ins_handle, kind, current.is_some()))
+                    .flatten();
+                if let Some(msg) = refusal {
+                    if !msg.is_empty() {
+                        self.command_line.push_output(crate::t!(msg).as_ref());
+                    }
+                    self.start_attedit_pick(kind, current);
+                    return Some(Task::none());
+                }
+                self.tabs[i].active_cmd = None;
+                self.command_line.set_step_options(Vec::new());
+                match kind {
+                    crate::modules::draw::modify::attedit::AtteditKind::Enhanced => {
+                        self.open_attribute_editor(ins_handle)
+                    }
+                    crate::modules::draw::modify::attedit::AtteditKind::Classic => {
+                        self.open_attribute_value_form(ins_handle)
+                    }
+                }
+                return Some(Task::none());
+            }
             self.tabs[i].active_cmd = None;
             self.command_line.set_step_options(Vec::new());
             self.open_attribute_editor(ins_handle);
             return Some(Task::none());
+        }
+        let heading = self.tabs[i]
+            .active_cmd
+            .as_ref()
+            .and_then(|c| c.prompt_heading());
+        if let Some(h) = heading.filter(|_| !quiet) {
+            self.command_line.push_info(&h);
         }
         let prompt = self.tabs[i].active_cmd.as_ref().map(|c| c.prompt());
         if let Some(p) = prompt.filter(|_| !quiet) {
@@ -1581,6 +1660,7 @@ impl OpenCADStudio {
     fn handle_cancel(&mut self, cancel: CmdResult) {
         crate::ui::ribbon::keytip_note_command_finished();
         let i = self.active_tab;
+        self.tabs[i].multiple_cmd = None;
         if self.tabs[i].pending_parameter_set_follow_up.is_some()
             || self.tabs[i].pending_xy_box_set.is_some()
             || self.tabs[i].pending_action_pair.is_some()
@@ -2052,6 +2132,8 @@ impl OpenCADStudio {
         let count = self.tabs[i].scene.delete_groups_containing(&handles);
         self.tabs[i].dirty = true;
         self.commit_group_undo(i, undo);
+        // Grips picked before UNGROUP still show the dissolved group's box.
+        self.refresh_selected_grips();
         if count > 0 {
             self.command_line
                 .push_info(crate::tf!("{} group(s) dissolved.", count).as_ref());
@@ -2306,6 +2388,24 @@ fn entity_at_typed_point(
                         .max(0.0);
                     dx.hypot(dy)
                 }
+                // An insert answers by the box of its expanded definition, the
+                // way a click on its box picks it.
+                None if matches!(entity, document::EntityType::Insert(_)) => {
+                    let document::EntityType::Insert(insert) = entity else {
+                        continue;
+                    };
+                    let Some(world) = crate::app::helpers::insert_world_bounds(document, insert)
+                    else {
+                        continue;
+                    };
+                    let dx = (world.min.x - point.x)
+                        .max(point.x - world.max.x)
+                        .max(0.0);
+                    let dy = (world.min.y - point.y)
+                        .max(point.y - world.max.y)
+                        .max(0.0);
+                    dx.hypot(dy)
+                }
                 None => continue,
             };
         if nearest.is_none_or(|(best, _)| distance < best) {
@@ -2421,7 +2521,7 @@ fn apply_mleader_align(
                 .filter_map(|&h| leader(scene, h).map(|ml| (h, mleader_base(&ml))))
                 .map(|(h, base)| ((base - a).dot(span), h, base))
                 .collect();
-            order.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+            order.sort_by(|x, y| x.0.total_cmp(&y.0));
             let last = order.len().saturating_sub(1).max(1) as f64;
             for (k, (_, h, base)) in order.into_iter().enumerate() {
                 let target = a + span * (k as f64 / last);
@@ -2486,7 +2586,7 @@ fn apply_mleader_align(
                     moves.push((h, origin + dir * t - base));
                 }
             } else {
-                along.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+                along.sort_by(|x, y| x.0.total_cmp(&y.0));
                 let reference_extent = mleader_extent_along(&reference, dir);
                 // Ahead of the reference, then behind it, each content one
                 // spacing clear of the one before.

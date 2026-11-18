@@ -31,6 +31,19 @@ use crate::ipc::transport::{recv, send};
 use crate::ipc::v4::client::{RunnerFrame, V4Client};
 use crate::ribbon::owned::{OwnedEntityClasses, OwnedPluginManifest, OwnedRibbonGroup};
 
+/// Bounds ONE notification-drain pass in `run_v4` (P1-20): callbacks run
+/// inline on the runner's read loop, so a chain of slow panel actions used to
+/// delay host requests for the whole queue length. The queue itself stays
+/// count-bounded; the remainder waits for the next pass.
+const DRAIN_WALL_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Maximum interactive commands a command-less `PanelAction` fans out to
+/// (P1-20): the whole registry was enumerated and each target received a
+/// full clone of the event and value maps inline. Beyond the cap the
+/// remainder is dropped with a loud notice — a plugin that needs broadcast
+/// semantics for its panel actions registers its owning command id.
+const MAX_PANEL_ACTION_TARGETS: usize = 16;
+
 /// Entry point for the plugin runner child process.
 ///
 /// Connects back to the host on `socket_name`, loads the cdylib at
@@ -146,9 +159,121 @@ fn run_v4(
     loop {
         // Drain any host notifications and dispatch them to the plugin's
         // state-only callback. Panics are caught so a bad callback does not
-        // tear down the connection.
-        while let Some((command_id, notification)) = client.try_recv_notification() {
+        // tear down the connection. One drain pass is bounded in wall time
+        // (P1-20): an on_dialog_action / on_notification callback that loops
+        // or stalls cannot monopolize the read loop and starve host requests;
+        // the rest of the queue waits for the next pass (the queue itself is
+        // count-bounded by the transport layer).
+        let drain_deadline = std::time::Instant::now() + DRAIN_WALL_BUDGET;
+        // Bounds BEFORE popping: the wall budget is what limits how much new
+        // work this pass takes on. Evaluating it only after `try_recv` had popped
+        // an item used to DROP that item without dispatching whenever a
+        // preceding callback had already run the pass over budget — a silent
+        // notification loss that the 2026-11-14 firetest diag round measured
+        // at ~16 lost SelectionChangedV4 in one run.
+        while std::time::Instant::now() < drain_deadline {
+            let Some((command_id, notification)) = client.try_recv_notification() else {
+                break;
+            };
             if notification_api_version(&notification) > api_version {
+                continue;
+            }
+            if let HostNotification::PanelAction {
+                panel_id,
+                control_id,
+                action,
+                value,
+            } = &notification
+            {
+                let mut updates_to_send: Vec<(
+                    String,
+                    std::collections::HashMap<String, crate::dialog::DialogValue>,
+                )> = Vec::new();
+                if api_version >= 17 {
+                    let mut registry = interactive.borrow_mut();
+                    let mut target_ids: Vec<u64> = if let Some(cid) = command_id {
+                        vec![cid]
+                    } else {
+                        registry.keys().copied().collect()
+                    };
+                    if target_ids.len() > MAX_PANEL_ACTION_TARGETS {
+                        eprintln!(
+                            "[runner] panel action fan-out to {} interactive commands exceeds \
+                             the {MAX_PANEL_ACTION_TARGETS} budget; the remainder is dropped",
+                            target_ids.len()
+                        );
+                        target_ids.truncate(MAX_PANEL_ACTION_TARGETS);
+                    }
+                    let (event_val, current_vals) = match value {
+                        Some(crate::dialog::DialogValue::Fields(map)) => {
+                            let mut map = map.clone();
+                            let ev = map
+                                .remove("__event_value__")
+                                .or_else(|| map.get(control_id).cloned());
+                            (ev, map)
+                        }
+                        other => (other.clone(), std::collections::HashMap::new()),
+                    };
+                    for cid in target_ids {
+                        if let Some(cmd) = registry.get_mut(&cid) {
+                            let event = crate::dialog::DialogEvent {
+                                control_id: control_id.clone(),
+                                action: action.clone(),
+                                value: event_val.clone(),
+                                current_values: current_vals.clone(),
+                            };
+                            if let Ok(crate::dialog::DialogActionResponse::UpdateValues(vals)) =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    cmd.on_dialog_action(event)
+                                }))
+                            {
+                                updates_to_send.push((panel_id.clone(), vals));
+                            }
+                        }
+                    }
+                }
+                let panel_id_owned = panel_id.clone();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    plugin.on_notification(command_id, notification)
+                }));
+                if api_version >= 7 {
+                    let mut registry = interactive.borrow_mut();
+                    let mut target_ids: Vec<u64> = if let Some(cid) = command_id {
+                        vec![cid]
+                    } else {
+                        registry.keys().copied().collect()
+                    };
+                    if target_ids.len() > MAX_PANEL_ACTION_TARGETS {
+                        eprintln!(
+                            "[runner] panel update fan-out to {} interactive commands exceeds \
+                             the {MAX_PANEL_ACTION_TARGETS} budget; the remainder is dropped",
+                            target_ids.len()
+                        );
+                        target_ids.truncate(MAX_PANEL_ACTION_TARGETS);
+                    }
+                    for cid in target_ids {
+                        if let Some(cmd) = registry.get_mut(&cid) {
+                            if let Ok(pending) =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    cmd.take_pending_panel_updates()
+                                }))
+                            {
+                                updates_to_send.extend(pending);
+                            }
+                        }
+                    }
+                }
+                if !updates_to_send.is_empty() {
+                    let mut proxy = client.plugin_host_api(0, interactive.clone());
+                    for (target_id, vals) in updates_to_send {
+                        let id_to_use = if target_id.is_empty() {
+                            panel_id_owned.as_str()
+                        } else {
+                            target_id.as_str()
+                        };
+                        let _ = crate::host::HostApi::update_panel(&mut proxy, id_to_use, vals);
+                    }
+                }
                 continue;
             }
             // API v15: a quad panel pick routes to the dedicated callback —
@@ -226,6 +351,7 @@ fn notification_api_version(notification: &crate::host::HostNotification) -> u32
     use crate::host::HostNotification as N;
     match notification {
         N::QuadAction { .. } => 15,
+        N::SelectionChangedDigest { .. } => 22,
         N::DocumentChangedRegions { .. } => 13,
         N::DocumentOpened { .. } => 9,
         N::CommandStateChanged { .. } | N::DrawingChanged { .. } => 7,
@@ -234,6 +360,54 @@ fn notification_api_version(notification: &crate::host::HostNotification) -> u32
         | N::SelectionChangedV4 { .. } => 4,
         _ => 0,
     }
+}
+
+/// `on_dialog_action` of the interactive command `command_id`; `None` when the
+/// command is gone or panics.
+fn run_dialog_action(
+    interactive: &InteractiveRegistry,
+    command_id: u64,
+    event: crate::dialog::DialogEvent,
+) -> crate::dialog::DialogActionResponse {
+    let mut registry = interactive.borrow_mut();
+    registry
+        .get_mut(&command_id)
+        .and_then(|cmd| {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cmd.on_dialog_action(event)))
+                .ok()
+        })
+        .unwrap_or(crate::dialog::DialogActionResponse::None)
+}
+
+/// `on_undo_step` of the interactive command `command_id` (API v24): `None`
+/// when the plugin predates the slot, the command is gone, declines, or
+/// panics. A step that ends the command releases it, as for an input event.
+fn run_undo_step(
+    interactive: &InteractiveRegistry,
+    command_id: u64,
+    api_version: u32,
+) -> Option<Box<CommandStep>> {
+    // A cdylib built against API v23 or older has no slot for this method.
+    if api_version < 24 {
+        return None;
+    }
+    let step = {
+        let mut registry = interactive.borrow_mut();
+        let cmd = registry.get_mut(&command_id)?;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cmd.on_undo_step()))
+            .ok()
+            .flatten()?
+    };
+    if matches!(
+        step,
+        CommandStep::Done
+            | CommandStep::Cancel
+            | CommandStep::CommitAndEnd(_)
+            | CommandStep::CommitManyAndEnd(_)
+    ) {
+        interactive.borrow_mut().remove(&command_id);
+    }
+    Some(Box::new(step))
 }
 
 fn handle_host_request(
@@ -428,6 +602,15 @@ fn handle_host_request(
                 })
             };
             HostResponse::ModalDialog(result)
+        }
+        HostRequest::DialogAction { command_id, event } => {
+            HostResponse::DialogAction(run_dialog_action(interactive, command_id, event))
+        }
+        // The V3 path serves plugins far older than v24.
+        HostRequest::UndoStep { .. } => HostResponse::UndoStep(None),
+        HostRequest::ListTools => HostResponse::Tools(Vec::new()),
+        HostRequest::CallTool { .. } => {
+            HostResponse::Error("AI tools require the V4 protocol".to_string())
         }
         HostRequest::ExecuteCode { .. } => {
             HostResponse::Error("ExecuteCode requires V4 protocol".to_string())
@@ -678,6 +861,44 @@ fn handle_host_request_v4(
             };
             Some(HostResponse::ModalDialog(result))
         }
+        HostRequest::DialogAction { command_id, event } => Some(HostResponse::DialogAction(
+            run_dialog_action(interactive, command_id, event),
+        )),
+        HostRequest::UndoStep { command_id } => Some(HostResponse::UndoStep(run_undo_step(
+            interactive,
+            command_id,
+            api_version,
+        ))),
+        // API v25 gate: an older cdylib's vtable has neither slot.
+        HostRequest::ListTools => {
+            if api_version < 25 {
+                return Some(HostResponse::Tools(Vec::new()));
+            }
+            Some(
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plugin.tools())) {
+                    Ok(tools) => HostResponse::Tools(tools),
+                    Err(_) => HostResponse::Error("plugin tools() panicked".to_string()),
+                },
+            )
+        }
+        HostRequest::CallTool {
+            tab_index,
+            name,
+            arguments,
+        } => {
+            if api_version < 25 {
+                return Some(HostResponse::ToolResult(Err(
+                    "the plugin predates AI tools (API v25)".to_string(),
+                )));
+            }
+            let mut proxy = client.plugin_host_api(tab_index, interactive.clone());
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                plugin.call_tool(&mut proxy, &name, &arguments)
+            }));
+            Some(HostResponse::ToolResult(result.unwrap_or_else(|_| {
+                Err(format!("plugin tool '{name}' panicked"))
+            })))
+        }
         HostRequest::ExecuteCode {
             command_id,
             source,
@@ -906,6 +1127,232 @@ mod tests {
             }
             other => panic!("expected unsupported error, got {other:?}"),
         }
+        drop(host_stream);
+    }
+
+    /// A command that replaces its dialog on a button and remembers the event.
+    struct DialogActionCommand {
+        seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    }
+
+    impl InteractiveCommand for DialogActionCommand {
+        fn prompt(&self) -> String {
+            String::new()
+        }
+        fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+            CommandStep::NeedPoint
+        }
+        fn on_dialog_action(
+            &mut self,
+            event: crate::dialog::DialogEvent,
+        ) -> crate::dialog::DialogActionResponse {
+            self.seen
+                .lock()
+                .expect("seen")
+                .push(event.control_id.clone());
+            if event.control_id == "next" {
+                crate::dialog::DialogActionResponse::ReplaceDialog(Box::new(
+                    crate::dialog::DialogDef::new("Page 2"),
+                ))
+            } else {
+                crate::dialog::DialogActionResponse::None
+            }
+        }
+    }
+
+    #[test]
+    fn dialog_action_reaches_the_command_and_returns_its_answer() {
+        let (host_stream, runner_stream) = connect_pair();
+        let client = V4Client::from_stream_for_test(runner_stream);
+        let interactive: InteractiveRegistry = Rc::new(RefCell::new(HashMap::new()));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        interactive.borrow_mut().insert(
+            7,
+            Box::new(DialogActionCommand { seen: seen.clone() }) as Box<dyn InteractiveCommand>,
+        );
+        let mut plugin = UnsupportedReplPlugin;
+        let event = |id: &str| crate::dialog::DialogEvent {
+            control_id: id.to_string(),
+            action: "click".to_string(),
+            value: None,
+            current_values: HashMap::new(),
+        };
+        let req = HostRequest::DialogAction {
+            command_id: 7,
+            event: event("next"),
+        };
+        match handle_host_request_v4(&mut plugin, &interactive, &client, 1, 19, req) {
+            Some(HostResponse::DialogAction(
+                crate::dialog::DialogActionResponse::ReplaceDialog(dialog),
+            )) => assert_eq!(dialog.title, "Page 2"),
+            other => panic!("expected the replaced dialog, got {other:?}"),
+        }
+        // An unknown command answers None instead of failing.
+        let req = HostRequest::DialogAction {
+            command_id: 8,
+            event: event("next"),
+        };
+        assert!(matches!(
+            handle_host_request_v4(&mut plugin, &interactive, &client, 2, 19, req),
+            Some(HostResponse::DialogAction(
+                crate::dialog::DialogActionResponse::None
+            ))
+        ));
+        assert_eq!(*seen.lock().expect("seen"), ["next"]);
+        drop(host_stream);
+    }
+
+    /// A command that collects points and drops the last one on Ctrl+Z.
+    struct CollectPoints {
+        points: Vec<[f64; 3]>,
+        undo_calls: std::sync::Arc<AtomicU64>,
+    }
+
+    impl InteractiveCommand for CollectPoints {
+        fn prompt(&self) -> String {
+            format!("Point {}", self.points.len() + 1)
+        }
+        fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
+            self.points.push(pt);
+            CommandStep::NeedPoint
+        }
+        fn on_undo_step(&mut self) -> Option<CommandStep> {
+            self.undo_calls.fetch_add(1, Ordering::SeqCst);
+            self.points.pop().map(|_| CommandStep::NeedPoint)
+        }
+    }
+
+    /// A command whose step back ends it.
+    struct UndoEnds;
+
+    impl InteractiveCommand for UndoEnds {
+        fn prompt(&self) -> String {
+            String::new()
+        }
+        fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+            CommandStep::NeedPoint
+        }
+        fn on_undo_step(&mut self) -> Option<CommandStep> {
+            Some(CommandStep::Cancel)
+        }
+    }
+
+    fn registry_with_two_points(undo_calls: &std::sync::Arc<AtomicU64>) -> InteractiveRegistry {
+        let interactive: InteractiveRegistry = Rc::new(RefCell::new(HashMap::new()));
+        interactive.borrow_mut().insert(
+            7,
+            Box::new(CollectPoints {
+                points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                undo_calls: undo_calls.clone(),
+            }) as Box<dyn InteractiveCommand>,
+        );
+        interactive
+    }
+
+    fn prompt_of(
+        plugin: &mut dyn BuiltinPlugin,
+        interactive: &InteractiveRegistry,
+        client: &V4Client,
+    ) -> String {
+        match handle_host_request_v4(
+            plugin,
+            interactive,
+            client,
+            50,
+            24,
+            HostRequest::GetPrompt { command_id: 7 },
+        ) {
+            Some(HostResponse::Text(prompt)) => prompt,
+            other => panic!("expected the prompt, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn undo_step_reaches_a_v24_command_and_returns_its_step() {
+        let (host_stream, runner_stream) = connect_pair();
+        let client = V4Client::from_stream_for_test(runner_stream);
+        let undo_calls = std::sync::Arc::new(AtomicU64::new(0));
+        let interactive = registry_with_two_points(&undo_calls);
+        let mut plugin = UnsupportedReplPlugin;
+        let undo = |plugin: &mut UnsupportedReplPlugin, command_id: u64| {
+            handle_host_request_v4(
+                plugin,
+                &interactive,
+                &client,
+                1,
+                24,
+                HostRequest::UndoStep { command_id },
+            )
+        };
+        assert!(matches!(
+            undo(&mut plugin, 7),
+            Some(HostResponse::UndoStep(Some(ref step))) if matches!(**step, CommandStep::NeedPoint)
+        ));
+        assert_eq!(prompt_of(&mut plugin, &interactive, &client), "Point 2");
+        assert!(matches!(
+            undo(&mut plugin, 7),
+            Some(HostResponse::UndoStep(Some(_)))
+        ));
+        // Nothing left to drop: the command declines and stays registered.
+        assert!(matches!(
+            undo(&mut plugin, 7),
+            Some(HostResponse::UndoStep(None))
+        ));
+        assert!(interactive.borrow().contains_key(&7));
+        // An unknown command answers None instead of failing.
+        assert!(matches!(
+            undo(&mut plugin, 8),
+            Some(HostResponse::UndoStep(None))
+        ));
+        assert_eq!(undo_calls.load(Ordering::SeqCst), 3);
+        drop(host_stream);
+    }
+
+    #[test]
+    fn undo_step_that_ends_the_command_releases_it() {
+        let (host_stream, runner_stream) = connect_pair();
+        let client = V4Client::from_stream_for_test(runner_stream);
+        let interactive: InteractiveRegistry = Rc::new(RefCell::new(HashMap::new()));
+        interactive
+            .borrow_mut()
+            .insert(3, Box::new(UndoEnds) as Box<dyn InteractiveCommand>);
+        let mut plugin = UnsupportedReplPlugin;
+        let resp = handle_host_request_v4(
+            &mut plugin,
+            &interactive,
+            &client,
+            1,
+            24,
+            HostRequest::UndoStep { command_id: 3 },
+        );
+        assert!(matches!(
+            resp,
+            Some(HostResponse::UndoStep(Some(ref step))) if matches!(**step, CommandStep::Cancel)
+        ));
+        assert!(!interactive.borrow().contains_key(&3));
+        drop(host_stream);
+    }
+
+    /// A plugin built against API v23 has no `on_undo_step` slot: the runner
+    /// never calls it and answers that the command declines.
+    #[test]
+    fn undo_step_is_never_asked_of_a_pre_v24_command() {
+        let (host_stream, runner_stream) = connect_pair();
+        let client = V4Client::from_stream_for_test(runner_stream);
+        let undo_calls = std::sync::Arc::new(AtomicU64::new(0));
+        let interactive = registry_with_two_points(&undo_calls);
+        let mut plugin = UnsupportedReplPlugin;
+        let resp = handle_host_request_v4(
+            &mut plugin,
+            &interactive,
+            &client,
+            1,
+            23,
+            HostRequest::UndoStep { command_id: 7 },
+        );
+        assert!(matches!(resp, Some(HostResponse::UndoStep(None))));
+        assert_eq!(undo_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(prompt_of(&mut plugin, &interactive, &client), "Point 3");
         drop(host_stream);
     }
 

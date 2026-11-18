@@ -297,8 +297,11 @@ def main(out):
             shutil.copyfile(src, dst)
     for path in sorted(used_icons):
         src = os.path.join(ICONS, path)
-        if not os.path.isfile(src):
-            print(f"warning: missing icon {path}", file=sys.stderr)
+        if not os.path.exists(src):
+            # A page names an icon that has since been removed from
+            # assets/icons. Say so and carry on: any copy already in the
+            # wiki stays where it is.
+            print(f"warning: a wiki page names a missing icon: {path}", file=sys.stderr)
             continue
         dst = os.path.join(out, "images", "icons", path)
         os.makedirs(os.path.dirname(dst), exist_ok=True)

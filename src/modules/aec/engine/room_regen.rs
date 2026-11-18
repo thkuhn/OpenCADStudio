@@ -71,6 +71,8 @@ fn create_polygon_hatch(
         })
         .unwrap_or_default();
     Some(HatchModel {
+        entity: None,
+        effective_layer: None,
         pattern_origin: None,
         render_instance: None,
         boundary: std::sync::Arc::new(rel.clone()),

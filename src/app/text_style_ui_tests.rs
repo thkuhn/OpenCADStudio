@@ -137,6 +137,7 @@ fn mtext_editor(raw: &str) -> OpenCADStudio {
         .document
         .header
         .current_text_style_name = "Notes".into();
+    app.tabs[app.active_tab].scene.selection.borrow_mut().view.vp_size = (1280.0, 650.0);
     app.open_mtext_editor(glam::DVec3::ZERO, None, raw, 2.5, None);
     app
 }
@@ -165,9 +166,14 @@ fn the_font_field_shows_the_style_font_after_a_style_switch() {
     let mut app = mtext_editor("Text");
     shown(&mut window(&app, 1280.0), "lostfont.shx");
     let _ = app.update(Message::MTextStyle("Roman".into()));
-    let mut ui = window(&app, 1280.0);
-    shown(&mut ui, "RomanS");
-    assert!(ui.find("[Style default]").is_err());
+    // With nothing selected the style change is asked about first.
+    let _ = app.update(Message::MTextDialog(
+        crate::ui::window::mtext_dialogs::MTextDialogMsg::StyleYes,
+    ));
+    // The Text Editor tab now shows the editor's fields: its font list
+    // names the style's font, not "[Style default]".
+    let state = app.text_editor_ribbon_state().expect("the editor is open");
+    assert_eq!(state.font, "RomanS");
 }
 
 /// B6: switching to a TrueType font says what it turned off.

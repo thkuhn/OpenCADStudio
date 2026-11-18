@@ -106,6 +106,9 @@ pub(super) struct State {
     completed: VecDeque<(String, Value, Value)>,
     owner: Option<(u64, String)>,
     pub enabled: bool,
+    /// The MCP button's last state, restored at the next start (#3126). Only
+    /// the button writes it: a client's `stop` must not outlive the session.
+    pub start_enabled: bool,
     /// Set by the first control request of the session (or by a web host's
     /// boot-time opt-in): while control is enabled, startup prompts that
     /// would block automation — the donation prompt — are suppressed (#1349).
@@ -171,6 +174,7 @@ impl State {
     pub(super) fn new() -> Self {
         Self {
             enabled: true,
+            start_enabled: true,
             ..Self::default()
         }
     }
@@ -236,6 +240,7 @@ fn background_mutation(op: &str) -> bool {
         op,
         "set_properties"
             | "entities_create"
+            | "entities_set"
             | "entities_delete"
             | "entities_transform"
             | "text_replace"
@@ -364,6 +369,8 @@ fn command_category(name: &str) -> &'static str {
         "SPLINEDIT",
         "REVERSE",
         "ALIGN",
+        "ADDVERTEX",
+        "DELVERTEX",
     ]
     .contains(&name)
     {
@@ -541,7 +548,7 @@ pub(super) fn active_command_metadata(command: &dyn crate::command::CadCommand) 
     })
 }
 
-fn xref_status_name(status: &crate::io::xref::XrefStatus) -> &'static str {
+pub(super) fn xref_status_name(status: &crate::io::xref::XrefStatus) -> &'static str {
     use crate::io::xref::XrefStatus as S;
     match status {
         S::Loaded => "loaded",
@@ -549,6 +556,22 @@ fn xref_status_name(status: &crate::io::xref::XrefStatus) -> &'static str {
         S::Failed => "failed",
         S::NotFound => "not_found",
         S::Unloaded => "unloaded",
+    }
+}
+
+/// Status label for a live [`crate::io::xref_model::RefStatus`] row. The
+/// palette shows the same vocabulary (`xref_manager::status_label`), so the
+/// automation report and the Reference Manager can never disagree.
+pub(super) fn ref_status_name(status: crate::io::xref_model::RefStatus) -> &'static str {
+    use crate::io::xref_model::RefStatus as S;
+    match status {
+        S::Loaded => "loaded",
+        S::Unloaded => "unloaded",
+        S::NotFound => "not_found",
+        S::Failed => "failed",
+        S::Stale => "stale",
+        S::Orphaned => "orphaned",
+        S::Unreferenced => "unreferenced",
     }
 }
 
@@ -610,11 +633,39 @@ impl OpenCADStudio {
         json!({"ok":true,"protocol":1,"session_id":session_id(),"version":env!("OCS_APP_VERSION"),
             "mode":if self.main_window.is_some(){"gui"}else{"headless"},"enabled":self.control.enabled,
             "read_only":self.read_only,"missing_fonts":missing_fonts,
-            "xrefs":tab.xref_report.iter().map(|(name,path,status)|json!({"name":name,"path":path,"status":xref_status_name(status)})).collect::<Vec<_>>(),
+            "xrefs":tab.xref_report.iter().map(|(name,path,status)|json!({"name":name,"path":path,"status":status})).collect::<Vec<_>>(),
             "document_id":tab.id,"revision":tab.edit_revision,"geometry_revision":tab.scene.geometry_epoch,"camera_revision":tab.scene.camera_generation,
             "hand_seed":format!("{:X}",tab.scene.document.header.handle_seed.max(tab.scene.document.next_handle())),
             "plugins":plugin_ids(),
             "documents":self.tabs.iter().map(|t|json!({"id":t.id,"title":t.tab_title,"path":t.current_path,"dirty":t.dirty,"revision":t.edit_revision,"start":t.is_start})).collect::<Vec<_>>(),
+            "clean_screen":self.clean_screen,
+            "dock":{
+                "left":self.dock.left.iter().enumerate().map(|(index,group)|json!({"index":index,"panels":group.panels.iter().map(|id|json!({"id":format!("{:?}",id),"visible":self.dock_panel_visible(*id)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+                "right":self.dock.right.iter().enumerate().map(|(index,group)|json!({"index":index,"panels":group.panels.iter().map(|id|json!({"id":format!("{:?}",id),"visible":self.dock_panel_visible(*id)})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+                "auto_hide":[self.dock.auto_hide.0,self.dock.auto_hide.1],
+            },
+            "plugin_panels":self.plugin_panels.iter().map(|(id,panel)|{
+                let number = self.plugin_panel_by_num.iter().find_map(|(number,panel_id)| (panel_id == id).then_some(*number));
+                json!({"id":id,"dock_id":number,"owner":panel.owner_plugin_id,"title":panel.def.title,"visible":panel.visible,"on_screen":number.map(|number|self.dock_panel_on_screen(crate::ui::dock::PanelId::Plugin(number))),"location":number.and_then(|number|self.dock.location(crate::ui::dock::PanelId::Plugin(number))).map(|(side,group)|json!({"side":format!("{:?}",side),"group":group})),"auto_collapse":number.map(|number|self.dock.auto_collapse(crate::ui::dock::PanelId::Plugin(number))),"fields":panel.def.controls.iter().map(|control|match control {
+                    ocs_plugin_api::dialog::DialogControl::Text { id, label, default } => json!({"id":id,"kind":"Text","label":label,"value":panel.text_values.get(id).cloned().unwrap_or_else(||default.clone())}),
+                    ocs_plugin_api::dialog::DialogControl::Number { id, label, .. } => json!({"id":id,"kind":"Number","label":label,"value":panel.text_values.get(id)}),
+                    ocs_plugin_api::dialog::DialogControl::InfoText { text, .. } => json!({"kind":"InfoText","text":text}),
+                    ocs_plugin_api::dialog::DialogControl::Button { id, label, .. } => json!({"id":id,"kind":"Button","label":label}),
+                    // Structured drafts (additive): every kind also carries a
+                    // `value` next to the legacy debug `kind` string so
+                    // automation reads typed state without parsing Rust
+                    // debug output.
+                    ocs_plugin_api::dialog::DialogControl::Checkbox { id, .. } => json!({"id":id,"kind":"Checkbox","value":panel.bool_values.get(id)}),
+                    ocs_plugin_api::dialog::DialogControl::Choice { id, options, .. } => {
+                        let index = panel.choice_values.get(id).copied();
+                        let text = index.map(|index| options.get(index).cloned().unwrap_or_default());
+                        json!({"id":id,"kind":"Choice","value":{"index":index,"text":text},"options":options.iter().map(|o|o.as_str()).collect::<Vec<_>>()})
+                    }
+                    ocs_plugin_api::dialog::DialogControl::Color { id, .. } => json!({"id":id,"kind":"Color","value":panel.color_values.get(id)}),
+                    ocs_plugin_api::dialog::DialogControl::Label { id, .. } => json!({"id":id,"kind":"Label","value":panel.text_values.get(id)}),
+                    other => json!({"kind":format!("{:?}",other)}),
+                }).collect::<Vec<_>>()})
+            }).collect::<Vec<_>>(),
             "selection":tab.scene.selected_handles_in_order().iter().map(|h|format!("{:X}",h.value())).collect::<Vec<_>>(),
             "selection_revision":self.control.selection_revision,
             "command":command,"command_owner_client_id":self.control.owner.as_ref().filter(|(owner_tab,_)|*owner_tab==tab.id).map(|(_,owner)|owner.clone()),"modal":self.active_modal.as_ref().map(|m|format!("{m:?}")),
@@ -666,6 +717,9 @@ impl OpenCADStudio {
                 | "tools"
                 | "entities"
                 | "layers"
+                | "layouts"
+                | "xrefs"
+                | "page_setup_get"
                 | "header"
                 | "history"
                 | "xdata_get"
@@ -678,6 +732,7 @@ impl OpenCADStudio {
                 | "cad_get_blocks"
                 | "cad_extract_block_instances"
                 | "keytips"
+                | "plugins"
         );
         if !query && !self.control.enabled {
             return (
@@ -809,6 +864,9 @@ impl OpenCADStudio {
                 }),
                 Task::none(),
             );
+        }
+        if op == "plugins" {
+            return self.control_plugins();
         }
         let id = if query {
             String::new()
@@ -1021,7 +1079,7 @@ impl OpenCADStudio {
                     if off_screen {
                         json!({"ok":true,"snap":null,"reason":"point_outside_viewport"})
                     } else {
-                        match self.snap_query(i, world, from) {
+                        match self.snap_query(i, world, from, None) {
                             Some(hit) => {
                                 json!({"ok":true,"snap":format!("{:?}", hit.snap_type),"world":[hit.world.x,hit.world.y,hit.world.z]})
                             }
@@ -1058,6 +1116,7 @@ impl OpenCADStudio {
             && matches!(
                 req["name"].as_str(),
                 Some("dialog_answer")
+                    | Some("dialog_page")
                     | Some("dialog_ok")
                     | Some("dialog_cancel")
                     | Some("close_modal")
@@ -1154,7 +1213,7 @@ impl OpenCADStudio {
         if self.tabs[self.active_tab].active_cmd.is_some() {
             self.control.owner = Some((self.tabs[self.active_tab].id, client));
         }
-        if matches!(op, "new" | "activate" | "switch_document")
+        if matches!(op, "new" | "activate" | "switch_document" | "dgn_import")
             && self
                 .control
                 .pending
@@ -1396,13 +1455,24 @@ impl OpenCADStudio {
             "pointer" => self.control_pointer(req)?,
             "set_properties" => self.control_set_record_properties(req)?,
             "action" => self.control_ui_action(req)?,
+            "panel_input" => self.control_panel_input(req)?,
+            "panel_button" => self.control_panel_button(req)?,
+            "panel_action" => self.control_panel_action(req)?,
             #[cfg(not(target_arch = "wasm32"))]
             "embed_image" => self.control_embed_image(req)?,
+            "dgn_import" => self.control_dgn_import(req)?,
             #[cfg(not(target_arch = "wasm32"))]
             "wblock" => self.control_wblock(req)?,
             #[cfg(not(target_arch = "wasm32"))]
             "plot" => self.control_plot(req)?,
             "entities_create" => self.control_entities_create(req)?,
+            "entities_set" => self.control_entities_set(req)?,
+            "xref_reload" => self.control_xref_reload(req)?,
+            "xref_unload" => self.control_xref_unload(req)?,
+            "xref_detach" => self.control_xref_detach(req)?,
+            "xref_bind" => self.control_xref_bind(req)?,
+            "xref_set_path" => self.control_xref_set_path(req)?,
+            "xref_set_type" => self.control_xref_set_type(req)?,
             "entities_delete" => self.control_entities_delete(req)?,
             "entities_transform" => self.control_entities_transform(req)?,
             "node_graph" => self.control_node_graph(req)?,
@@ -1418,7 +1488,12 @@ impl OpenCADStudio {
             "getpoint" => self.control_getpoint(req)?,
             "close" => self.control_close(req)?,
             "sysvar" => self.control_sysvar(req)?,
+            #[cfg(not(target_arch = "wasm32"))]
+            "plugin_call" => self.control_plugin_call(req)?,
             "layout_create" => self.control_layout_create(req)?,
+            "layout_rename" => self.control_layout_rename(req)?,
+            "layout_activate" => self.control_layout_activate(req)?,
+            "layout_delete" => self.control_layout_delete(req)?,
             "page_setup_set" => self.control_page_setup_set(req)?,
             "file_identity" => self.control_file_identity(req)?,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1439,6 +1514,25 @@ impl OpenCADStudio {
                     .map(std::path::PathBuf::from)
                     .or_else(|| self.tabs[i].current_path.clone())
                     .ok_or_else(|| failure("path_required", "Supply a save path"))?;
+                let destination_is_current = self.tabs[i]
+                    .current_path
+                    .as_deref()
+                    .is_some_and(|current| super::update::native_paths_match(current, &path));
+                // Keep the document's logical reference base for a current
+                // file reached through another spelling. The writer resolves
+                // its physical destination without moving the document.
+                let path = match self.tabs[i].current_path.as_ref() {
+                    Some(current) if destination_is_current => current.clone(),
+                    _ => path,
+                };
+                let require_new_destination =
+                    !destination_is_current && req["overwrite"].as_bool() != Some(true);
+                if require_new_destination && path.exists() {
+                    return Err(failure(
+                        "destination_exists",
+                        "Destination exists; set overwrite=true to replace a different file",
+                    ));
+                }
                 let default_is_dxf = crate::io::source_is_dxf(
                     self.tabs[i].current_path.as_deref(),
                     &self.tabs[i].scene.document,
@@ -1466,7 +1560,13 @@ impl OpenCADStudio {
                     "mtext_losses":losses.mtext_json(),
                 }));
                 if self.main_window.is_none() {
-                    self.save_tab_synchronously_protected_as(i, path, version, true)
+                    self.save_tab_synchronously_protected_as(
+                        i,
+                        path,
+                        version,
+                        true,
+                        require_new_destination,
+                    )
                         .map_err(|e| failure("save_failed", e))?;
                     Task::none()
                 } else {
@@ -1484,7 +1584,11 @@ impl OpenCADStudio {
                         i,
                         path,
                         version,
-                        super::SavePurpose::SaveAs,
+                        if require_new_destination {
+                            super::SavePurpose::SaveAsNew
+                        } else {
+                            super::SavePurpose::SaveAs
+                        },
                         super::SaveContinuation::None,
                         true,
                         true,
@@ -1519,6 +1623,11 @@ impl OpenCADStudio {
                     return Err(lossy_refusal(&losses));
                 }
                 let ext = if is_dxf { "dxf" } else { "dwg" };
+                if let Some(session) = &self.tabs[i].ifccad_session {
+                    session
+                        .check_destination(&self.tabs[i].scene.document, ext)
+                        .map_err(|error| failure("save_failed", error))?;
+                }
                 self.sync_view_state_for_save(i);
                 super::update::util::sync_annotation_scale_header(&mut self.tabs[i].scene);
                 self.stamp_header_sysvars(i);
@@ -2187,19 +2296,25 @@ impl OpenCADStudio {
 mod actions;
 pub(crate) mod vision;
 pub(crate) use actions::{property_json, row_id};
+mod dgn_import;
 mod entities;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod http_bridge;
 mod interactive;
 mod node_graph;
+mod plugins;
 mod sheets;
+mod xrefs;
 pub(crate) use sheets::new_guid_v4;
+pub(crate) use sheets::{layout_listing, page_setup_read};
 pub(crate) mod block_ops;
 pub(crate) mod spellcheck;
 pub(crate) mod text_ops;
 
 #[cfg(test)]
 mod p1_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod save_tests;
 pub(super) fn action_names() -> &'static [&'static str] {
     actions::NAMES
 }
@@ -2214,7 +2329,7 @@ pub(super) fn controlled_open_pending(app: &OpenCADStudio) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn request(app: &mut OpenCADStudio, mut req: Value) -> Value {
+    pub(super) fn request(app: &mut OpenCADStudio, mut req: Value) -> Value {
         let state = app.control_state();
         req["protocol"] = json!(1);
         req["document_id"] = state["document_id"].clone();
@@ -4622,7 +4737,7 @@ mod tests {
     }
 
     #[test]
-    fn controlled_open_fails_instead_of_waiting_on_the_recovery_prompt() {
+    fn controlled_open_recovers_instead_of_waiting_on_the_recovery_prompt() {
         let mut app = OpenCADStudio::new_for_test();
         let errors = app.command_line.error_revision;
         app.control.pending = Some(Operation {
@@ -4731,6 +4846,153 @@ mod tests {
         assert_ne!(app.active_modal, Some(ModalKind::Unsaved));
         assert!(path.is_file(), "the closed drawing was written to disk");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn block_edit_changes_dialog_is_answerable_through_the_automation_bridge() {
+        use crate::app::ModalKind;
+        use document::entities::{Insert, Line};
+        use document::types::Vector3;
+        use document::EntityType;
+
+        let mut app = OpenCADStudio::new_for_test();
+        assert_eq!(request(&mut app, json!({"op":"new"}))["ok"], true);
+        let i = app.active_tab;
+        app.tabs[i].scene.define_block_raw(
+            "EDIT_ME",
+            Vector3::ZERO,
+            vec![EntityType::Line(Line::from_points(
+                Vector3::ZERO,
+                Vector3::UNIT_X,
+            ))],
+        );
+        let reference = app.tabs[i]
+            .scene
+            .document
+            .add_entity(EntityType::Insert(Insert::new("EDIT_ME", Vector3::ZERO)))
+            .unwrap();
+        app.tabs[i].dirty = false;
+
+        let _ = app.dispatch_command(&format!("BEDIT_BEGIN:{}", reference.value()));
+        assert!(app.tabs[i].active_block_edit.is_some());
+        let drawn = request(&mut app, json!({"op":"run","cmd":"LINE 0,0 5,0"}));
+        assert_eq!(drawn["ok"], true, "{drawn}");
+
+        let _ = app.dispatch_command("BCLOSE");
+        assert_eq!(app.active_modal, Some(ModalKind::BlockEditChanges));
+        let cancelled = request(&mut app, json!({"op":"action","name":"dialog_cancel"}));
+        assert_eq!(cancelled["ok"], true, "{cancelled}");
+        assert!(app.tabs[i].active_block_edit.is_some());
+
+        let _ = app.dispatch_command("BCLOSE");
+        assert_eq!(app.active_modal, Some(ModalKind::BlockEditChanges));
+        let discarded = request(&mut app, json!({"op":"action","name":"dialog_discard"}));
+        assert_eq!(discarded["ok"], true, "{discarded}");
+        assert!(app.tabs[i].active_block_edit.is_none());
+
+        let _ = app.dispatch_command(&format!("BEDIT_BEGIN:{}", reference.value()));
+        assert!(app.tabs[i].active_block_edit.is_some());
+        let drawn = request(&mut app, json!({"op":"run","cmd":"LINE 5,0 10,0"}));
+        assert_eq!(drawn["ok"], true, "{drawn}");
+
+        let _ = app.dispatch_command("BCLOSE");
+        assert_eq!(app.active_modal, Some(ModalKind::BlockEditChanges));
+        let saved = request(&mut app, json!({"op":"action","name":"dialog_ok"}));
+        assert_ne!(saved["code"], "no_dialog", "{saved}");
+        assert!(app.tabs[i].active_block_edit.is_none());
+    }
+
+    #[test]
+    fn write_block_dialog_is_answerable_through_the_automation_bridge() {
+        use crate::app::ModalKind;
+        use document::entities::Line;
+        use document::types::Vector3;
+        use document::EntityType;
+
+        let mut app = OpenCADStudio::new_for_test();
+        assert_eq!(request(&mut app, json!({"op":"new"}))["ok"], true);
+        let i = app.active_tab;
+        app.tabs[i]
+            .scene
+            .document
+            .add_entity(EntityType::Line(Line::from_points(
+                Vector3::ZERO,
+                Vector3::UNIT_X,
+            )))
+            .unwrap();
+
+        let temp = std::env::temp_dir().join(format!("ocs-wblock-{}.dwg", session_id()));
+        let _ = std::fs::remove_file(&temp);
+        let drawn = request(&mut app, json!({"op":"run","cmd":"SELECTALL"}));
+        assert_eq!(drawn["ok"], true, "{drawn}");
+        let opened = request(&mut app, json!({"op":"run","cmd":"WBLOCK"}));
+        assert_ne!(opened["code"], "bad_request", "{opened}");
+        assert_eq!(app.active_modal, Some(ModalKind::WriteBlock));
+        for value in [
+            "source=objects",
+            "object_mode=delete",
+            &format!("file={}", temp.to_string_lossy()),
+            "unit=6",
+        ] {
+            let reply = request(
+                &mut app,
+                json!({"op":"action","name":"wblock_dialog","value":value}),
+            );
+            assert_eq!(reply["ok"], true, "{value}: {reply}");
+        }
+        let applied = request(&mut app, json!({"op":"action","name":"dialog_ok"}));
+        assert_ne!(applied["code"], "no_dialog", "{applied}");
+        assert!(temp.is_file(), "WBLOCK wrote {}", temp.display());
+        let _ = std::fs::remove_file(&temp);
+        assert_ne!(app.active_modal, Some(ModalKind::WriteBlock));
+    }
+
+    #[test]
+    fn block_definition_dialog_fields_are_automatable() {
+        use crate::app::ModalKind;
+        let mut app = OpenCADStudio::new_for_test();
+        assert_eq!(request(&mut app, json!({"op":"new"}))["status"], "completed");
+        let drawn = request(&mut app, json!({"op":"run","cmd":"LINE 0,0 10,0"}));
+        assert_eq!(drawn["ok"], true, "{drawn}");
+        let selected = request(&mut app, json!({"op":"run","cmd":"SELECTALL"}));
+        assert_eq!(selected["ok"], true, "{selected}");
+        let opened = request(&mut app, json!({"op":"run","cmd":"BLOCK"}));
+        assert_ne!(opened["code"], "bad_request", "{opened}");
+        assert_eq!(app.active_modal, Some(ModalKind::BlockDefinition));
+        for value in [
+            "name=ROBOT_BA_5",
+            "mode=delete",
+            "annotative=1",
+            "scale_uniformly=1",
+            "allow_exploding=0",
+            "match_orientation=1",
+            "unit=4",
+            "description=A welded part",
+        ] {
+            let reply = request(
+                &mut app,
+                json!({"op":"action","name":"block_def_dialog","value":value}),
+            );
+            assert_eq!(reply["ok"], true, "{value}: {reply}");
+        }
+        let applied = request(&mut app, json!({"op":"action","name":"dialog_ok"}));
+        assert_ne!(applied["code"], "no_dialog", "{applied}");
+        assert_ne!(app.active_modal, Some(ModalKind::BlockDefinition));
+        let record = app.tabs[app.active_tab]
+            .scene
+            .document
+            .block_records
+            .get("ROBOT_BA_5")
+            .cloned();
+        let record = record.expect("the definition was created through the bridge");
+        assert_eq!(record.units, 4, "the unit was applied");
+        assert_eq!(record.explodable, false, "allow_exploding=0 was applied");
+        assert_eq!(record.scale_uniformly, true, "scale_uniformly was applied");
+        assert!(
+            record.description.contains("welded part"),
+            "description was applied: {}",
+            record.description
+        );
     }
 
     #[test]
@@ -5566,6 +5828,175 @@ mod tests {
     }
 
     #[test]
+    fn plot_op_geopdf_preserves_model_pages_in_single_mixed_and_per_page_pdfs() {
+        let mut app = OpenCADStudio::new_for_test();
+        request(&mut app, json!({"op":"new"}));
+        request(&mut app, json!({"op":"run","cmd":"LINE 0,0 100,80"}));
+        app.tabs[app.active_tab]
+            .scene
+            .document
+            .header
+            .insertion_units = 6;
+        let crs = crate::io::crs::CrsDefinition::from_epsg(5514).unwrap();
+        crate::io::crs::set_document_crs(
+            &mut app.tabs[app.active_tab].scene.document,
+            &crs,
+        )
+        .unwrap();
+        app.plot_dialog.geopdf = true;
+        // The destination extension, not this stale device selection, decides
+        // whether the output is PDF and needs GeoPDF validation.
+        app.plot_dialog.file_svg = true;
+        let model_index = app.tabs[app.active_tab]
+            .scene
+            .layout_names()
+            .iter()
+            .position(|name| name == "Model")
+            .unwrap();
+        let vp_by_page = |path: &std::path::Path| {
+            let pdf = hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(
+                std::fs::read(path).expect("plot PDF"),
+            ))
+            .unwrap();
+            pdf.pages()
+                .iter()
+                .map(|page| page.raw().contains_key(b"VP"))
+                .collect::<Vec<_>>()
+        };
+
+        for (kind, layout) in [("model", "Model"), ("mixed", "all")] {
+            let path = std::env::temp_dir().join(format!(
+                "ocs-geopdf-control-{kind}-{}.pdf",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_file(&path);
+            let mut plot =
+                json!({"op":"plot","layout":layout,"path":path.to_string_lossy()});
+            if kind == "mixed" {
+                // Paper-space non-Layout areas are deliberately plain. They
+                // must not inherit the model page's GeoPDF eligibility check.
+                plot["area"] = "window".into();
+                plot["window"] = json!([0, 0, 297, 210]);
+            }
+            let response = request(&mut app, plot);
+            assert_eq!(response["status"], "completed", "{response}");
+            let flags = vp_by_page(&path);
+            if kind == "model" {
+                assert_eq!(flags, [true]);
+            } else {
+                assert!(flags.len() > 1);
+                assert!(flags[model_index]);
+                assert!(flags.iter().enumerate().all(|(index, vp)| {
+                    index == model_index || !vp
+                }));
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+
+        let path = std::env::temp_dir().join(format!(
+            "ocs-geopdf-control-per-page-{}.pdf",
+            std::process::id()
+        ));
+        let response = request(
+            &mut app,
+            json!({
+                "op":"plot",
+                "layout":"all",
+                "per_page":true,
+                "path":path.to_string_lossy(),
+                "area":"window",
+                "window":[0,0,297,210]
+            }),
+        );
+        assert_eq!(response["status"], "completed", "{response}");
+        for file in response["result"]["files"].as_array().unwrap() {
+            let path = std::path::Path::new(file["path"].as_str().unwrap());
+            assert_eq!(vp_by_page(path), [file["layout"] == "Model"]);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    fn vp_by_page(bytes: Vec<u8>) -> Vec<bool> {
+        let pdf = hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(bytes)).unwrap();
+        pdf.pages()
+            .iter()
+            .map(|page| page.raw().contains_key(b"VP"))
+            .collect()
+    }
+
+    #[test]
+    fn plot_op_geopdf_missing_crs_falls_back_to_plain_pdf_and_blocks_nothing() {
+        let mut app = OpenCADStudio::new_for_test();
+        request(&mut app, json!({"op":"new"}));
+        request(&mut app, json!({"op":"run","cmd":"LINE 0,0 100,80"}));
+        app.plot_dialog.geopdf = true;
+        app.plot_dialog.file_svg = true;
+        let pdf = std::env::temp_dir().join(format!(
+            "ocs-geopdf-control-missing-crs-{}.pdf",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&pdf);
+
+        // A drawing without a CRS exports as an ordinary plain PDF; the
+        // GeoPDF opt-in neither fails the plot nor writes geospatial metadata.
+        let response = request(
+            &mut app,
+            json!({"op":"plot","path":pdf.to_string_lossy()}),
+        );
+        assert_eq!(response["status"], "completed", "{response}");
+        assert!(pdf.exists(), "{response}");
+        assert_eq!(vp_by_page(std::fs::read(&pdf).expect("fallback PDF")), [false]);
+        let _ = std::fs::remove_file(&pdf);
+
+        let svg = std::env::temp_dir().join(format!(
+            "ocs-geopdf-control-missing-crs-{}.svg",
+            std::process::id()
+        ));
+        let response = request(
+            &mut app,
+            json!({"op":"plot","path":svg.to_string_lossy()}),
+        );
+        assert_eq!(response["status"], "completed", "{response}");
+        roxmltree::Document::parse(&std::fs::read_to_string(&svg).unwrap()).unwrap();
+        let _ = std::fs::remove_file(&svg);
+    }
+
+    #[test]
+    fn plot_op_svg_text_as_outlines_uses_vector_paths() {
+        let svg = std::env::temp_dir().join(format!("ocs-outline-{}.svg", std::process::id()));
+        let mut svg_text = String::new();
+        let mut stable = false;
+        for _ in 0..8 {
+            let mut app = OpenCADStudio::new_for_test();
+            request(&mut app, json!({"op":"new"}));
+            let generation = crate::scene::text::sdf_atlas::generation();
+            let text = document::entities::MText::with_value(
+                "OUTLINE",
+                document::types::Vector3::new(10.0, 10.0, 0.0),
+            );
+            app.tabs[app.active_tab]
+                .scene
+                .add_entity(document::EntityType::MText(Box::new(text)));
+            let response = request(
+                &mut app,
+                json!({"op":"plot","path":svg.to_string_lossy(),"text_as_outlines":true}),
+            );
+            assert_eq!(response["status"], "completed", "{response}");
+            svg_text = std::fs::read_to_string(&svg).expect("SVG written");
+            if crate::scene::text::sdf_atlas::generation() == generation {
+                stable = true;
+                break;
+            }
+        }
+        assert!(stable, "glyph atlas did not stabilize after eight attempts");
+        assert!(!svg_text.contains("<text"));
+        assert!(!svg_text.contains("font-family"));
+        assert!(svg_text.contains("<path"));
+        roxmltree::Document::parse(&svg_text).expect("well-formed outline SVG");
+        let _ = std::fs::remove_file(&svg);
+    }
+
+    #[test]
     fn plot_op_applies_ctb_colors_through_layer_aci() {
         let mut app = OpenCADStudio::new_for_test();
         request(&mut app, json!({"op":"new"}));
@@ -5671,6 +6102,158 @@ mod tests {
         );
         let _ = std::fs::remove_file(&pdf);
         let _ = std::fs::remove_file(&plain);
+    }
+
+    #[test]
+    fn plot_op_applies_svg_stroke_and_explicit_plot_overrides() {
+        let mut app = OpenCADStudio::new_for_test();
+        request(&mut app, json!({"op":"new"}));
+        request(&mut app, json!({"op":"run","cmd":"LINE 0,0 100,100"}));
+        let mut widths = Vec::new();
+        for scale_lineweights in [false, true] {
+            let svg = std::env::temp_dir().join(format!(
+                "ocs-stroke-options-{}-{}.svg",
+                std::process::id(),
+                scale_lineweights
+            ));
+            let response = request(
+                &mut app,
+                json!({
+                    "op":"plot",
+                    "path":svg.to_string_lossy(),
+                    "scale":"10:1",
+                    "lineweights":true,
+                    "scale_lineweights":scale_lineweights,
+                    "non_scaling_stroke":true,
+                    "shade":"2d wireframe",
+                    "paperspace_last":true,
+                    "apply_plot_styles":false
+                }),
+            );
+            assert_eq!(response["status"], "completed", "{response}");
+            let svg_text = std::fs::read_to_string(&svg).expect("SVG written");
+            let document = roxmltree::Document::parse(&svg_text).expect("well-formed SVG");
+            let path = document
+                .descendants()
+                .find(|node| {
+                    node.tag_name().name() == "path" && node.attribute("stroke") != Some("none")
+                })
+                .expect("stroked line");
+            assert_eq!(path.attribute("vector-effect"), Some("non-scaling-stroke"));
+            widths.push(
+                path.attribute("stroke-width")
+                    .expect("stroke width")
+                    .parse::<f64>()
+                    .expect("numeric stroke width"),
+            );
+            let _ = std::fs::remove_file(&svg);
+        }
+        assert!(
+            (widths[1] / widths[0] - 10.0).abs() < 0.03,
+            "scale_lineweights must apply the explicit 10:1 scale: {widths:?}"
+        );
+
+        let rejected = request(
+            &mut app,
+            json!({"op":"plot","path":"/tmp/invalid-shade.svg","shade":"not-a-mode"}),
+        );
+        assert_eq!(rejected["status"], "failed");
+        assert_eq!(rejected["code"], "invalid_value");
+    }
+
+    #[test]
+    fn plot_op_explicitly_disabled_plot_style_wins_over_requested_table() {
+        let mut app = OpenCADStudio::new_for_test();
+        request(&mut app, json!({"op":"new"}));
+        let mut line = document::entities::Line::from_points(
+            document::types::Vector3::ZERO,
+            document::types::Vector3::new(100.0, 100.0, 0.0),
+        );
+        line.common.color = document::types::Color::Index(1);
+        app.tabs[app.active_tab]
+            .scene
+            .add_entity(document::EntityType::Line(line));
+
+        for (enabled, expected) in [(false, "#ff0000"), (true, "#000000")] {
+            let svg = std::env::temp_dir().join(format!(
+                "ocs-plot-style-enabled-{}-{}.svg",
+                std::process::id(),
+                enabled
+            ));
+            let response = request(
+                &mut app,
+                json!({
+                    "op":"plot",
+                    "path":svg.to_string_lossy(),
+                    "plot_style":"monochrome.ctb",
+                    "apply_plot_styles":enabled
+                }),
+            );
+            assert_eq!(response["status"], "completed", "{response}");
+            let svg_text = std::fs::read_to_string(&svg).expect("SVG written");
+            let document = roxmltree::Document::parse(&svg_text).expect("well-formed SVG");
+            let stroke = document
+                .descendants()
+                .find(|node| {
+                    node.tag_name().name() == "path" && node.attribute("stroke") != Some("none")
+                })
+                .and_then(|node| node.attribute("stroke"))
+                .expect("stroked line");
+            assert_eq!(stroke, expected, "apply_plot_styles={enabled}");
+            let _ = std::fs::remove_file(&svg);
+        }
+
+        // Repeat on a named layout with a stored enabled table. The explicit
+        // false must survive both setup loading and the export-level fallback.
+        let scene = &mut app.tabs[app.active_tab].scene;
+        scene.set_current_layout("Layout1".into());
+        scene.load_current_layout_state();
+        let mut paper_line = document::entities::Line::from_points(
+            document::types::Vector3::new(10.0, 10.0, 0.0),
+            document::types::Vector3::new(100.0, 100.0, 0.0),
+        );
+        paper_line.common.color = document::types::Color::Index(1);
+        scene.add_entity(document::EntityType::Line(paper_line));
+        let mut setup = scene.plot_settings_for("Layout1").expect("Layout1 setup");
+        setup.current_style_sheet = "monochrome.ctb".into();
+        setup.flags.plot_plot_styles = true;
+        assert!(scene.set_layout_plot_settings("Layout1", &setup));
+        for include_requested_table in [false, true] {
+            let svg = std::env::temp_dir().join(format!(
+                "ocs-layout-style-disabled-{}-{}.svg",
+                std::process::id(),
+                include_requested_table
+            ));
+            let response = request(
+                &mut app,
+                json!({
+                    "op":"plot",
+                    "layout":"Layout1",
+                    "path":svg.to_string_lossy(),
+                    "plot_style":if include_requested_table {
+                        json!("monochrome.ctb")
+                    } else {
+                        Value::Null
+                    },
+                    "apply_plot_styles":false
+                }),
+            );
+            assert_eq!(response["status"], "completed", "{response}");
+            let svg_text = std::fs::read_to_string(&svg).expect("SVG written");
+            let document = roxmltree::Document::parse(&svg_text).expect("well-formed SVG");
+            let stroke = document
+                .descendants()
+                .find(|node| {
+                    node.tag_name().name() == "path" && node.attribute("stroke") != Some("none")
+                })
+                .and_then(|node| node.attribute("stroke"))
+                .expect("stroked paper line");
+            assert_eq!(
+                stroke, "#ff0000",
+                "requested table={include_requested_table}"
+            );
+            let _ = std::fs::remove_file(&svg);
+        }
     }
 
     /// An unknown `entities_transform` action must come back as a clean
@@ -6032,5 +6615,294 @@ mod tests {
             placed_attributes(&app, i, "ATTDIA_SHRUG").is_empty(),
             "a declined form drops the placement"
         );
+    }
+
+    #[test]
+    fn plot_op_model_defaults_to_fit_when_scale_and_fit_are_omitted() {
+        let mut app = OpenCADStudio::new_for_test();
+        request(&mut app, json!({"op":"new"}));
+        request(&mut app, json!({"op":"run","cmd":"LINE 0,0 100,100"}));
+        // A previous non-fit preference must not leak into an API request whose
+        // documented default is fit when neither scale nor fit is supplied.
+        app.plot_dialog.fit_to_paper = false;
+        app.plot_dialog.scale = "1000:1".into();
+        let svg = std::env::temp_dir().join(format!("ocs-fit-default-{}.svg", std::process::id()));
+        let response = request(&mut app, json!({"op":"plot","path":svg.to_string_lossy()}));
+        assert_eq!(response["status"], "completed", "{response}");
+        let svg_text = std::fs::read_to_string(&svg).expect("SVG written");
+        let document = roxmltree::Document::parse(&svg_text).expect("well-formed SVG");
+        let root = document.root_element();
+        let view_box = root
+            .attribute("viewBox")
+            .expect("viewBox")
+            .split_whitespace()
+            .map(|v| v.parse::<f64>().unwrap())
+            .collect::<Vec<_>>();
+        let (width, height) = (view_box[2], view_box[3]);
+        let mut checked = 0;
+        for path in root
+            .descendants()
+            .filter(|node| node.tag_name().name() == "path")
+        {
+            let d = path.attribute("d").expect("path data");
+            let normalized = d.replace(['M', 'L', 'Z'], " ");
+            let coordinates = normalized
+                .split_whitespace()
+                .map(|v| v.parse::<f64>().expect("numeric path coordinate"))
+                .collect::<Vec<_>>();
+            for pair in coordinates.chunks_exact(2) {
+                assert!(
+                    pair[0] >= -0.01 && pair[0] <= width + 0.01,
+                    "x={} width={width}",
+                    pair[0]
+                );
+                assert!(
+                    pair[1] >= -0.01 && pair[1] <= height + 0.01,
+                    "y={} height={height}",
+                    pair[1]
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+        let fitted_line = svg_text
+            .lines()
+            .find(|line| line.starts_with("<path"))
+            .expect("fitted line")
+            .to_owned();
+        let _ = std::fs::remove_file(&svg);
+
+        // An explicit non-fit request must not be replaced by the default.
+        app.plot_dialog.fit_to_paper = true;
+        app.plot_dialog.scale = "1000:1".into();
+        let explicit =
+            std::env::temp_dir().join(format!("ocs-fit-explicit-{}.svg", std::process::id()));
+        let response = request(
+            &mut app,
+            json!({"op":"plot","path":explicit.to_string_lossy(),"fit":false}),
+        );
+        assert_eq!(response["status"], "completed", "{response}");
+        let explicit_text = std::fs::read_to_string(&explicit).expect("explicit SVG written");
+        let explicit_line = explicit_text
+            .lines()
+            .find(|line| line.starts_with("<path"))
+            .expect("explicit non-fit line");
+        assert_ne!(explicit_line, fitted_line);
+        let _ = std::fs::remove_file(&explicit);
+    }
+
+    /// `area:"window"` on a named layout. The request's rect is explicit and
+    /// must survive the stored page setup load: a layout's own (older or lost)
+    /// window may not swallow a field request.
+    #[test]
+    fn a_window_plot_reaches_a_named_layout() {
+        let mut app = OpenCADStudio::new_for_test();
+        assert_eq!(request(&mut app, json!({"op":"new"}))["ok"], true);
+        assert_eq!(
+            request(&mut app, json!({"op":"run","cmd":"LINE 0,0 100,100"}))["status"],
+            "completed"
+        );
+        let _ = app.update(Message::LayoutSwitch("Layout1".into()));
+        let _ = app.run_command_line("MSPACE");
+        let _ = app.run_command_line("ZOOM EXTENTS");
+        let _ = app.run_command_line("PSPACE");
+
+        let svg =
+            std::env::temp_dir().join(format!("ocs-layout-window-{}.svg", std::process::id()));
+        let response = request(
+            &mut app,
+            json!({
+                "op":"plot",
+                "layout":"Layout1",
+                "path":svg.to_string_lossy(),
+                "area":"window",
+                "window":[5,5,290,200]
+            }),
+        );
+        assert_eq!(response["status"], "completed", "{response}");
+        assert_eq!(response["result"]["page_sizes"], json!([[297.0, 210.0]]));
+        let svg_text = std::fs::read_to_string(&svg).expect("window SVG");
+        roxmltree::Document::parse(&svg_text).expect("well-formed SVG");
+        let clip = svg_text
+            .lines()
+            .find(|line| line.contains("clipPath") || line.contains("clip-path"))
+            .map(|line| line.trim().to_string())
+            .unwrap_or_else(|| panic!("clip from the requested window: {svg_text}"));
+        assert!(clip.contains("width=\"285\""), "{clip}");
+        assert!(clip.contains("height=\"195\""), "{clip}");
+        roxmltree::Document::parse(&svg_text).expect("well-formed SVG");
+        assert!(
+            svg_text.lines().any(|line| line.starts_with("<path")),
+            "the viewport reaches the model content: {svg_text}"
+        );
+        let _ = std::fs::remove_file(&svg);
+    }
+    /// A BLOCK_RECORD whose stored `entity_handles` no longer resolve against
+    /// the entity table (an import that renumbered handles after the lists
+    /// were built) must not silently drop the layout's whole content: the
+    /// stored list is a hint, and ownership keeps the real viewports.
+    #[test]
+    fn a_stale_block_record_list_still_plots_layout_content() {
+        let mut app = OpenCADStudio::new_for_test();
+        assert_eq!(request(&mut app, json!({"op":"new"}))["ok"], true);
+        assert_eq!(
+            request(&mut app, json!({"op":"run","cmd":"LINE 0,0 100,100"}))["status"],
+            "completed"
+        );
+        let i = app.active_tab;
+        let _ = app.update(Message::LayoutSwitch("Layout1".into()));
+        let _ = app.run_command_line("MSPACE");
+        let _ = app.run_command_line("ZOOM EXTENTS");
+        let _ = app.run_command_line("PSPACE");
+
+        // The healthy layout first: the model content lands in the viewport.
+        let healthy = std::env::temp_dir().join(format!(
+            "ocs-layout-record-healthy-{}.svg",
+            std::process::id()
+        ));
+        let response = request(
+            &mut app,
+            json!({"op":"plot","layout":"Layout1","path":healthy.to_string_lossy(),"area":"layout"}),
+        );
+        assert_eq!(response["status"], "completed", "{response}");
+        let healthy_text = std::fs::read_to_string(&healthy).expect("healthy SVG");
+        assert!(
+            healthy_text.lines().any(|line| line.starts_with("<path")),
+            "the healthy viewport must carry model content: {healthy_text}"
+        );
+        let _ = std::fs::remove_file(&healthy);
+        let healthy_paths = healthy_text
+            .lines()
+            .filter(|line| line.starts_with("<path"))
+            .collect::<Vec<_>>();
+
+        // Corrupt the stored list the way the renumbering report observed:
+        // non-empty, but resolvable nowhere in the entity table. A create +
+        // delete round-trip bumps the paper cache's epoch so the plot reads
+        // the corrupted list again; the document content itself is unchanged.
+        let scene = &mut app.tabs[i].scene;
+        let viewport_owner = scene
+            .document
+            .entities()
+            .find_map(|entity| match entity {
+                document::EntityType::Viewport(vp) => Some(vp.common.owner_handle),
+                _ => None,
+            })
+            .expect("Layout1 carries a content viewport");
+        let record = scene
+            .document
+            .block_records
+            .iter_mut()
+            .find(|record| record.handle == viewport_owner)
+            .expect("the owning block record");
+        record.entity_handles = vec![document::Handle::new(404)];
+        let bump = request(
+            &mut app,
+            json!({"op":"entities_create","entities":[{"type":"Point","location":[900,900]}]}),
+        );
+        assert_eq!(bump["ok"], true, "{bump}");
+        let scratch = bump["result"]["handles"][0].as_str().unwrap().to_string();
+        let erased = request(
+            &mut app,
+            json!({"op":"entities_delete","handles":[scratch]}),
+        );
+        assert_eq!(erased["ok"], true, "{erased}");
+
+        let stale = std::env::temp_dir().join(format!(
+            "ocs-layout-record-stale-{}.svg",
+            std::process::id()
+        ));
+        let response = request(
+            &mut app,
+            json!({"op":"plot","layout":"Layout1","path":stale.to_string_lossy(),"area":"layout"}),
+        );
+        assert_eq!(response["status"], "completed", "{response}");
+        let stale_text = std::fs::read_to_string(&stale).expect("stale SVG");
+        let mut stale_paths = stale_text
+            .lines()
+            .filter(|line| line.starts_with("<path"))
+            .collect::<Vec<_>>();
+        let mut healthy_paths = healthy_paths;
+        healthy_paths.sort();
+        stale_paths.sort();
+        assert_eq!(
+            healthy_paths, stale_paths,
+            "the stale record list must not drop the viewport content"
+        );
+        let _ = std::fs::remove_file(&stale);
+    }
+
+    #[test]
+    fn panel_ui_automation_edits_and_resets_only_the_form() {
+        use ocs_plugin_api::dialog::{DialogControl, PanelDef};
+
+        let mut app = OpenCADStudio::new_for_test();
+        let panel_id = "cvifc.ifc_h_properties";
+        let panel = PanelDef::new(panel_id, "IFC properties")
+            .with_control(DialogControl::Number {
+                id: "SegmentLength".into(),
+                label: "SegmentLength".into(),
+                default: 100.0,
+                min: None,
+                max: None,
+                step: None,
+            })
+            .with_control(DialogControl::Button {
+                id: "apply".into(),
+                label: "Apply".into(),
+                action: Some("CVI_IFC_PANEL_APPLY".into()),
+                align_h: None,
+                width: None,
+            });
+        let mut state = crate::ui::window::plugin_panel::PluginPanelState::from_def(panel);
+        state.owner_plugin_id = Some("opencad.civil_ifc".into());
+        app.plugin_panels.insert(panel_id.into(), state);
+        let before = app.tabs[0].scene.document.clone();
+        let before_undo = app.tabs[0].history.undo_stack.len();
+
+        let response = request(&mut app, json!({
+            "op": "panel_input",
+            "panel_id": panel_id,
+            "control_id": "SegmentLength",
+            "text": "101.5",
+        }));
+        assert_eq!(response["ok"], true, "{response}");
+        assert_eq!(
+            app.plugin_panels[panel_id].text_values.get("SegmentLength").map(String::as_str),
+            Some("101.5"),
+        );
+        assert_eq!(app.tabs[0].scene.document, before);
+        assert_eq!(app.tabs[0].history.undo_stack.len(), before_undo);
+
+        let response = request(&mut app, json!({
+            "op": "panel_button",
+            "panel_id": panel_id,
+            "control_id": "reset",
+        }));
+        assert_eq!(response["ok"], true, "{response}");
+        assert_eq!(
+            app.plugin_panels[panel_id].text_values.get("SegmentLength").map(String::as_str),
+            Some("100"),
+        );
+        assert_eq!(
+            app.plugin_panels[panel_id].owner_plugin_id.as_deref(),
+            Some("opencad.civil_ifc"),
+        );
+        let declared_action = OpenCADStudio::panel_button_action(
+            &app.plugin_panels[panel_id].def.controls,
+            "apply",
+        );
+        assert_eq!(declared_action.as_deref(), Some("CVI_IFC_PANEL_APPLY"));
+        assert_eq!(app.tabs[0].scene.document, before);
+        assert_eq!(app.tabs[0].history.undo_stack.len(), before_undo);
+
+        let response = request(&mut app, json!({
+            "op": "panel_button",
+            "panel_id": panel_id,
+            "control_id": "apply",
+        }));
+        assert_eq!(response["ok"], true, "{response}");
+        assert_eq!(app.tabs[0].scene.document, before);
+        assert_eq!(app.tabs[0].history.undo_stack.len(), before_undo);
     }
 }

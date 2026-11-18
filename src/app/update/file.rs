@@ -18,6 +18,31 @@ use document::{EntityType as AcadEntityType, Handle};
 use iced::time::Instant;
 use iced::{mouse, Point, Task};
 
+/// Run blocking work (disk, network) on a thread of its own: the executor
+/// that delivers timers and control messages has one thread, and blocking it
+/// freezes the app until the work ends. `None` when the worker panicked.
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) async fn on_worker_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sender, receiver) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+    });
+    receiver.await.ok()
+}
+
+/// Wait for save work without occupying the executor; a worker panic follows
+/// save failure handling just like the former join error.
+#[cfg(not(target_arch = "wasm32"))]
+async fn native_save_worker<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, crate::io::SaveFailure> {
+    on_worker_thread(work)
+        .await
+        .ok_or_else(|| crate::io::SaveFailure::other("save worker panicked"))
+}
+
 /// Write an exported file: to disk on the desktop, as a browser download on
 /// the web, where there is no filesystem behind the dialog's path. (#761)
 fn write_export(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
@@ -33,6 +58,44 @@ fn write_export(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     {
         std::fs::write(path, bytes).map_err(|e| e.to_string())
     }
+}
+
+/// `page` rendered `width` × `height` pixels on white, encoded as `format`.
+pub(in crate::app) fn raster_page(
+    page: &PdfPageInput,
+    width: u32,
+    height: u32,
+    format: image::ImageFormat,
+) -> Result<Vec<u8>, String> {
+    let svg = crate::io::svg_export::build_svg(page, None)?;
+    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
+        .map_err(|e| e.to_string())?;
+    let mut pixmap =
+        resvg::tiny_skia::Pixmap::new(width, height).ok_or("image size out of range")?;
+    pixmap.fill(resvg::tiny_skia::Color::WHITE);
+    let size = tree.size();
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(
+            width as f32 / size.width(),
+            height as f32 / size.height(),
+        ),
+        &mut pixmap.as_mut(),
+    );
+    // Opaque, so the premultiplied pixels are the plain ones.
+    let rgba = image::RgbaImage::from_raw(width, height, pixmap.take())
+        .ok_or("image size out of range")?;
+    let picture = match format {
+        image::ImageFormat::Jpeg | image::ImageFormat::Bmp => {
+            image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(rgba).to_rgb8())
+        }
+        _ => image::DynamicImage::ImageRgba8(rgba),
+    };
+    let mut bytes = Vec::new();
+    picture
+        .write_to(&mut std::io::Cursor::new(&mut bytes), format)
+        .map_err(|e| e.to_string())?;
+    Ok(bytes)
 }
 
 /// Run `work` on a worker thread and map its result into a `Message`.
@@ -141,8 +204,19 @@ fn plot_render_mode_override(
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::app) fn native_paths_match(left: &std::path::Path, right: &std::path::Path) -> bool {
-    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
-        (Ok(left), Ok(right)) => left == right,
+    let resolve = |path: &std::path::Path| {
+        std::fs::canonicalize(path).ok().or_else(|| {
+            // Preserve directory-alias identity after the current drawing
+            // disappears. Its opening fingerprint must still guard a save.
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            Some(std::fs::canonicalize(parent).ok()?.join(path.file_name()?))
+        })
+    };
+    match (resolve(left), resolve(right)) {
+        (Some(left), Some(right)) => left == right,
         _ => left == right,
     }
 }
@@ -578,6 +652,7 @@ fn plot_scene_content(
                         }));
                 }
                 plot_owner_aci(scene, &mut wire);
+                wire.resample_plot_curve();
                 crate::io::pdf_export::PlotWire { wire, draw_depth }
             })
             .collect::<Vec<_>>()
@@ -596,6 +671,8 @@ fn plot_scene_content(
         };
         let entity_layers =
             plot_entity_layers(scene, &paper_wires, &paper_hatches, &paper_wipeouts);
+        let entity_plot_styles =
+            plot_entity_styles(scene, &paper_wires, &paper_hatches, &paper_wipeouts);
         return PlotContent {
             wires: std::sync::Arc::new(paper_wires),
             hatches: paper_hatches,
@@ -603,6 +680,7 @@ fn plot_scene_content(
             images: paper_images,
             group_splits: splits,
             entity_layers,
+            entity_plot_styles,
         };
     }
     let (mut model_pattern_wires, model_hatches, model_wipeouts, model_images) =
@@ -652,6 +730,7 @@ fn plot_scene_content(
         (wires, hatches, wipeouts, images, splits)
     };
     let entity_layers = plot_entity_layers(scene, &wires, &hatches, &wipeouts);
+    let entity_plot_styles = plot_entity_styles(scene, &wires, &hatches, &wipeouts);
     PlotContent {
         wires: std::sync::Arc::new(wires),
         hatches,
@@ -659,29 +738,101 @@ fn plot_scene_content(
         images,
         group_splits: splits,
         entity_layers,
+        entity_plot_styles,
     }
 }
 
-/// Drawing layer of every entity the plot draws, keyed by the handle in its
-/// wire or hatch name.
-// ponytail: expanded block geometry carries its INSERT's handle, so a block's
-// children all land on the INSERT's layer; per-child layers need BlockCache to
-// keep the child handle on each wire.
+/// Resolve the object style and ByLayer or ByBlock inheritance for the
+/// plotted occurrence. Block wires keep the member and the outer INSERT.
+fn plot_entity_styles(
+    scene: &crate::scene::Scene,
+    wires: &[crate::io::pdf_export::PlotWire],
+    hatches: &[crate::scene::model::hatch_model::HatchModel],
+    wipeouts: &[crate::scene::model::hatch_model::HatchModel],
+) -> std::collections::HashMap<(document::Handle, Option<document::Handle>), String> {
+    let doc = &scene.document;
+    if doc.header.plotstyle_mode {
+        return Default::default();
+    }
+    let objects = wires
+        .iter()
+        .filter_map(|wire| {
+            crate::scene::Scene::handle_from_wire_name(&wire.name)
+                .map(|handle| (handle, wire.block_member, wire.effective_layer.as_deref()))
+        })
+        .chain(
+            hatches
+                .iter()
+                .chain(wipeouts)
+                .filter_map(|hatch| Some((hatch.entity?, None, hatch.effective_layer.as_deref()))),
+        );
+    let mut styles = std::collections::HashMap::new();
+    for (handle, member, effective_layer) in objects {
+        if styles.contains_key(&(handle, member)) {
+            continue;
+        }
+        let Some(owner) = doc.get_entity(handle) else {
+            continue;
+        };
+        let owner = owner.common();
+        let child = member.and_then(|member| doc.get_entity(member));
+        let style = match child.map(|child| child.common()) {
+            Some(child) if child.plotstyle_flags != 1 => {
+                plot_occurrence_style(doc, child, effective_layer)
+            }
+            _ => plot_occurrence_style(doc, owner, None),
+        };
+        styles.insert((handle, member), style);
+    }
+    styles
+}
+
+fn plot_occurrence_style(
+    doc: &document::Document,
+    common: &document::entities::EntityCommon,
+    effective_layer: Option<&str>,
+) -> String {
+    let style_name = crate::app::properties::plot_style_name;
+    match common.plotstyle_flags {
+        0 => doc
+            .layers
+            .get(effective_layer.unwrap_or(&common.layer))
+            .map(|layer| layer.plotstyle_handle)
+            .filter(|h| !h.is_null())
+            .map(|handle| style_name(doc, 3, Some(handle)))
+            .filter(|name| name != "ByLayer")
+            .unwrap_or_else(|| "Normal".to_string()),
+        1 => "Normal".to_string(),
+        flags => style_name(doc, flags, common.plotstyle_handle),
+    }
+}
+
+/// Legacy handle-based layer fallback for direct and synthetic plot items.
+/// Expanded block items carry their placement-specific `effective_layer`;
+/// this map cannot represent one definition inserted on several layers.
 fn plot_entity_layers(
     scene: &crate::scene::Scene,
     wires: &[crate::io::pdf_export::PlotWire],
     hatches: &[crate::scene::model::hatch_model::HatchModel],
     wipeouts: &[crate::scene::model::hatch_model::HatchModel],
 ) -> std::collections::HashMap<document::Handle, String> {
-    let names = wires.iter().map(|wire| wire.name.as_str()).chain(
-        hatches
-            .iter()
-            .chain(wipeouts)
-            .map(|hatch| hatch.name.as_str()),
-    );
+    let names = wires.iter().map(|wire| wire.name.as_str());
     let mut layers = std::collections::HashMap::new();
     for name in names {
         let Some(handle) = crate::scene::Scene::handle_from_wire_name(name) else {
+            continue;
+        };
+        if layers.contains_key(&handle) {
+            continue;
+        }
+        if let Some(entity) = scene.document.get_entity(handle) {
+            layers.insert(handle, entity.common().layer.clone());
+        }
+    }
+    // Hatch models carry the pattern name (not a handle) in `name`; their
+    // drawing layer comes from the entity the model plots for.
+    for hatch in hatches.iter().chain(wipeouts) {
+        let Some(handle) = hatch.entity else {
             continue;
         };
         if layers.contains_key(&handle) {
@@ -827,7 +978,9 @@ impl OpenCADStudio {
             ribbon_layers_follow_filter: self.ribbon_layers_follow_filter,
             options_tab: self.options_tab,
             show_viewcube: self.show_viewcube,
+            navvcube_opacity: self.navvcube_opacity,
             show_ucs_icon: self.show_ucs_icon,
+            show_viewport_controls: self.show_viewport_controls,
             ucs_icon_at_origin: self.ucs_icon_at_origin,
             selection_cycling: self.selection_cycling,
             osnap_z: self.osnap_z,
@@ -861,12 +1014,17 @@ impl OpenCADStudio {
                 block_defaults.wblock_mode,
             ),
             field_display: crate::entities::field::display(),
+            annotation_scale_prompt: crate::app::commands::annotation_scale_prompt(),
             hyperlink_options: crate::app::commands::hyperlink_options(),
             xref_fade: crate::scene::cache::block_cache::xref_fade_ctl(),
             file_dia: crate::sys::file_dia(),
             ole_hide: crate::entities::ole2frame::hide_mode(),
             ole_quality: crate::app::commands::ole_quality(),
+            mtext_toolbar: crate::app::commands::mtext_toolbar(),
+            mtext_editor: crate::app::mtext_editor::prefs::prefs(),
             group_display_mode: crate::app::commands::group_display_mode(),
+            selection_anno_display: crate::app::commands::selection_anno_display(),
+            anno_monitor: crate::app::commands::anno_monitor(),
             log_file_mode: crate::app::commands::log_file_mode(),
             log_file_path: crate::app::commands::log_file_folder_setting(),
             save_file_path: self.save_file_path.clone(),
@@ -908,6 +1066,7 @@ impl OpenCADStudio {
             check_missing_fonts: self.check_missing_fonts,
             font_source_url: self.font_source_url.clone(),
             qnew_template: self.qnew_template.clone(),
+            transmittal_layout: self.transmittal_layout,
             donation_prompt_version: self.donation_prompt_version.clone(),
             gpu_warning_silenced: self.gpu_warning_silenced.clone(),
             disabled_plugins: {
@@ -1040,7 +1199,12 @@ impl OpenCADStudio {
         // but they lived only on the app struct: turning the ViewCube off and
         // restarting brought it straight back.
         self.show_viewcube = s.show_viewcube;
+        self.navvcube_opacity = s.navvcube_opacity.min(100);
         self.show_ucs_icon = s.show_ucs_icon;
+        self.show_viewport_controls = s.show_viewport_controls;
+        // The ribbon's toggles keep their own copy of both.
+        self.ribbon.set_viewcube(self.show_viewcube);
+        self.ribbon.set_ucs_icon(self.show_ucs_icon);
         self.ucs_icon_at_origin = s.ucs_icon_at_origin;
         self.selection_cycling = s.selection_cycling;
         self.osnap_z = s.osnap_z;
@@ -1074,13 +1238,18 @@ impl OpenCADStudio {
             remembered.wblock_mode = bc::mode_from_code(s.wblock_object_mode);
         }
         crate::entities::field::set_display(s.field_display);
+        crate::app::commands::set_annotation_scale_prompt(s.annotation_scale_prompt);
         crate::app::commands::set_hyperlink_options(s.hyperlink_options);
         crate::scene::cache::block_cache::set_xref_fade_ctl(s.xref_fade);
         self.ribbon.xref_fade = crate::scene::cache::block_cache::xref_fade_ctl();
         crate::sys::set_file_dia(s.file_dia);
         crate::entities::ole2frame::set_hide_mode(s.ole_hide);
         crate::app::commands::set_ole_quality(s.ole_quality);
+        crate::app::commands::set_mtext_toolbar(s.mtext_toolbar);
+        crate::app::mtext_editor::prefs::set_prefs(s.mtext_editor.clone());
         crate::app::commands::set_group_display_mode(s.group_display_mode);
+        crate::app::commands::set_selection_anno_display(s.selection_anno_display);
+        crate::app::commands::set_anno_monitor(s.anno_monitor);
         // The log's folder and mode are process-wide, and every test that builds
         // an app comes through here beside the one test that turns the log on.
         if !cfg!(test) {
@@ -1145,6 +1314,7 @@ impl OpenCADStudio {
         self.check_missing_fonts = s.check_missing_fonts;
         self.font_source_url = s.font_source_url.clone();
         self.qnew_template = s.qnew_template.clone();
+        self.transmittal_layout = s.transmittal_layout;
         self.font_source_input = s.font_source_url.clone();
         self.donation_prompt_version = s.donation_prompt_version.clone();
         self.gpu_warning_silenced = s.gpu_warning_silenced.clone();
@@ -1347,6 +1517,10 @@ impl OpenCADStudio {
             let h = &self.tabs[i].scene.document.header;
             (h.ortho_mode, h.object_snap_mode)
         };
+        // Header dimension variables that differ from the current style are
+        // its overrides.
+        self.tabs[i].scene.dim_overrides =
+            crate::scene::creation_style::header_dim_overrides(&self.tabs[i].scene.document);
         self.ortho_mode = ortho;
         // Ortho and Polar are mutually exclusive (ToggleOrtho clears Polar).
         if ortho {
@@ -1377,6 +1551,13 @@ impl OpenCADStudio {
         let h = &mut self.tabs[i].scene.document.header;
         h.ortho_mode = self.ortho_mode;
         h.object_snap_mode = osmode;
+        // The header's dimension variables are the current style with its
+        // overrides, so the overrides stay with the drawing.
+        let scene = &mut self.tabs[i].scene;
+        crate::scene::creation_style::stamp_header_dim_overrides(
+            &mut scene.document,
+            scene.dim_overrides.as_ref(),
+        );
     }
 
     /// Apply persisted viewport display defaults to tab `idx`.
@@ -1463,34 +1644,33 @@ impl OpenCADStudio {
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn fetch_registry_task(&self) -> Task<Message> {
         Task::perform(
-            async { crate::plugin::marketplace::fetch_registry() },
+            async {
+                on_worker_thread(crate::plugin::marketplace::fetch_registry)
+                    .await
+                    .unwrap_or_else(|| Err("registry fetch thread died".into()))
+            },
             Message::PluginRegistryFetched,
         )
     }
 
     /// Background task: fetch `owner/repo`'s installable releases and their
-    /// manifest API versions. The fetch runs on its own OS thread because the
-    /// several sequential HTTP requests inside `fetch_release_info` would
-    /// otherwise block the async executor and serialise all repo fetches.
+    /// manifest API versions.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn fetch_releases_task(&self, repo: String) -> Task<Message> {
+    pub(in crate::app) fn fetch_releases_task(&mut self, repo: String) -> Task<Message> {
+        self.plugin_releases_loading.insert(repo.clone());
         let label = repo.clone();
         Task::perform(
             async move {
-                let (tx, rx) = iced::futures::channel::oneshot::channel();
-                std::thread::spawn(move || {
-                    let result = crate::plugin::marketplace::fetch_release_info(&repo);
-                    let _ = tx.send(result);
-                });
-                rx.await
-                    .unwrap_or_else(|_| Err("release fetch thread died".into()))
+                on_worker_thread(move || crate::plugin::marketplace::fetch_release_info(&repo))
+                    .await
+                    .unwrap_or_else(|| Err("release fetch thread died".into()))
             },
             move |res| Message::PluginReleasesFetched(label, res),
         )
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(in crate::app) fn fetch_releases_task(&self, repo: String) -> Task<Message> {
+    pub(in crate::app) fn fetch_releases_task(&mut self, repo: String) -> Task<Message> {
         Task::done(Message::PluginReleasesFetched(
             repo,
             Err("External plugins are available in the desktop app.".to_string()),
@@ -1502,7 +1682,11 @@ impl OpenCADStudio {
     pub(in crate::app) fn fetch_plugin_readme_task(&self, repo: String) -> Task<Message> {
         let label = repo.clone();
         Task::perform(
-            async move { crate::plugin::marketplace::fetch_readme(&repo) },
+            async move {
+                on_worker_thread(move || crate::plugin::marketplace::fetch_readme(&repo))
+                    .await
+                    .unwrap_or_else(|| Err("README fetch thread died".into()))
+            },
             move |result| Message::PluginReadmeFetched(label, result),
         )
     }
@@ -1518,24 +1702,30 @@ impl OpenCADStudio {
     /// Background task: download and install the `tag` release of `owner/repo`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn install_task(&self, repo: String, tag: String) -> Task<Message> {
+        let label = repo.clone();
         Task::perform(
             async move {
-                let releases = crate::plugin::marketplace::fetch_releases(&repo)?;
-                let rel = releases
-                    .into_iter()
-                    .find(|r| r.tag == tag)
-                    .ok_or_else(|| format!("release {tag} not found"))?;
-                crate::plugin::marketplace::install(&rel, &repo)
+                on_worker_thread(move || {
+                    let releases = crate::plugin::marketplace::fetch_releases(&repo)?;
+                    let rel = releases
+                        .into_iter()
+                        .find(|r| r.tag == tag)
+                        .ok_or_else(|| format!("release {tag} not found"))?;
+                    crate::plugin::marketplace::install(&rel, &repo)
+                })
+                .await
+                .unwrap_or_else(|| Err("install thread died".into()))
             },
-            Message::PluginInstalled,
+            move |result| Message::PluginInstalled(label, result),
         )
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(in crate::app) fn install_task(&self, _repo: String, _tag: String) -> Task<Message> {
-        Task::done(Message::PluginInstalled(Err(
-            "External plugins are available in the desktop app.".to_string(),
-        )))
+    pub(in crate::app) fn install_task(&self, repo: String, _tag: String) -> Task<Message> {
+        Task::done(Message::PluginInstalled(
+            repo,
+            Err("External plugins are available in the desktop app.".to_string()),
+        ))
     }
 
     /// Gather the full persisted config (all sections) from live app state.
@@ -1565,7 +1755,9 @@ impl OpenCADStudio {
             show_tool_palettes: self.show_tool_palettes,
             show_command_history: self.show_command_history,
             show_layers: self.show_layers,
+            show_block_palette: self.show_block_palette,
             show_file_tabs: self.show_file_tabs,
+            file_tabs_above_docks: self.file_tabs_above_docks,
             show_layout_tabs: self.show_layout_tabs,
             graphic_fills_on_current_layer: self.graphic_attributes.fill_on_current_layer,
             annotation_auto_scale: self.annotation_auto_scale,
@@ -1574,11 +1766,16 @@ impl OpenCADStudio {
             },
             plot: self.plot_dialog.clone(),
             context_menu: self.context_menu_custom.clone(),
+            mcp_enabled: self.control.start_enabled,
             shortcuts: crate::app::config::ShortcutConfig {
                 bindings: self
                     .shortcut_bindings
                     .iter()
                     .map(|(key, command)| (key.clone(), command.clone()))
+                    .collect(),
+                // Loading offered every default (see `apply_config`).
+                known_defaults: crate::app::shortcuts::default_bindings()
+                    .into_keys()
                     .collect(),
             },
             model_space: self.model_space.clone(),
@@ -1645,7 +1842,11 @@ impl OpenCADStudio {
         }
         // The pallets and tabs come back as they were left (#2616).
         self.show_layers = cfg.show_layers && self.dock.is_placed(crate::ui::dock::PanelId::Layers);
+        self.show_block_palette =
+            cfg.show_block_palette && self.dock.is_placed(crate::ui::dock::PanelId::BlockPalette);
         self.show_file_tabs = cfg.show_file_tabs;
+        self.control.start_enabled = cfg.mcp_enabled;
+        self.file_tabs_above_docks = cfg.file_tabs_above_docks;
         self.ribbon.set_file_tabs(self.show_file_tabs);
         self.show_layout_tabs = cfg.show_layout_tabs;
         self.ribbon.set_layout_tabs(self.show_layout_tabs);
@@ -1660,33 +1861,14 @@ impl OpenCADStudio {
         self.ribbon.set_layout(cfg.ribbon.layout);
         self.plot_dialog = cfg.plot;
         self.context_menu_custom = cfg.context_menu;
+        let known = cfg.shortcuts.known_defaults;
         self.shortcut_bindings = cfg.shortcuts.bindings.into_iter().collect();
-        self.shortcut_bindings
-            .entry("F5".to_string())
-            .or_insert_with(|| "ISOPLANE".to_string());
-        self.shortcut_bindings
-            .entry("SHIFT+TAB".to_string())
-            .or_insert_with(|| "DYNTABPREV".to_string());
-        // A config saved before the quad cursor menu carried no SHIFT+F12
-        // row; without this backfill `run_shortcut`'s bare-base-key fallback
-        // resolves SHIFT+F12 to F12 (DYNINPUT) and the quad never toggles.
-        self.shortcut_bindings
-            .entry("SHIFT+F12".to_string())
-            .or_insert_with(|| "QUADTOGGLE".to_string());
-        self.shortcut_bindings
-            .entry(
-                if cfg!(target_os = "macos") {
-                    "CMD+R"
-                } else {
-                    "CTRL+R"
-                }
-                .to_string(),
-            )
-            .or_insert_with(|| "NEXTVIEWPORT".to_string());
-        for (key, action) in crate::app::shortcuts::PLATFORM_BINDINGS {
-            self.shortcut_bindings
-                .entry(key.to_string())
-                .or_insert_with(|| action.to_string());
+        // A default shipped after the table was saved (Ctrl+9, Shift+F12 …)
+        // is added once; a default the user removed is not brought back.
+        for (key, action) in crate::app::shortcuts::default_bindings() {
+            if !known.contains(&key) {
+                self.shortcut_bindings.entry(key).or_insert(action);
+            }
         }
         crate::app::shortcuts::sync_space_dispatch_flag(&self.shortcut_bindings);
     }
@@ -2010,6 +2192,84 @@ impl OpenCADStudio {
             None => self.install_native_edit_guard(i, path, None),
         }
         self.tabs[i].disk_fingerprint = crate::io::edit_lock::FileFingerprint::capture(path).ok();
+        #[cfg(not(target_arch = "wasm32"))]
+        // Any other open drawing that references `path` re-reads it, the
+        // same as an external reload: a source edited and saved in this
+        // session is not allowed to go stale in its hosts.
+        self.reload_xrefs_pointing_at(i, path);
+    }
+
+    /// Reload, in every other tab that references `path`, the definitions
+    /// the save refreshed. `resolve_xrefs_for_keys` does the merge; this
+    /// finds the matching records, refreshes the stat cache and marks the
+    /// host dirty.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn reload_xrefs_pointing_at(
+        &mut self,
+        saved: usize,
+        path: &std::path::Path,
+    ) {
+        let mut matches: Vec<(usize, rustc_hash::FxHashSet<document::Handle>)> = Vec::new();
+        for (j, tab) in self.tabs.iter().enumerate() {
+            if j == saved || tab.block_test.is_some() {
+                continue;
+            }
+            let base_dir = tab
+                .current_path
+                .as_deref()
+                .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let keys: rustc_hash::FxHashSet<document::Handle> = tab
+                .scene
+                .document
+                .block_records
+                .iter()
+                .filter(|br| {
+                    (br.flags.is_xref || br.flags.is_xref_overlay) && !br.xref_path.is_empty()
+                })
+                .filter_map(|br| {
+                    crate::io::xref::resolve_path(&br.xref_path, &base_dir)
+                        .filter(|resolved| native_paths_match(resolved, path))
+                        .map(|_| br.handle)
+                })
+                .collect();
+            if !keys.is_empty() {
+                matches.push((j, keys));
+            }
+        }
+        for (j, keys) in matches {
+            let base_dir = self.tabs[j]
+                .current_path
+                .as_deref()
+                .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                .unwrap_or_else(|| std::path::PathBuf::from("."));
+            let infos = crate::io::xref::resolve_xrefs_for_keys(
+                &mut self.tabs[j].scene.document,
+                &base_dir,
+                &keys,
+            );
+            if infos.is_empty() {
+                continue;
+            }
+            // The stat cache reports the saved file as current again.
+            let fresh = crate::io::xref::collect_entries_with_prev(
+                &self.tabs[j].scene.document,
+                &base_dir,
+                self.tabs[j].xref_unloaded.as_set(),
+                &self.tabs[j].xref_stat_cache.0,
+            );
+            for entry in &fresh {
+                if let Some(modified) = entry.modified {
+                    self.tabs[j].xref_stat_cache.insert(entry.key, modified);
+                }
+            }
+            self.tabs[j].dirty = true;
+            self.tabs[j].scene.bump_geometry_no_blocks();
+            self.post_ref_op(j);
+            self.command_line.push_info(
+                crate::tf!("XREF: references to the saved source were reloaded.").as_ref(),
+            );
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2020,7 +2280,7 @@ impl OpenCADStudio {
         set_current_path: bool,
     ) -> Result<(), crate::io::SaveFailure> {
         let version = self.tabs[i].scene.document.version;
-        self.save_tab_synchronously_protected_as(i, path, version, set_current_path)
+        self.save_tab_synchronously_protected_as(i, path, version, set_current_path, false)
     }
 
     /// Synchronous protected save with an explicit output version. Automation
@@ -2033,6 +2293,7 @@ impl OpenCADStudio {
         path: std::path::PathBuf,
         version: document::DxfVersion,
         set_current_path: bool,
+        require_new_destination: bool,
     ) -> Result<(), crate::io::SaveFailure> {
         if self.tabs[i].block_test.is_some() {
             return Err(crate::io::SaveFailure::other(
@@ -2091,21 +2352,41 @@ impl OpenCADStudio {
             Self::native_save_verification(&path, lease, expected_fingerprint)?;
 
         self.prepare_native_save(i);
-        let snapshot = self.tabs[i].scene.document_for_save();
+        let mut snapshot = self.tabs[i].document_for_save();
+        // A Save As renames the drawing, but the save event above evaluated
+        // the name-reporting fields against the path it was opened from. Stamp
+        // the destination into the snapshot and re-evaluate there, so the
+        // written file carries its own name and a failed write changes
+        // nothing in the open drawing.
+        if set_current_path && path_changed {
+            snapshot.source_path = Some(path.to_string_lossy().into_owned());
+            crate::entities::field::update_fields(&mut snapshot, 2, None);
+        }
+        let write_path = if path_changed {
+            path.clone()
+        } else {
+            std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone())
+        };
         crate::io::save_owned_as_version_atomic(
             snapshot,
-            &path,
+            &write_path,
             version,
             self.backup_on_save,
             expected_fingerprint,
             verify_reader,
             false,
+            require_new_destination,
+            (!path_changed).then_some(path.as_path()),
+            self.tabs[i].ifccad_session.as_ref(),
         )?;
 
         if set_current_path {
             self.tabs[i].current_path = Some(path.clone());
             self.tabs[i].scene.document.version = version;
             self.aec_auto_open_project_for_tab(i);
+            if path_changed {
+                self.adopt_saved_path(i, &path);
+            }
         }
         self.refresh_native_edit_guard_after_save(i, &path, path_changed, destination_lease);
         self.tabs[i].dirty = false;
@@ -2189,6 +2470,7 @@ impl OpenCADStudio {
         path: std::path::PathBuf,
         doc: document::Document,
         mut caches: crate::scene::DerivedCaches,
+        ifccad_session: Option<ocs_save::IfccadSession>,
     ) -> Task<Message> {
         // If the user clicked Cancel while the parser was running, the
         // overlay state was cleared and we silently drop the result.
@@ -2340,7 +2622,13 @@ impl OpenCADStudio {
         self.tabs[i].xref_report = caches
             .xrefs
             .iter()
-            .map(|item| (item.name.clone(), item.path.clone(), item.status.clone()))
+            .map(|item| {
+                (
+                    item.name.clone(),
+                    item.path.clone(),
+                    crate::app::control::xref_status_name(&item.status),
+                )
+            })
             .collect();
         if missing > 0 {
             self.command_line.push_output(
@@ -2381,7 +2669,19 @@ impl OpenCADStudio {
         self.install_native_edit_guard(i, &path, opened_fingerprint);
         self.tabs[i].scene.material_base_dir = path.parent().map(std::path::Path::to_path_buf);
         self.tabs[i].scene.document = doc;
+        self.tabs[i].xref_unloaded =
+            crate::io::xref_model::UnloadSet::from_document(&self.tabs[i].scene.document);
         self.tabs[i].ifccad_alpha_acknowledged = false;
+        if let Some(session) = ifccad_session.as_ref().filter(|s| s.has_blocked_entities()) {
+            for (id, reason) in session.blocked_entities() {
+                self.command_line.push_info(
+                    crate::tf!("IFCCAD entity {id} retained without geometry: {reason}").as_ref(),
+                );
+            }
+            self.command_line.push_info(
+                crate::t!("Autosave is disabled for this drawing because it contains retained IFCCAD entities. Save as IFCCAD to keep them.").as_ref(),
+            );
+        }
         // A walk belongs to the drawing it was opened on. Loading a document
         // into this tab ends any walk it still held, so the new drawing can
         // never render under the previous one's hide.
@@ -2586,14 +2886,17 @@ impl OpenCADStudio {
         // The document and its derived caches have settled: the next message
         // boundary announces `DocumentOpened` to native plugins exactly once
         // for this load (API v9).
-        self.tabs[i].note_document_loaded();
+        self.tabs[i].note_document_loaded(ifccad_session);
         // The tab list just changed (and the active tab with it): remember
         // it for the next boot's restore flow (web session memory).
         #[cfg(target_arch = "wasm32")]
         self.persist_web_session();
-        // A running script does not stop at the recovery dialog; the
-        // report is already written and the repairs were on the command line.
-        let recovery_report = recovery_report.filter(|_| !self.script_running);
+        // A running script or an automation open does not stop at the
+        // recovery dialog; the report is already written and the repairs
+        // were on the command line.
+        let recovery_report = recovery_report.filter(|_| {
+            !self.script_running && !crate::app::control::controlled_open_pending(self)
+        });
         let pending_open_task = if let Some(report) = recovery_report {
             self.recovery_report = Some(report);
             self.active_modal = Some(crate::app::ModalKind::Recovery);
@@ -2615,8 +2918,9 @@ impl OpenCADStudio {
                 // Read-only/MCP evaluation sessions must remain non-blocking:
                 // report missing fonts through control state, but never offer
                 // a network/download mutation from a read-only launch.
-                // A running script reports them instead of stopping at a dialog.
-                if !missing.is_empty() && self.script_running {
+                // A running script, or a user who turned the window off, gets
+                // them on the command line instead of a dialog.
+                if !missing.is_empty() && (self.script_running || !self.check_missing_fonts) {
                     let list = format!("{}: {}", crate::t!("Missing fonts"), missing.join(", "));
                     self.command_line.push_warning(&list);
                 } else if !missing.is_empty() && self.check_missing_fonts && !self.read_only {
@@ -2661,7 +2965,24 @@ impl OpenCADStudio {
         if path.extension().is_none() {
             path.set_extension("dwg");
         }
-        let document = self.tabs[i].scene.document_for_save();
+        let ifccad_session = if matches!(
+            &source,
+            crate::modules::insert::block_cmdline::WblockSource::Drawing
+        ) {
+            self.tabs[i].ifccad_session.clone()
+        } else {
+            None
+        };
+        if let Some(session) = &ifccad_session {
+            let ext = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default();
+            if let Err(error) = session.check_destination(&self.tabs[i].scene.document, ext) {
+                return Task::done(Message::WblockWriteFinished("*".into(), path, Err(error)));
+            }
+        }
+        let document = self.tabs[i].document_for_save();
         if let crate::modules::insert::block_cmdline::WblockSource::Objects {
             handles,
             base,
@@ -2674,7 +2995,6 @@ impl OpenCADStudio {
                     self.push_undo_snapshot(i, "WBLOCK");
                     self.tabs[i].scene.erase_entities(handles);
                     self.tabs[i].dirty = true;
-                    self.tabs[i].scene.bump_geometry();
                     self.refresh_properties();
                 }
                 crate::ui::window::block_definition::BlockObjectMode::Convert => {
@@ -2704,7 +3024,6 @@ impl OpenCADStudio {
                     };
                     let _ = self.tabs[i].scene.create_block_with_options(options);
                     self.tabs[i].dirty = true;
-                    self.tabs[i].scene.bump_geometry();
                     self.refresh_properties();
                 }
             }
@@ -2713,36 +3032,67 @@ impl OpenCADStudio {
             crate::modules::insert::block_cmdline::WblockSource::Block(name) => name.clone(),
             _ => "*".to_string(),
         };
-        let worker_path = path.clone();
-        background_task(
-            crate::t!("WBLOCK save"),
-            move || {
-                let out_doc = match source {
-                    crate::modules::insert::block_cmdline::WblockSource::Block(name) => {
-                        let mut d =
-                            crate::modules::insert::wblock::extract_block_to_doc(&document, &name)
-                                .map_err(|e| e.to_string())?;
-                        d.header.insertion_units = unit;
-                        d
-                    }
-                    crate::modules::insert::block_cmdline::WblockSource::Drawing => {
-                        let mut d = document.clone();
-                        d.header.insertion_units = unit;
-                        d
-                    }
-                    crate::modules::insert::block_cmdline::WblockSource::Objects {
-                        handles,
-                        base,
-                        ..
-                    } => crate::modules::insert::wblock::extract_entities_to_doc_with_base(
-                        &document, &handles, base, unit,
+        let extract = move || -> Result<document::Document, String> {
+            use crate::modules::insert::{block_cmdline::WblockSource, wblock};
+            let mut extracted = match source {
+                WblockSource::Block(name) => wblock::extract_block_to_doc(&document, &name),
+                WblockSource::Drawing => Ok(document),
+                WblockSource::Objects { handles, base, .. } => {
+                    wblock::extract_entities_to_doc_with_base(&document, &handles, base, unit)
+                }
+            }
+            .map_err(|error| error.to_string())?;
+            extracted.header.insertion_units = unit;
+            Ok(extracted)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let worker_path = path.clone();
+            background_task(
+                crate::t!("WBLOCK save"),
+                move || {
+                    crate::io::save_wblock_snapshot(
+                        extract()?,
+                        &worker_path,
+                        ifccad_session.as_ref(),
                     )
-                    .map_err(|e| e.to_string())?,
-                };
-                crate::io::save(&out_doc, &worker_path).map_err(|e| e.to_string())
-            },
-            move |result| Message::WblockWriteFinished(display, path, result),
-        )
+                },
+                move |result| Message::WblockWriteFinished(display, path, result),
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let ext = path
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let filename = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            Task::perform(
+                async move {
+                    let document = extract()?;
+                    let version = document.version;
+                    let prepared = crate::io::prepare_document_for_save(document, version);
+                    crate::io::serialize_prepared_document(
+                        &prepared,
+                        &ext,
+                        false,
+                        ifccad_session.as_ref(),
+                    )
+                    .await
+                },
+                move |result| Message::WebWblockSerialized {
+                    block_name: display,
+                    path,
+                    filename,
+                    result,
+                },
+            )
+        }
     }
 
     pub(super) fn on_wblock_save_result_some(
@@ -2751,7 +3101,7 @@ impl OpenCADStudio {
         path: std::path::PathBuf,
     ) -> Task<Message> {
         let i = self.active_tab;
-        let document = self.tabs[i].scene.document_for_save();
+        let document = self.tabs[i].document_for_save();
         let handles: Vec<_> = self.tabs[i].scene.selected.iter().copied().collect();
         // Native: extraction and the file write both run on a background
         // thread, unchanged.
@@ -2812,7 +3162,9 @@ impl OpenCADStudio {
             let version = document.version;
             let prepared = crate::io::prepare_document_for_save(document, version);
             Task::perform(
-                async move { crate::io::serialize_prepared_document(&prepared, &ext, false).await },
+                async move {
+                    crate::io::serialize_prepared_document(&prepared, &ext, false, None).await
+                },
                 move |result| Message::WebWblockSerialized {
                     block_name,
                     path,
@@ -2825,9 +3177,9 @@ impl OpenCADStudio {
 
     /// Web SAVEALL: every dirty tab that already has a name-only path is
     /// serialized and downloaded in one pass — the worker-routed counterpart
-    /// of a single web Save. Each tab is prepared (state sync + clone +
-    /// style/dimension bake) once up front on the main thread, then the
-    /// DWG/DXF writer passes run serially on the serializer worker — the
+    /// of a single web Save. State sync and snapshot capture happen up front;
+    /// style/dimension preparation happens one document at a time immediately
+    /// before its serial DWG/DXF writer pass on the serializer worker — the
     /// same single-future structure the autosave round uses. The browser may
     /// ask once for permission to download several files, which is the
     /// platform's price. Clean tabs are skipped (re-downloading identical
@@ -2852,7 +3204,7 @@ impl OpenCADStudio {
             return Task::none();
         }
         let mut skipped = 0usize;
-        let mut pending: Vec<(crate::app::WebSaveallEntry, document::Document)> = Vec::new();
+        let mut pending = Vec::new();
         for t in 0..self.tabs.len() {
             if self.tabs[t].is_start || self.tabs[t].block_test.is_some() {
                 continue;
@@ -2898,8 +3250,9 @@ impl OpenCADStudio {
                 result: Ok(Vec::new()),
             };
             pending.push((
-                entry,
-                crate::io::prepare_document_for_save(tab.scene.document_for_save(), version),
+                (entry, tab.ifccad_session.clone()),
+                tab.document_for_save(),
+                version,
             ));
         }
         if pending.is_empty() {
@@ -2909,9 +3262,14 @@ impl OpenCADStudio {
         Task::perform(
             async move {
                 let mut results = Vec::with_capacity(pending.len());
-                for (mut entry, prepared) in pending {
-                    entry.result =
-                        crate::io::serialize_prepared_document(&prepared, &entry.ext, false).await;
+                for ((mut entry, session), prepared) in crate::io::prepare_save_batch(pending) {
+                    entry.result = crate::io::serialize_prepared_document(
+                        &prepared,
+                        &entry.ext,
+                        false,
+                        session.as_ref(),
+                    )
+                    .await;
                     results.push(entry);
                 }
                 results
@@ -3004,21 +3362,59 @@ impl OpenCADStudio {
     }
 
     pub(super) fn on_step_export_path_some(&mut self, path: std::path::PathBuf) -> Task<Message> {
+        use document::EntityType;
         let i = self.active_tab;
-        // Export uses LOD 0 (full resolution); see StlExportPath above.
-        let meshes: Vec<crate::scene::model::mesh_model::MeshModel> = self.tabs[i]
-            .scene
-            .meshes
-            .values()
-            .filter_map(|s| s.lods.first().cloned())
+        let scene = &self.tabs[i].scene;
+        // Every object with a 3D mesh, in handle order: its ACIS data (lifted
+        // on the worker) for an exact B-rep, and the full-resolution mesh
+        // (LOD 0; see StlExportPath above) to fall back on.
+        let mut handles: Vec<_> = scene.meshes.keys().copied().collect();
+        handles.sort_unstable_by_key(|h| h.value());
+        let objects: Vec<_> = handles
+            .into_iter()
+            .filter_map(|handle| {
+                let mesh = scene.meshes.get(&handle)?.lods.first()?.clone();
+                let entity = scene.document.get_entity(handle);
+                let (kind, acis, solid) = match entity {
+                    Some(EntityType::Solid3D(e)) => ("Solid", Some(e.acis_data.clone()), true),
+                    Some(EntityType::Body(e)) => ("Body", Some(e.acis_data.clone()), true),
+                    Some(EntityType::Region(e)) => ("Region", Some(e.acis_data.clone()), false),
+                    Some(EntityType::Surface(e)) => ("Surface", Some(e.acis_data.clone()), false),
+                    _ => ("Mesh", None, true),
+                };
+                let layer = entity.map(|e| e.common().layer.clone());
+                let [r, g, b, _] = mesh.color;
+                let name = format!("{kind} {:X}", handle.value());
+                Some((acis, solid, mesh, name, layer, [r, g, b].map(f64::from)))
+            })
             .collect();
+        let unit_mm =
+            crate::app::properties::insunits_to_mm(scene.document.header.insertion_units)
+                .unwrap_or(1.0);
+        let schema = self.step_schema;
+        let product = self.tabs[i]
+            .current_path
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .map_or_else(|| "OpenCADStudio".to_string(), |s| s.to_string_lossy().into_owned());
         let worker_path = path.clone();
         background_task(
             crate::t!("STEP export"),
             move || {
-                let mesh_refs: Vec<_> = meshes.iter().collect();
-                let text = crate::io::step::build_step(&mesh_refs)
-                    .ok_or_else(|| "no mesh data to export".to_string())?;
+                let items: Vec<_> = objects
+                    .into_iter()
+                    .map(|(acis, solid, mesh, name, layer, color)| crate::io::step::StepItem {
+                        body: acis.as_ref().and_then(
+                            crate::scene::convert::solid3d_tess::kernel_acis_body,
+                        ),
+                        solid,
+                        mesh: Some(mesh),
+                        name,
+                        layer,
+                        color: Some(color.map(|c| c.clamp(0.0, 1.0))),
+                    })
+                    .collect();
+                let text = crate::io::step::build_step(&items, unit_mm, schema, &product)?;
                 write_export(&worker_path, text.as_bytes())
             },
             move |result| Message::StepExportFinished(path, result),
@@ -3060,14 +3456,17 @@ impl OpenCADStudio {
         )
     }
 
-    pub(super) fn on_obj_import_path_some(&mut self, path: std::path::PathBuf) -> Task<Message> {
+    pub(in crate::app) fn on_obj_import_path_some(
+        &mut self,
+        path: std::path::PathBuf,
+    ) -> Task<Message> {
         let tab_id = self.tabs[self.active_tab].id;
         let worker_path = path.clone();
         background_task(
             crate::t!("OBJ import"),
             move || {
                 let src = std::fs::read_to_string(&worker_path).map_err(|e| e.to_string())?;
-                crate::io::obj::parse_obj(&src, [0.7, 0.7, 0.85, 1.0])
+                crate::io::obj::parse_obj(&src)
                     .ok_or_else(|| "no usable geometry in file".to_string())
             },
             move |result| Message::ObjImportFinished(tab_id, path, result),
@@ -3088,6 +3487,17 @@ impl OpenCADStudio {
         // A save is a field evaluation event (FIELDEVAL bit 2).
         self.tabs[i].scene.update_fields(2, None);
         self.prepare_snapshot_save(i);
+    }
+
+    /// Point the drawing at the file it now lives in. The fields that report
+    /// the drawing's own file (FILENAME, DWGNAME, DWGPREFIX) read
+    /// `document.source_path`, which is only written when a file is opened —
+    /// so without this a Save As left them naming the file the drawing came
+    /// from (and a new drawing stuck on `Drawing1.dwg`). The save event is
+    /// re-raised so the displayed text follows the new name.
+    pub(in crate::app) fn adopt_saved_path(&mut self, i: usize, path: &std::path::Path) {
+        self.tabs[i].scene.document.source_path = Some(path.to_string_lossy().into_owned());
+        self.tabs[i].scene.update_fields(2, None);
     }
 
     /// Bring the drawing state the file stores up to date, without the save
@@ -3235,10 +3645,19 @@ impl OpenCADStudio {
         // drawings. Completion (download + bookkeeping) continues in
         // `on_web_save_serialized`.
         let prepared =
-            crate::io::prepare_document_for_save(self.tabs[i].scene.document_for_save(), version);
+            crate::io::prepare_document_for_save(self.tabs[i].document_for_save(), version);
         let allow_loss = std::mem::take(&mut self.conversion_loss_allowed);
+        let ifccad_session = self.tabs[i].ifccad_session.clone();
         Task::perform(
-            async move { crate::io::serialize_prepared_document(&prepared, &ext, allow_loss).await },
+            async move {
+                crate::io::serialize_prepared_document(
+                    &prepared,
+                    &ext,
+                    allow_loss,
+                    ifccad_session.as_ref(),
+                )
+                .await
+            },
             move |result| Message::WebSaveSerialized {
                 tab_id,
                 filename,
@@ -3275,6 +3694,9 @@ impl OpenCADStudio {
         let bytes = match result {
             Ok(bytes) => bytes,
             Err(error) => {
+                if crate::io::host_bridge::is_embed_mode() {
+                    crate::io::host_bridge::emit_error("save_failed", &error);
+                }
                 self.command_line
                     .push_error(crate::tf!("Save failed: {error}").as_ref());
                 crate::io::fs_access::end_web_save(tab_id);
@@ -3340,7 +3762,23 @@ impl OpenCADStudio {
         }
         // The download is the only artifact of the save — fire it even if the
         // tab was closed while serialization was in flight.
-        crate::sys::download_bytes(&filename, &bytes);
+        if crate::io::host_bridge::is_embed_mode() {
+            if let Some(fmt) = crate::io::host_bridge::cad_save_format(&filename) {
+                crate::io::host_bridge::emit_save(
+                    &filename,
+                    fmt,
+                    &bytes,
+                    tab_id,
+                    geometry_epoch,
+                    edit_revision,
+                    camera_generation,
+                );
+            } else {
+                crate::sys::download_bytes(&filename, &bytes);
+            }
+        } else {
+            crate::sys::download_bytes(&filename, &bytes);
+        }
         self.finalize_web_save(
             tab_id,
             filename,
@@ -3408,19 +3846,25 @@ impl OpenCADStudio {
         // The save settled (download or in-place write): release the
         // in-flight slot the on_save_file guard refuses against.
         crate::io::fs_access::end_web_save(tab_id);
-        let cache_name = std::path::Path::new(&filename)
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| filename.clone());
-        let path = std::path::PathBuf::from(cache_name);
-        let mut recent_task = Task::perform(
-            async move {
-                crate::io::web_recent::store(&path.to_string_lossy(), &bytes)
-                    .await
-                    .map(|_| path)
-            },
-            Message::WebRecentStored,
-        );
+        let embed_mode = crate::io::host_bridge::is_embed_mode();
+        let hold_for_host_ack = crate::io::host_bridge::holds_dirty_for_ack(&filename);
+        let mut recent_task = if embed_mode {
+            Task::none()
+        } else {
+            let cache_name = std::path::Path::new(&filename)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| filename.clone());
+            let path = std::path::PathBuf::from(cache_name);
+            Task::perform(
+                async move {
+                    crate::io::web_recent::store(&path.to_string_lossy(), &bytes)
+                        .await
+                        .map(|_| path)
+                },
+                Message::WebRecentStored,
+            )
+        };
         let Some(i) = self.tabs.iter().position(|tab| tab.id == tab_id) else {
             return recent_task;
         };
@@ -3438,7 +3882,7 @@ impl OpenCADStudio {
         let snapshot_is_current = self.tabs[i].scene.geometry_epoch == geometry_epoch
             && self.tabs[i].edit_revision == edit_revision
             && self.tabs[i].scene.camera_generation == camera_generation;
-        if snapshot_is_current {
+        if snapshot_is_current && !hold_for_host_ack {
             self.tabs[i].dirty = false;
             self.tabs[i].scene.note_tables_saved();
         }
@@ -3448,30 +3892,34 @@ impl OpenCADStudio {
         // writing the same key: its write would land AFTER the remove and
         // resurrect the snapshot (with a newer mtime, so the next scan would
         // offer it as recoverable). Defer the removes to the end of the round.
-        let new_key = self.tabs[i]
-            .current_path
-            .as_ref()
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if self.web_autosave_in_flight {
-            self.web_autosave_clear_after.push(autosave_key);
-            if !new_key.is_empty() {
-                self.web_autosave_clear_after.push(new_key);
+        if !embed_mode {
+            let new_key = self.tabs[i]
+                .current_path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if self.web_autosave_in_flight {
+                self.web_autosave_clear_after.push(autosave_key);
+                if !new_key.is_empty() {
+                    self.web_autosave_clear_after.push(new_key);
+                }
+            } else {
+                recent_task = Task::batch([
+                    recent_task,
+                    Task::perform(
+                        async move {
+                            let _ = crate::io::web_autosave::remove(&autosave_key).await;
+                            let _ = crate::io::web_autosave::remove(&new_key).await;
+                        },
+                        |_| Message::Noop,
+                    ),
+                ]);
             }
-        } else {
-            recent_task = Task::batch([
-                recent_task,
-                Task::perform(
-                    async move {
-                        let _ = crate::io::web_autosave::remove(&autosave_key).await;
-                        let _ = crate::io::web_autosave::remove(&new_key).await;
-                    },
-                    |_| Message::Noop,
-                ),
-            ]);
         }
-        self.command_line
-            .push_output(crate::tf!("Saved: {filename}").as_ref());
+        if !hold_for_host_ack {
+            self.command_line
+                .push_output(crate::tf!("Saved: {filename}").as_ref());
+        }
         Task::batch([recent_task, self.finish_web_save(true)])
     }
 
@@ -3603,7 +4051,7 @@ impl OpenCADStudio {
             return self.open_save_dialog_window(i);
         }
         if purpose != crate::app::SavePurpose::Autosave
-            && !set_current_path
+            && destination_is_current
             && self.tabs[i].edit_lock_conflict
         {
             let error = "Drawing edit lock is held by another editor.".to_string();
@@ -3702,7 +4150,7 @@ impl OpenCADStudio {
             crate::ui::wrap_bar::dropdown_bounds(crate::app::view::VIEWPORT_CAPTURE_BOUNDS_ID)
         });
         let clone_started = iced::time::Instant::now();
-        let mut snapshot = self.tabs[i].scene.document_for_save();
+        let mut snapshot = self.tabs[i].document_for_save();
         // First save: references attached with a relative path type while
         // the drawing had no file become relative to it.
         if self.tabs[i].current_path.is_none() && purpose != crate::app::SavePurpose::Autosave {
@@ -3714,7 +4162,10 @@ impl OpenCADStudio {
         }
         // Save-As across folders: rebase relative reference paths onto the
         // new base dir inside the snapshot only (live strings are untouched).
-        if purpose == crate::app::SavePurpose::SaveAs {
+        if matches!(
+            purpose,
+            crate::app::SavePurpose::SaveAs | crate::app::SavePurpose::SaveAsNew
+        ) {
             let old_base = self.tabs[i]
                 .current_path
                 .as_ref()
@@ -3744,10 +4195,10 @@ impl OpenCADStudio {
         let backup = purpose != crate::app::SavePurpose::Autosave && self.backup_on_save;
         let verification = if check_external_change && purpose != crate::app::SavePurpose::Autosave
         {
-            let expected = if set_current_path {
-                None
-            } else {
+            let expected = if destination_is_current {
                 self.tabs[i].disk_fingerprint.clone()
+            } else {
+                None
             };
             if self.pending_save_leases.contains_key(&tab_id) {
                 Self::native_save_verification(
@@ -3778,6 +4229,7 @@ impl OpenCADStudio {
                             revision,
                             camera_generation,
                             path,
+                            physical_path: None,
                             version,
                             previous_autosave,
                             set_current_path,
@@ -3791,8 +4243,15 @@ impl OpenCADStudio {
                 );
             }
         };
-        let worker_path = path.clone();
+        // Resolve only the writer's path. The logical path below remains the
+        // reference base and the path installed on successful completion.
+        let worker_path = if destination_is_current {
+            std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone())
+        } else {
+            path.clone()
+        };
         let capture_window = thumbnail.and(capture_bounds).and(self.main_window);
+        let ifccad_session = self.tabs[i].ifccad_session.clone();
         let mut work = Some((
             snapshot,
             thumbnail,
@@ -3804,6 +4263,7 @@ impl OpenCADStudio {
             previous_autosave,
         ));
         let mut run_save = move |screenshot: Option<iced::window::Screenshot>| {
+            let ifccad_session = ifccad_session.clone();
             let (
                 mut snapshot,
                 thumbnail,
@@ -3818,7 +4278,9 @@ impl OpenCADStudio {
                 .expect("save capture produced more than one result");
             Task::perform(
                 async move {
-                    let (result, refreshed_preview) = std::thread::spawn(move || {
+                    let physical_path = destination_is_current.then(|| worker_path.clone());
+                    let logical_path = destination_is_current.then(|| path.clone());
+                    let (result, refreshed_preview) = native_save_worker(move || {
                         let mut refreshed_preview = None;
                         if let Some(png) = thumbnail {
                             let started = iced::time::Instant::now();
@@ -3845,16 +4307,14 @@ impl OpenCADStudio {
                             expected_fingerprint,
                             verify_reader,
                             allow_conversion_loss,
+                            purpose == crate::app::SavePurpose::SaveAsNew,
+                            logical_path.as_deref(),
+                            ifccad_session.as_ref(),
                         );
                         (result, refreshed_preview)
                     })
-                    .join()
-                    .unwrap_or_else(|_| {
-                        (
-                            Err(crate::io::SaveFailure::other("save worker panicked")),
-                            None,
-                        )
-                    });
+                    .await
+                    .unwrap_or_else(|error| (Err(error), None));
                     crate::app::SaveOutcome {
                         job_id,
                         tab_id,
@@ -3862,6 +4322,7 @@ impl OpenCADStudio {
                         revision,
                         camera_generation,
                         path,
+                        physical_path,
                         version,
                         previous_autosave,
                         set_current_path,
@@ -3916,7 +4377,10 @@ impl OpenCADStudio {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn on_save_finished(&mut self, outcome: crate::app::SaveOutcome) -> Task<Message> {
+    pub(super) fn on_save_finished(
+        &mut self,
+        mut outcome: crate::app::SaveOutcome,
+    ) -> Task<Message> {
         let latest = self.active_save_jobs.get(&outcome.tab_id).copied() == Some(outcome.job_id);
         if latest {
             self.active_save_jobs.remove(&outcome.tab_id);
@@ -3936,6 +4400,11 @@ impl OpenCADStudio {
             return Task::none();
         }
 
+        if outcome.result.is_ok() {
+            if let Some(physical) = outcome.physical_path.as_deref() {
+                outcome.result = crate::io::verify_save_destination(&outcome.path, physical);
+            }
+        }
         if let Err(error) = &outcome.result {
             if error.externally_modified && outcome.purpose != crate::app::SavePurpose::Autosave {
                 let file_name = outcome
@@ -4021,7 +4490,9 @@ impl OpenCADStudio {
                 self.command_line
                     .push_output(crate::t!("Autosaved 1 drawing").as_ref());
             }
-            crate::app::SavePurpose::Manual | crate::app::SavePurpose::SaveAs => {
+            crate::app::SavePurpose::Manual
+            | crate::app::SavePurpose::SaveAs
+            | crate::app::SavePurpose::SaveAsNew => {
                 let path_changed = outcome.set_current_path
                     && self.tabs[i]
                         .current_path
@@ -4047,7 +4518,10 @@ impl OpenCADStudio {
                     self.tabs[i].current_path = Some(outcome.path.clone());
                     self.tabs[i].scene.document.version = outcome.version;
                     self.aec_auto_open_project_for_tab(i);
-                    if outcome.purpose == crate::app::SavePurpose::SaveAs {
+                    if matches!(
+                        outcome.purpose,
+                        crate::app::SavePurpose::SaveAs | crate::app::SavePurpose::SaveAsNew
+                    ) {
                         self.tabs[i].recovery_save_as_required = false;
                         // Save-As across folders: the save snapshot was rebased
                         // in `queue_native_save`; rebase the live document too
@@ -4205,7 +4679,13 @@ impl OpenCADStudio {
             i,
             conflict.path,
             conflict.version,
-            conflict.purpose,
+            // This dialog answer explicitly authorizes replacing the file
+            // that appeared while a create-only control save was running.
+            if conflict.purpose == crate::app::SavePurpose::SaveAsNew {
+                crate::app::SavePurpose::SaveAs
+            } else {
+                conflict.purpose
+            },
             conflict.continuation,
             conflict.set_current_path,
             false,
@@ -4272,6 +4752,13 @@ impl OpenCADStudio {
             return Task::none();
         }
         if self.read_only {
+            #[cfg(target_arch = "wasm32")]
+            if crate::io::host_bridge::is_embed_mode() {
+                crate::io::host_bridge::emit_error(
+                    "read_only",
+                    "Read-only session: saving is disabled.",
+                );
+            }
             self.command_line.push_error(
                 crate::t!("Read-only session (--read-only): saving is disabled.").as_ref(),
             );
@@ -4439,6 +4926,30 @@ impl OpenCADStudio {
                     ("DWG Files", "dwg")
                 };
             let close = self.close_save_dialog_window();
+            // macOS: a parentless panel opened while the Save As dialog
+            // closes loses the key window and dismisses itself (#3055);
+            // attach it to the main window as a sheet instead.
+            #[cfg(target_os = "macos")]
+            if let Some(window_id) = self.main_window {
+                let title = crate::t!("Save Drawing As").to_string();
+                let filter_label = filter_label.to_string();
+                let filter_ext = filter_ext.to_string();
+                let pick = iced::window::run(window_id, move |parent| {
+                    let mut dlg = crate::sys::blocking_file_dialog()
+                        .set_parent(parent)
+                        .set_title(&title)
+                        .set_file_name(&default_name)
+                        .add_filter(&filter_label, &[filter_ext.as_str()]);
+                    if let Some(dir) = seed_dir {
+                        dlg = dlg.set_directory(dir);
+                    }
+                    let path = dlg.save_file()?;
+                    crate::config::remember_dialog_dir(&path);
+                    Some(path)
+                })
+                .map(Message::SaveDialogPathPicked);
+                return Task::batch([close, pick]);
+            }
             let pick = Task::perform(
                 async move {
                     let mut dlg = crate::sys::file_dialog()
@@ -4476,7 +4987,9 @@ impl OpenCADStudio {
             // A registered host save hook takes the bytes through the
             // download path, so no file picker opens.
             let route = crate::io::fs_access::save_route(
-                crate::io::fs_access::supported() && crate::sys::save_hook().is_none(),
+                crate::io::fs_access::supported()
+                    && crate::sys::save_hook().is_none()
+                    && !crate::io::host_bridge::is_embed_mode(),
                 self.save_plain_reuse_fs_handle,
                 crate::io::fs_access::handle_ext(tab_id).as_deref(),
                 ext,
@@ -4708,9 +5221,14 @@ impl OpenCADStudio {
             return (!losses.is_empty()).then_some(losses);
         };
         let prepared =
-            crate::io::prepare_document_for_save(self.tabs[i].scene.document_for_save(), version);
+            crate::io::prepare_document_for_save(self.tabs[i].document_for_save(), version);
         // A write that fails outright is reported by the save itself.
-        let losses = ocs_save::external_losses(&prepared, format).ok()?;
+        let losses = ocs_save::external_losses_for_edit(
+            &prepared,
+            format,
+            self.tabs[i].ifccad_session.as_ref(),
+        )
+        .ok()?;
         (!losses.is_empty()).then_some(losses)
     }
 
@@ -4955,7 +5473,61 @@ impl OpenCADStudio {
                     .chars()
                     .map(|c| if c.is_alphanumeric() { c } else { '_' })
                     .collect();
-                folder.join(format!("OpenCADStudio_{safe}_{}.sv$", self.tabs[i].id))
+                // Tab ids start again every session: the session keeps one
+                // session's copy from replacing another's.
+                folder.join(format!(
+                    "OpenCADStudio_{safe}_{}_{}.sv$",
+                    autosave_session(),
+                    self.tabs[i].id
+                ))
+            }
+        }
+    }
+
+    /// At startup: the recovery copies of unsaved drawings whose session has
+    /// ended (a crash, a forced quit) are moved aside, so this session's
+    /// autosaves never replace them, and the command line says where each one
+    /// is. A copy of an editor still running is left alone: each session holds
+    /// a lock for as long as it runs, which the system drops however it ends.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn recover_ended_session_autosaves(&mut self) {
+        // Locks of sessions that ended with no copy left are removed here.
+        let locks = autosave_session_dir().and_then(|dir| std::fs::read_dir(dir).ok());
+        for entry in locks.into_iter().flatten().flatten() {
+            if let Some(id) = entry.file_name().to_string_lossy().strip_suffix(".lock") {
+                session_running(id);
+            }
+        }
+        let Ok(entries) = std::fs::read_dir(self.save_file_folder()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let copy = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(stem) = name
+                .strip_prefix("OpenCADStudio_")
+                .and_then(|rest| rest.strip_suffix(".sv$"))
+            else {
+                continue;
+            };
+            if stem.ends_with(".ocs-recovered") {
+                continue;
+            }
+            // `<name>_<session>_<tab>`; a copy from before sessions were
+            // named has no lock to find and counts as ended.
+            let session = stem.rsplit('_').nth(1).unwrap_or_default();
+            if session_running(session) {
+                continue;
+            }
+            let kept = copy.with_file_name(format!(
+                "OpenCADStudio_{stem}.ocs-recovered.sv$"
+            ));
+            if std::fs::rename(&copy, &kept).is_ok() {
+                self.command_line.push_warning(&crate::tr!(
+                    "recovery",
+                    "unsaved-autosave",
+                    file = kept.display().to_string()
+                ));
             }
         }
     }
@@ -4983,6 +5555,10 @@ impl OpenCADStudio {
         for i in 0..self.tabs.len() {
             if self.tabs[i].block_test.is_some()
                 || !self.tabs[i].dirty
+                || self.tabs[i]
+                    .ifccad_session
+                    .as_ref()
+                    .is_some_and(ocs_save::IfccadSession::has_blocked_entities)
                 || self.active_save_jobs.contains_key(&self.tabs[i].id)
             {
                 continue;
@@ -5008,10 +5584,10 @@ impl OpenCADStudio {
     /// native `.sv$` copy — best-effort and non-destructive: no download, no
     /// recents update, dirty flag untouched. Snapshots run serially in one
     /// round; while it lasts (or a web save's thumbnail capture is pending)
-    /// further ticks are dropped, not queued. Each tab is prepared (clone +
-    /// style sync + dimension bake) once up front, then the DWG/DXF writer
-    /// pass runs on the serializer worker — the UI thread only awaits the
-    /// result between OPFS writes.
+    /// further ticks are dropped, not queued. Each tab's snapshot is captured
+    /// up front. Style sync and dimension baking run one snapshot at a time,
+    /// just before its worker writer pass and OPFS write, so pending tabs do
+    /// not retain every drawing's baked geometry simultaneously.
     #[cfg(target_arch = "wasm32")]
     pub(super) fn on_autosave(&mut self) -> Task<Message> {
         if self.web_autosave_in_flight || self.pending_web_thumbnail_save.is_some() {
@@ -5019,7 +5595,13 @@ impl OpenCADStudio {
         }
         let mut pending = Vec::new();
         for i in 0..self.tabs.len() {
-            if self.tabs[i].block_test.is_some() || !self.tabs[i].dirty {
+            if self.tabs[i].block_test.is_some()
+                || !self.tabs[i].dirty
+                || self.tabs[i]
+                    .ifccad_session
+                    .as_ref()
+                    .is_some_and(ocs_save::IfccadSession::has_blocked_entities)
+            {
                 continue;
             }
             // Same pre-serialize state sync the web Save flow performs
@@ -5038,11 +5620,7 @@ impl OpenCADStudio {
             let is_dxf = crate::io::source_is_dxf(tab.current_path.as_deref(), &tab.scene.document);
             let ext = if is_dxf { "dxf" } else { "dwg" }.to_string();
             let version = tab.scene.document.version;
-            pending.push((
-                name,
-                ext,
-                crate::io::prepare_document_for_save(tab.scene.document.clone(), version),
-            ));
+            pending.push(((name, ext), tab.scene.document.clone(), version));
         }
         if pending.is_empty() {
             return Task::none();
@@ -5051,10 +5629,11 @@ impl OpenCADStudio {
         Task::perform(
             async move {
                 let mut failure = None;
-                for (name, ext, prepared) in pending {
+                for ((name, ext), prepared) in crate::io::prepare_save_batch(pending) {
                     // Autosave exists to recover geometry, not pretty recents:
                     // no thumbnail capture, just bytes into OPFS.
-                    match crate::io::serialize_prepared_document(&prepared, &ext, false).await {
+                    match crate::io::serialize_prepared_document(&prepared, &ext, false, None).await
+                    {
                         Ok(bytes) => {
                             if let Err(error) =
                                 crate::io::web_autosave::snapshot(&name, &bytes, None).await
@@ -5342,6 +5921,9 @@ impl OpenCADStudio {
     /// skipped, with the active index remapped onto the filtered list.
     #[cfg(target_arch = "wasm32")]
     pub(super) fn persist_web_session(&self) {
+        if crate::io::host_bridge::is_embed_mode() {
+            return;
+        }
         let mut names: Vec<String> = Vec::new();
         let mut active = 0;
         for (index, tab) in self.tabs.iter().enumerate() {
@@ -5373,7 +5955,7 @@ impl OpenCADStudio {
         // path; anything the teardown race leaves behind is caught by the
         // next boot scan.
         #[cfg(target_arch = "wasm32")]
-        {
+        if !crate::io::host_bridge::is_embed_mode() {
             let mut keys = std::mem::take(&mut self.web_autosave_clear_after);
             // An in-flight round may still be writing snapshots right now;
             // its late writes would land AFTER these removes and resurrect
@@ -5518,8 +6100,7 @@ impl OpenCADStudio {
             let name = ratio_scale_name(factor);
             if !d.scales.iter().any(|(n, _)| n == &name) {
                 d.scales.push((name.clone(), factor));
-                d.scales
-                    .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                d.scales.sort_by(|a, b| a.1.total_cmp(&b.1));
             }
             name
         });
@@ -5608,6 +6189,21 @@ impl OpenCADStudio {
         };
         ps.rotation = plot_dialog_rotation(d, natural);
         let layout_area = d.area == "Layout";
+        // Millimetres one paper-space unit spans in a stored layout plot: a
+        // layout drawn in inches stays in inches when the sheet changes. Any
+        // other plot's scale says nothing about paper space (millimetres).
+        let layout_unit_mm = {
+            let ratio = ps.scale_numerator / ps.scale_denominator;
+            if ps.plot_type == PlotType::Layout
+                && !ps.flags.use_standard_scale
+                && ratio.is_finite()
+                && ratio > 1e-12
+            {
+                ratio * plot_paper_unit_mm(ps.paper_units)
+            } else {
+                1.0
+            }
+        };
         ps.plot_type = match d.area.as_str() {
             "Window" => PlotType::Window,
             "Layout" => PlotType::Layout,
@@ -5642,17 +6238,21 @@ impl OpenCADStudio {
         };
         if layout_area {
             // Paper layouts use physical paper-space coordinates, independently
-            // of INSUNITS and the model's scale family. One unit in a metric
-            // paper layout is 1 mm; on an inch plotter, 1 inch is 25.4 such
-            // units. Using dialog_plot_scale_ratio() here incorrectly brings
-            // the model unit conversion (1000 for metres) into the paper
-            // sheet: A3 then appears as 0.420 x 0.297 instead of 420 x 297.
+            // of INSUNITS and the model's scale family, and keep the unit the
+            // layout is drawn in: a metric layout counts 1 mm per unit (on an
+            // inch plotter, 1 inch is 25.4 such units), an inch layout 1 inch
+            // per unit. Using dialog_plot_scale_ratio() here incorrectly
+            // brings the model unit conversion (1000 for metres) into the
+            // paper sheet: A3 then appears as 0.420 x 0.297 instead of 420 x
+            // 297. Resetting an inch layout to millimetres drew ARCH D 914
+            // units wide (#3131).
             let page_unit_mm = plot_paper_unit_mm(ps.paper_units);
+            let denominator = page_unit_mm / layout_unit_mm;
             ps.scale_type = ScaledType::OneToOne;
             ps.flags.use_standard_scale = false;
             ps.scale_numerator = 1.0;
-            ps.scale_denominator = page_unit_mm;
-            ps.standard_scale_factor = stored_scale_factor(1.0 / page_unit_mm, ps.paper_units);
+            ps.scale_denominator = denominator;
+            ps.standard_scale_factor = stored_scale_factor(1.0 / denominator, ps.paper_units);
         } else if d.fit_to_paper {
             ps.set_scale_to_fit();
             // The commercial application marks fitted plots with the
@@ -5755,6 +6355,15 @@ impl OpenCADStudio {
     fn refresh_current_plot_context(&mut self) {
         let i = self.active_tab;
         if self.tabs[i].scene.current_layout == "Model" {
+            self.plot_dialog.paper_space = false;
+            // Layout is a paper-only plot area. Its saved fixed scale can put
+            // every model object outside the sheet, making direct PREVIEW and
+            // SVG/PDF export look blank. Match the Plot dialog's existing
+            // normalization instead of carrying that state into Model.
+            if self.plot_dialog.area == "Layout" {
+                self.plot_dialog.area = "Extents".into();
+                self.normalize_common_plot_dialog();
+            }
             return;
         }
         self.plot_dialog.paper_space = true;
@@ -5813,7 +6422,10 @@ impl OpenCADStudio {
             })?]
         };
         let style = self.dialog_plot_style(&self.plot_dialog);
-        crate::io::pdf_export::export_pdf_pages(&pages, path, style.as_ref())?;
+        if !all_layouts {
+            self.validate_geopdf_page(&pages[0])?;
+        }
+        crate::io::pdf_export::export_plot_pdf_pages(&pages, path, style.as_ref())?;
         let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         let sheet = pages
             .first()
@@ -5844,7 +6456,7 @@ impl OpenCADStudio {
             return Err(crate::t!("Nothing to publish: no page could be built.").into_owned());
         }
         let style = self.dialog_plot_style(&self.plot_dialog);
-        crate::io::pdf_export::export_pdf_pages(&pages, path, style.as_ref())?;
+        crate::io::pdf_export::export_plot_pdf_pages(&pages, path, style.as_ref())?;
         let bytes = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
         let sheets = names
             .iter()
@@ -5882,6 +6494,9 @@ impl OpenCADStudio {
         &mut self,
         path: std::path::PathBuf,
     ) -> Task<Message> {
+        let is_svg = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
         self.refresh_current_plot_context();
         let Some(page) = self.direct_plot_page() else {
             self.command_line.push_error(
@@ -5889,18 +6504,21 @@ impl OpenCADStudio {
             );
             return Task::none();
         };
+        if !is_svg {
+            if let Err(error) = self.validate_geopdf_page(&page) {
+                self.command_line.push_error(&error);
+                return Task::none();
+            }
+        }
         let worker_path = path.clone();
         let open_when_done = self.plot_dialog.open_when_done;
         let work = move || {
             // SVG shares the plot page with PDF: pick the writer from the
             // chosen extension.
-            let result = if worker_path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-            {
+            let result = if is_svg {
                 crate::io::svg_export::export_svg(&page, &worker_path)
             } else {
-                crate::io::pdf_export::export_pdf(&page, &worker_path)
+                crate::io::pdf_export::export_plot_pdf(&page, &worker_path)
             };
             if result.is_ok() && open_when_done {
                 // A viewer that cannot start leaves the file written all the same.
@@ -5919,6 +6537,9 @@ impl OpenCADStudio {
         &mut self,
         path: std::path::PathBuf,
     ) -> Task<Message> {
+        let is_svg = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"));
         let job = match self.plot_dialog.area.as_str() {
             "Display" => self.display_plot_job(),
             "Extents" => self.extents_plot_job(),
@@ -5929,17 +6550,20 @@ impl OpenCADStudio {
                 .push_error(crate::t!("Plot area is empty. Pick a larger window.").as_ref());
             return Task::none();
         };
+        if !is_svg {
+            if let Err(error) = self.validate_geopdf_page(&page) {
+                self.command_line.push_error(&error);
+                return Task::none();
+            }
+        }
         let worker_path = path.clone();
         self.close_active_modal();
         let open_when_done = self.plot_dialog.open_when_done;
         let work = move || {
-            let result = if worker_path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-            {
+            let result = if is_svg {
                 crate::io::svg_export::export_svg(&page, &worker_path)
             } else {
-                crate::io::pdf_export::export_pdf(&page, &worker_path)
+                crate::io::pdf_export::export_plot_pdf(&page, &worker_path)
             };
             if result.is_ok() && open_when_done {
                 // A viewer that cannot start leaves the file written all the same.
@@ -6160,16 +6784,20 @@ impl OpenCADStudio {
         self.save_config();
         self.close_active_modal();
         let work = move || {
-            crate::io::pdf_export::export_pdf_pages(&pages, &worker_path, fallback_style.as_ref())
-                .map(|_| {
-                    crate::tf!(
-                        "Exported {} layouts to {}",
-                        pages.len(),
-                        worker_path.display()
-                    )
-                    .into_owned()
-                })
-                .map_err(|error| crate::tf!("Export failed: {error}").into_owned())
+            crate::io::pdf_export::export_plot_pdf_pages(
+                &pages,
+                &worker_path,
+                fallback_style.as_ref(),
+            )
+            .map(|_| {
+                crate::tf!(
+                    "Exported {} layouts to {}",
+                    pages.len(),
+                    worker_path.display()
+                )
+                .into_owned()
+            })
+            .map_err(|error| crate::tf!("Export failed: {error}").into_owned())
         };
         self.run_print_all_work(dialog.background_publish, work)
     }
@@ -6249,6 +6877,144 @@ impl OpenCADStudio {
             self.report_plot_result(result, reopen_plot);
             Task::none()
         }
+    }
+
+    /// PNGOUT / JPGOUT / BMPOUT / TIFOUT: `handles` drawn as they plot,
+    /// fitted into an image the size of the drawing area, on white.
+    pub(in crate::app) fn raster_out(
+        &mut self,
+        cmd: &str,
+        handles: &[document::Handle],
+    ) -> Task<Message> {
+        let (ext, name, format) = match cmd {
+            "JPGOUT" => ("jpg", "JPEG", image::ImageFormat::Jpeg),
+            "BMPOUT" => ("bmp", "BMP", image::ImageFormat::Bmp),
+            "TIFOUT" => ("tif", "TIFF", image::ImageFormat::Tiff),
+            _ => ("png", "PNG", image::ImageFormat::Png),
+        };
+        let Some((page, width, height)) = self.raster_out_page(handles) else {
+            self.command_line.push_error(
+                crate::t!("None of the selected entities could be exported.").as_ref(),
+            );
+            return Task::none();
+        };
+        let start = move |path: std::path::PathBuf| {
+            background_task(
+                crate::t!("Export"),
+                move || {
+                    let bytes = raster_page(&page, width, height, format)?;
+                    write_export(&path, &bytes)?;
+                    Ok(crate::tf!("Exported: {}", path.display()).into_owned())
+                },
+                |result| Message::BackgroundIoFinished(result, false),
+            )
+        };
+        let file_name = format!("{}.{ext}", self.active_stem(""));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = name;
+            start(std::path::PathBuf::from(file_name))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut start = Some(start);
+            Task::perform(
+                async move {
+                    crate::sys::file_dialog()
+                        .set_title(crate::t!("Export").as_ref())
+                        .set_file_name(&file_name)
+                        .add_filter(name, &[ext])
+                        .add_filter(crate::t!("All Files").as_ref(), &["*"])
+                        .save_file()
+                        .await
+                        .map(|h| crate::sys::handle_path(&h))
+                },
+                |path| path,
+            )
+            .then(move |path| match (path, start.take()) {
+                (Some(path), Some(start)) => start(path),
+                _ => Task::none(),
+            })
+        }
+    }
+
+    /// The plot page of `handles` alone, fitted with a margin into a sheet
+    /// the size of the drawing area at 96 dpi, and that size in pixels.
+    /// `None` when they draw nothing.
+    pub(in crate::app) fn raster_out_page(
+        &self,
+        handles: &[document::Handle],
+    ) -> Option<(PdfPageInput, u32, u32)> {
+        let scene = &self.tabs[self.active_tab].scene;
+        let wanted: rustc_hash::FxHashSet<document::Handle> = handles.iter().copied().collect();
+        // Keep the selected items; `split` counts the kept ones of the
+        // first group.
+        fn keep<T>(items: &mut Vec<T>, split: &mut usize, mut keep: impl FnMut(&T) -> bool) {
+            let (mut index, mut first) = (0, 0);
+            items.retain(|item| {
+                let kept = keep(item);
+                if kept && index < *split {
+                    first += 1;
+                }
+                index += 1;
+                kept
+            });
+            *split = first;
+        }
+        let mut content = plot_scene_content(scene, false, None);
+        let splits = &mut content.group_splits;
+        keep(
+            std::sync::Arc::make_mut(&mut content.wires),
+            &mut splits.wires,
+            |wire| {
+                crate::scene::Scene::handle_from_wire_name(&wire.name)
+                    .is_some_and(|h| wanted.contains(&h))
+            },
+        );
+        keep(&mut content.hatches, &mut splits.hatches, |hatch| {
+            hatch.entity.is_some_and(|h| wanted.contains(&h))
+        });
+        keep(&mut content.wipeouts, &mut splits.wipeouts, |hatch| {
+            hatch.entity.is_some_and(|h| wanted.contains(&h))
+        });
+        // ponytail: image models carry no entity handle, so raster images
+        // are left out; add one to ImageModel to export them too.
+        content.images.clear();
+        splits.images = 0;
+        let (min_x, min_y, max_x, max_y) = plot_content_extents(&content)?;
+        let (vp_w, vp_h) = scene.selection.borrow().view.vp_size;
+        let (width, height) = if vp_w >= 1.0 && vp_h >= 1.0 {
+            (vp_w.round() as u32, vp_h.round() as u32)
+        } else {
+            (1600, 1200)
+        };
+        // Paper at 96 dpi, so lineweights come out as on screen.
+        const MM_PER_PX: f64 = 25.4 / 96.0;
+        let (paper_w, paper_h) = (width as f64 * MM_PER_PX, height as f64 * MM_PER_PX);
+        let (content_w, content_h) = ((max_x - min_x).max(1e-9), (max_y - min_y).max(1e-9));
+        const MARGIN: f64 = 1.05;
+        let scale = ((paper_w / MARGIN) / content_w)
+            .min((paper_h / MARGIN) / content_h)
+            .max(1e-9);
+        let mut options = Self::pdf_plot_options(&self.plot_dialog);
+        options.text_as_outlines = true;
+        options.stamp = false;
+        options.scale_lineweights = false;
+        let page = PdfPageInput {
+            content,
+            paper_w,
+            paper_h,
+            offset_x: (paper_w - content_w * scale) * 0.5 / scale - min_x,
+            offset_y: (paper_h - content_h * scale) * 0.5 / scale - min_y,
+            rotation_deg: 0,
+            content_rotation: 0.0,
+            scale: scale as f32,
+            clip: None,
+            options,
+            plot_style: None,
+            geopdf: None,
+        };
+        Some((page, width, height))
     }
 
     /// Assemble a layout page for PDF export, preview, or printing.
@@ -6386,10 +7152,12 @@ impl OpenCADStudio {
                 offset_x,
                 offset_y,
                 rotation_deg: rotation,
+                content_rotation: 0.0,
                 scale: scale as f32,
                 clip,
                 options: Self::pdf_plot_options(&self.plot_dialog),
                 plot_style: self.dialog_plot_style(&self.plot_dialog),
+                geopdf: None,
             };
         }
 
@@ -6441,10 +7209,12 @@ impl OpenCADStudio {
             offset_x,
             offset_y,
             rotation_deg: 0,
+            content_rotation: 0.0,
             scale: 1.0,
             clip: None,
             options: Self::pdf_plot_options(&self.plot_dialog),
             plot_style: self.dialog_plot_style(&self.plot_dialog),
+            geopdf: None,
         }
     }
 
@@ -6558,14 +7328,21 @@ impl OpenCADStudio {
         // Small margin so the outermost strokes aren't clipped flush to the edge.
         let mx = ((x1 - x0) * 0.02).max(0.0);
         let my = ((y1 - y0) * 0.02).max(0.0);
-        self.plot_window = Some((
+        // Window selection is needed to run this one job, but QuickPrint must
+        // not change the user's saved Plot-area choice. The export helper has
+        // built its page before returning, so restoring here is final.
+        let previous_area = self.plot_dialog.area.clone();
+        self.plot_dialog.area = "Window".into();
+        self.plot_window = Some(self.view_frame_box((
             (x0 - mx) as f64,
             (y0 - my) as f64,
             (x1 + mx) as f64,
             (y1 + my) as f64,
-        ));
+        )));
         let path = self.quick_print_path();
-        self.on_plot_window_export_path_some(path)
+        let task = self.on_plot_window_export_path_some(path);
+        self.plot_dialog.area = previous_area;
+        task
     }
 
     /// Auto output path for quick print: the drawing's folder + name + a
@@ -6680,7 +7457,7 @@ impl OpenCADStudio {
             }
         }
         d.default_printer = crate::io::plot_device::default_printer_name();
-        d.plot_styles = crate::io::plot_style::available_ctb_names();
+        d.plot_styles = crate::io::plot_style::available_table_names();
         d.scales = scales;
         d.plot_views = plot_views;
         if d.scale.eq_ignore_ascii_case("fit") {
@@ -6764,9 +7541,7 @@ impl OpenCADStudio {
                 if factor.is_finite() && factor > 0.0 {
                     let name = self.plot_dialog.scale.clone();
                     self.plot_dialog.scales.push((name, factor));
-                    self.plot_dialog
-                        .scales
-                        .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                    self.plot_dialog.scales.sort_by(|a, b| a.1.total_cmp(&b.1));
                 }
             }
         } else {
@@ -7307,9 +8082,28 @@ impl OpenCADStudio {
                         d.paperspace_last = !d.paperspace_last
                     }
                     PlotFlag::Stamp => d.stamp = !d.stamp,
+                    // SVG-only preference; hidden and inert for printer/PDF
+                    // output exactly like the SVG file-format gate checks.
+                    PlotFlag::NonScalingStroke if d.to_file && d.file_svg => {
+                        d.non_scaling_stroke = !d.non_scaling_stroke;
+                    }
                     PlotFlag::HidePaperspace => d.hide_paperspace = !d.hide_paperspace,
                     PlotFlag::SaveToLayout => d.save_to_layout = !d.save_to_layout,
                     PlotFlag::OpenWhenDone => d.open_when_done = !d.open_when_done,
+                    PlotFlag::TextAsOutlines if d.to_file && d.file_svg => {
+                        d.text_as_outlines = !d.text_as_outlines;
+                    }
+                    PlotFlag::LayerAttributes if d.to_file && d.file_svg => {
+                        d.layer_attributes = !d.layer_attributes;
+                    }
+                    PlotFlag::GeoPdf
+                        if (d.to_file || cfg!(target_arch = "wasm32"))
+                            && (!d.file_svg || cfg!(target_arch = "wasm32"))
+                            && !d.paper_space
+                            && d.area != "Layout" =>
+                    {
+                        d.geopdf = !d.geopdf;
+                    }
                     _ => {}
                 }
                 Task::none()
@@ -7325,7 +8119,7 @@ impl OpenCADStudio {
                     self.plot_dialog.style_missing = false;
                     self.plot_dialog.style_error = None;
                 } else {
-                    match crate::io::plot_style::PlotStyleTable::load_named(&name) {
+                    match self.load_layout_plot_style(&name) {
                         Ok(table) => {
                             self.plot_dialog.style_name = table.name.clone();
                             self.plot_dialog.apply_plot_styles = true;
@@ -7653,18 +8447,16 @@ impl OpenCADStudio {
             self.plot_dialog.window = self.plot_window;
         }
         let mut style_error = None;
-        if !ps.current_style_sheet.is_empty()
-            && self
-                .active_plot_style
-                .as_ref()
-                .is_none_or(|table| !table.name.eq_ignore_ascii_case(&ps.current_style_sheet))
-        {
-            match crate::io::plot_style::PlotStyleTable::load_named(&ps.current_style_sheet) {
+        if !ps.current_style_sheet.is_empty() {
+            match self.load_layout_plot_style(&ps.current_style_sheet) {
                 Ok(table) => {
                     self.report_plot_style_warnings(&table);
                     self.active_plot_style = Some(table);
                 }
-                Err(error) => style_error = Some(error),
+                Err(error) => {
+                    self.active_plot_style = None;
+                    style_error = Some(error);
+                }
             }
         }
         let active_style_name = self
@@ -7773,8 +8565,7 @@ impl OpenCADStudio {
                     // A scale the drawing has no name for stays what it is.
                     let name = ratio_scale_name(target_factor);
                     d.scales.push((name.clone(), target_factor));
-                    d.scales
-                        .sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                    d.scales.sort_by(|a, b| a.1.total_cmp(&b.1));
                     name
                 })
             };
@@ -7904,6 +8695,19 @@ impl OpenCADStudio {
             );
             return Task::none();
         }
+        if d.geopdf
+            && !preview
+            && to_file
+            && (!d.file_svg || cfg!(target_arch = "wasm32"))
+            && d.area != "Layout"
+        {
+            // Missing CRS or units means the ordinary plain-PDF fallback; only
+            // malformed geospatial state or an unsupported frame fails here.
+            if let Err(error) = self.geopdf_eligibility() {
+                self.command_line.push_error(&error);
+                return Task::none();
+            }
+        }
         // Remember the user's print preferences across sessions.
         self.save_config();
         // A preview never touches the layout; a sent plot writes the dialog
@@ -7940,6 +8744,13 @@ impl OpenCADStudio {
                 self.active_modal = Some(crate::app::ModalKind::Plot);
                 return Task::none();
             };
+            if !preview && to_file && (!d.file_svg || cfg!(target_arch = "wasm32")) {
+                if let Err(error) = self.validate_geopdf_page(&page) {
+                    self.command_line.push_error(&error);
+                    self.active_modal = Some(crate::app::ModalKind::Plot);
+                    return Task::none();
+                }
+            }
             // Preview renders to a temp PDF and opens it — never a save dialog,
             // whatever the output target is.
             if preview {
@@ -8035,8 +8846,11 @@ impl OpenCADStudio {
             stamp: d.stamp,
             merge_lines: d.merge_lines,
             quality: crate::io::pdf_export::PlotQuality::from_dialog(&d.quality),
-            raster_dpi: d.raster_dpi.trim().parse().ok().filter(|&dpi| dpi > 0),
-            vector_dpi: d.vector_dpi.trim().parse().ok().filter(|&dpi| dpi > 0),
+            raster_dpi: crate::io::plot::parse_dpi(&d.raster_dpi),
+            vector_dpi: crate::io::plot::parse_dpi(&d.vector_dpi),
+            text_as_outlines: d.text_as_outlines,
+            non_scaling_stroke: d.non_scaling_stroke,
+            layer_attributes: d.layer_attributes,
         }
     }
 
@@ -8061,7 +8875,108 @@ impl OpenCADStudio {
         // object. After reopening a drawing the name may be correct while the
         // in-memory table is still the previous/default one. Plotting must not
         // silently ignore the selected CTB in that state.
-        crate::io::plot_style::PlotStyleTable::load_named(&d.style_name).ok()
+        let base = crate::io::drawing_dir(&self.tabs[self.active_tab].scene.document);
+        crate::io::plot_style::PlotStyleTable::load_named_at(&d.style_name, base).ok()
+    }
+
+    fn load_layout_plot_style(
+        &self,
+        name: &str,
+    ) -> Result<crate::io::plot_style::PlotStyleTable, String> {
+        use crate::io::plot_style::{PlotStyleTable, PlotStyleTableExt};
+
+        let tab = &self.tabs[self.active_tab];
+        let doc = &tab.scene.document;
+        let base = crate::io::drawing_dir(doc);
+        let source = tab
+            .ifccad_session
+            .as_ref()
+            .and_then(|session| session.plot_style_source(doc, &tab.scene.current_layout, name));
+        let hash = source.and_then(|source| source.sha256.as_deref());
+        #[cfg(target_arch = "wasm32")]
+        if let Some(hash) = hash {
+            use crate::io::plot_style::{parse_external_table, session_table};
+            use sha2::{Digest, Sha256};
+            let bytes = session_table(&format!("{hash}/{name}"))
+                .or_else(|| {
+                    session_table(name)
+                        .filter(|bytes| format!("{:x}", Sha256::digest(bytes.as_slice())) == hash)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "No supplied plot style table {name:?} matches the SHA-256 in the drawing."
+                    )
+                })?;
+            return parse_external_table(name, !doc.header.plotstyle_mode, &bytes);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::io::plot_style;
+
+            let picked = hash
+                .and_then(|hash| plot_style::picked_table_path(name, hash).ok())
+                .filter(|path| path.is_file());
+            let local = plot_style::drawing_table_path(name, base);
+            if source.is_some() || local.is_some() {
+                let candidates: Vec<_> = picked
+                    .into_iter()
+                    .chain(local)
+                    .chain(
+                        plot_style::plot_styles_folder()
+                            .into_iter()
+                            .filter_map(|folder| std::fs::read_dir(folder).ok())
+                            .flatten()
+                            .filter_map(Result::ok)
+                            .map(|entry| entry.path()),
+                    )
+                    .collect();
+                return plot_style::resolve_external_table(
+                    name,
+                    !doc.header.plotstyle_mode,
+                    hash,
+                    &candidates,
+                );
+            }
+        }
+        PlotStyleTable::load_named_at(name, base)
+    }
+
+    pub(super) fn bind_picked_plot_style(
+        &mut self,
+        index: usize,
+        name: &str,
+        picked: &crate::io::plot_style::PickedPlotStyle,
+    ) -> Result<(), String> {
+        use document::objects::ObjectType;
+
+        let tab = &mut self.tabs[index];
+        let doc = &mut tab.scene.document;
+        if picked.table.is_stb == doc.header.plotstyle_mode {
+            return Err(format!(
+                "Plot style table {:?} is incompatible with the drawing mode.",
+                picked.source.file_name
+            ));
+        }
+        let (handle, layout) = doc
+            .objects
+            .iter_mut()
+            .find_map(|(handle, object)| {
+                let ObjectType::Layout(layout) = object else {
+                    return None;
+                };
+                (layout.name == name).then_some((*handle, layout))
+            })
+            .ok_or_else(|| format!("Layout {name:?} no longer exists."))?;
+        picked.remember()?;
+        layout.plot_style_sheet.clone_from(&picked.source.file_name);
+        layout.plot_flags.plot_plot_styles = true;
+        tab.ifccad_session
+            .get_or_insert_with(Default::default)
+            .bind_plot_style(handle, picked.source.clone());
+        tab.dirty = true;
+        tab.edit_revision = tab.edit_revision.wrapping_add(1);
+        tab.scene.bump_geometry_no_blocks();
+        Ok(())
     }
 
     pub(in crate::app) fn window_plot_job(&self) -> Option<PdfPageInput> {
@@ -8074,7 +8989,7 @@ impl OpenCADStudio {
 
     pub(in crate::app) fn limits_plot_job(&self) -> Option<PdfPageInput> {
         let (min, max) = self.tabs[self.active_tab].scene.current_drawing_limits()?;
-        self.area_plot_job((min.x, min.y, max.x, max.y))
+        self.area_plot_job(self.view_frame_box((min.x, min.y, max.x, max.y)))
     }
 
     fn named_view_plot_job(&self, name: &str) -> Option<PdfPageInput> {
@@ -8093,14 +9008,22 @@ impl OpenCADStudio {
         (half_w > 1e-9 && half_h > 1e-9).then_some(())?;
         let center = crate::scene::named_view_center(view);
         let (cx, cy) = (center.x, center.y);
-        self.area_plot_job((cx - half_w, cy - half_h, cx + half_w, cy + half_h))
+        self.area_plot_job(self.view_frame_box((cx - half_w, cy - half_h, cx + half_w, cy + half_h)))
     }
 
     pub(in crate::app) fn extents_plot_job(&self) -> Option<PdfPageInput> {
         let scene = &self.tabs[self.active_tab].scene;
         if scene.current_layout == "Model" {
+            if let Some((min, max)) = scene.visible_block_bounds(scene.model_space_block_handle()) {
+                return self.area_plot_job(self.view_frame_box((min.x, min.y, max.x, max.y)));
+            }
             let (min, max) = scene.model_space_extents()?;
-            return self.area_plot_job((min.x as f64, min.y as f64, max.x as f64, max.y as f64));
+            return self.area_plot_job(self.view_frame_box((
+                min.x as f64,
+                min.y as f64,
+                max.x as f64,
+                max.y as f64,
+            )));
         }
         let content = plot_scene_content(
             scene,
@@ -8109,6 +9032,41 @@ impl OpenCADStudio {
         );
         let extents = plot_content_extents(&content)?;
         self.area_plot_job(extents)
+    }
+
+    /// In-plane turn (radians) of a top-down orthographic model view. Model
+    /// plot windows are framed in the view's own axes, so a twisted view
+    /// plots the way it is seen.
+    pub(in crate::app) fn model_plot_twist(&self) -> f64 {
+        let scene = &self.tabs[self.active_tab].scene;
+        if scene.current_layout != "Model" {
+            return 0.0;
+        }
+        let camera = scene.camera.borrow();
+        if camera.projection != crate::scene::view::camera::Projection::Orthographic {
+            return 0.0;
+        }
+        let eye = camera.rotation * glam::Vec3::Z;
+        if eye.x.abs() > 1e-5 || eye.y.abs() > 1e-5 || eye.z <= 0.0 {
+            return 0.0;
+        }
+        let x = camera.rotation * glam::Vec3::X;
+        let twist = (x.y as f64).atan2(x.x as f64);
+        if twist.abs() < 1e-6 {
+            0.0
+        } else {
+            twist
+        }
+    }
+
+    /// A world-space box as a window in the view's own axes.
+    pub(in crate::app) fn view_frame_box(
+        &self,
+        (x0, y0, x1, y1): (f64, f64, f64, f64),
+    ) -> (f64, f64, f64, f64) {
+        let [x0, y0, x1, y1] =
+            crate::io::plot::turned_bounds(-self.model_plot_twist(), [x0, y0, x1, y1]);
+        (x0, y0, x1, y1)
     }
 
     /// Current visible rectangle in the active space. The result is deliberately
@@ -8136,6 +9094,7 @@ impl OpenCADStudio {
             width: viewport.width,
             height: viewport.height,
         };
+        let (sin, cos) = (-self.model_plot_twist()).sin_cos();
         let camera = scene.camera.borrow();
         let mut x0 = f64::INFINITY;
         let mut y0 = f64::INFINITY;
@@ -8148,6 +9107,10 @@ impl OpenCADStudio {
             iced::Point::new(0.0, bounds.height),
         ] {
             let world = camera.unproject_on_plane(point, bounds, glam::Vec3::Z, glam::DVec3::ZERO);
+            let world = glam::DVec2::new(
+                cos * world.x - sin * world.y,
+                sin * world.x + cos * world.y,
+            );
             x0 = x0.min(world.x);
             y0 = y0.min(world.y);
             x1 = x1.max(world.x);
@@ -8160,6 +9123,83 @@ impl OpenCADStudio {
             && x1 - x0 > 1e-6
             && y1 - y0 > 1e-6)
             .then_some((x0, y0, x1, y1))
+    }
+
+    /// `Ok(None)` means the drawing has no CRS, or a projected CRS without the
+    /// drawing units needed to georeference it. Those drawings still export as
+    /// plain PDF. Malformed GEODATA and unsupported plot frames remain errors.
+    fn geopdf_eligibility(
+        &self,
+    ) -> Result<Option<crate::io::crs::CrsDefinition>, String> {
+        let scene = &self.tabs[self.active_tab].scene;
+        if scene.current_layout != "Model"
+            || scene.block_edit_block.is_some()
+            || self.plot_dialog.area == "Layout"
+        {
+            return Err(
+                "GeoPDF export requires a root model-space plot frame, not a layout or block editor"
+                    .to_string(),
+            );
+        }
+        let camera = scene.camera.borrow();
+        if camera.projection != crate::scene::view::camera::Projection::Orthographic {
+            return Err("GeoPDF export does not support perspective scenes".to_string());
+        }
+        let eye = (camera.rotation * glam::Vec3::Z).as_dvec3();
+        if eye.x.abs() > 1e-6 || eye.y.abs() > 1e-6 || eye.z <= 0.0 {
+            return Err("GeoPDF export requires a top-down orthographic XY scene".to_string());
+        }
+        drop(camera);
+        let Some(crs) = crate::io::crs::document_crs(&scene.document)? else {
+            return Ok(None);
+        };
+        if !crs.is_geographic()
+            && crate::app::properties::insunits_to_mm(scene.document.header.insertion_units)
+                .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(Some(crs))
+    }
+
+    fn geopdf_frame_for_window(
+        &self,
+        window: (f64, f64, f64, f64),
+    ) -> Result<Option<crate::io::geopdf_export::GeoPdfFrame>, String> {
+        if !self.plot_dialog.geopdf {
+            return Ok(None);
+        }
+        let Some(crs) = self.geopdf_eligibility()? else {
+            return Ok(None);
+        };
+        let units = crate::app::properties::insunits_to_mm(
+            self.tabs[self.active_tab]
+                .scene
+                .document
+                .header
+                .insertion_units,
+        );
+        crate::io::geopdf_export::GeoPdfFrame::for_window(&crs, units, window).map(Some)
+    }
+
+    /// `area_plot_job` has an established Option-returning API, so its callers
+    /// explicitly validate a missing opted-in frame. Missing CRS/units select
+    /// the plain-PDF fallback; every other missing frame remains an error.
+    pub(in crate::app) fn validate_geopdf_page(&self, page: &PdfPageInput) -> Result<(), String> {
+        let scene = &self.tabs[self.active_tab].scene;
+        if !self.plot_dialog.geopdf
+            || self.plot_dialog.area == "Layout"
+            || scene.current_layout != "Model"
+            || page.geopdf.is_some()
+        {
+            return Ok(());
+        }
+        match self.geopdf_eligibility()? {
+            Some(_) => Err(
+                "The selected model window cannot be represented as a GeoPDF frame".to_string(),
+            ),
+            None => Ok(()),
+        }
     }
 
     /// Render a selected rectangle through one shared Model/Paper path. The
@@ -8203,7 +9243,11 @@ impl OpenCADStudio {
             origin_y
         };
         let scene = &self.tabs[i].scene;
-        let (wx0, wy0, wx1, wy1) = (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
+        // The window is in the view's own axes; keep what its turned outline
+        // touches in world space.
+        let twist = self.model_plot_twist();
+        let [wx0, wy0, wx1, wy1] =
+            crate::io::plot::turned_bounds(twist, [x0, y0, x1, y1]).map(|v| v as f32);
         let mut content = plot_scene_content(
             scene,
             self.plot_dialog.paperspace_last,
@@ -8222,8 +9266,10 @@ impl OpenCADStudio {
             .filter(|wire| in_window(wire))
             .count();
         std::sync::Arc::make_mut(&mut content.wires).retain(in_window);
-        let offset_x = (target_x / scale) - x0;
-        let offset_y = (target_y / scale) - y0;
+        let (sin, cos) = twist.sin_cos();
+        let (frame_x, frame_y) = ((target_x / scale) - x0, (target_y / scale) - y0);
+        let offset_x = cos * frame_x - sin * frame_y;
+        let offset_y = sin * frame_x + cos * frame_y;
         let clip = Some((
             (target_x / scale) as f32,
             (target_y / scale) as f32,
@@ -8242,10 +9288,14 @@ impl OpenCADStudio {
             offset_x,
             offset_y,
             rotation_deg: rotation,
+            content_rotation: -twist,
             scale: scale as f32,
             clip,
             options: Self::pdf_plot_options(&self.plot_dialog),
             plot_style: self.dialog_plot_style(&self.plot_dialog),
+            geopdf: (twist == 0.0)
+                .then(|| self.geopdf_frame_for_window(window).ok().flatten())
+                .flatten(),
         })
     }
 
@@ -8364,12 +9414,452 @@ impl OpenCADStudio {
             Message::PlotStylePanelSavePath,
         )
     }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn poll_embed_bridge(&mut self) -> Task<Message> {
+        use crate::io::host_bridge::{self, HostCommand};
+
+        if !host_bridge::is_embed_mode() {
+            return Task::none();
+        }
+        let Some(cmd) = host_bridge::take_command() else {
+            return Task::none();
+        };
+        match cmd {
+            HostCommand::Open {
+                name,
+                bytes,
+                read_only,
+            } => {
+                if self.opening.is_some() {
+                    host_bridge::requeue_front(HostCommand::Open {
+                        name,
+                        bytes,
+                        read_only,
+                    });
+                    return Task::none();
+                }
+                for tab in &self.tabs {
+                    if !tab.is_start {
+                        crate::modules::draw::draw::attdef::session().forget_place_of(tab.id);
+                        crate::modules::annotate::text::forget_place_of(tab.id);
+                        crate::io::fs_access::drop_handle(tab.id);
+                    }
+                }
+                self.tabs.retain(|t| t.is_start);
+                if self.tabs.is_empty() {
+                    self.tabs
+                        .push(crate::app::tab_document::DocumentTab::new_start());
+                }
+                self.active_tab = 0;
+                host_bridge::clear_pending_saves();
+                self.read_only = read_only;
+                self.active_modal = None;
+                self.update(Message::WebFileDropped(name, bytes, None))
+            }
+            HostCommand::RequestSave { format } => {
+                if self.read_only {
+                    host_bridge::emit_error("read_only", "Read-only session: saving is disabled.");
+                    return Task::none();
+                }
+                let Some(fmt) = format.filter(|f| {
+                    f.eq_ignore_ascii_case("dxf") || f.eq_ignore_ascii_case("dwg")
+                }) else {
+                    return self.on_save_file();
+                };
+                if let Some(busy_tab) = crate::io::fs_access::web_save_in_flight() {
+                    if self.tabs.iter().any(|tab| tab.id == busy_tab) {
+                        self.command_line
+                            .push_info(crate::t!("Save already running for this drawing.").as_ref());
+                        return Task::none();
+                    }
+                    crate::io::fs_access::end_web_save(busy_tab);
+                }
+                let Some(tab) = self.tabs.get(self.active_tab) else {
+                    return Task::none();
+                };
+                let is_dxf = fmt.eq_ignore_ascii_case("dxf");
+                let ext = if is_dxf { "dxf" } else { "dwg" };
+                self.save_plain_reuse_fs_handle = false;
+                self.save_dialog_format =
+                    crate::io::format_for_version(tab.scene.document.version, is_dxf);
+                let stem = tab
+                    .current_path
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| tab.tab_display_name());
+                self.save_dialog_filename = format!("{stem}.{ext}");
+                self.aec_drop_acknowledged = false;
+                self.on_save_dialog_confirm()
+            }
+            HostCommand::SaveAck {
+                save_id,
+                ok,
+                name,
+                error,
+            } => {
+                let matched = host_bridge::take_pending_save(save_id.as_deref());
+                if ok {
+                    let saved_label = host_bridge::saved_label_from_ack(
+                        name.as_deref(),
+                        matched.as_ref().map(|p| p.filename.as_str()),
+                    );
+                    if let Some(p) = matched {
+                        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == p.tab_id) {
+                            if let Some(ref label) = saved_label {
+                                tab.current_path = Some(std::path::PathBuf::from(label));
+                            }
+                            if tab.scene.geometry_epoch == p.geometry_epoch
+                                && tab.edit_revision == p.edit_revision
+                                && tab.scene.camera_generation == p.camera_generation
+                            {
+                                tab.dirty = false;
+                                tab.scene.note_tables_saved();
+                            }
+                        }
+                    }
+                    host_bridge::emit_dirty(
+                        self.tabs.get(self.active_tab).is_some_and(|t| t.dirty),
+                    );
+                    if let Some(filename) = saved_label {
+                        self.command_line
+                            .push_output(crate::tf!("Saved: {filename}").as_ref());
+                    }
+                } else {
+                    if let Some(p) = matched {
+                        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == p.tab_id) {
+                            tab.dirty = true;
+                        }
+                    }
+                    host_bridge::emit_dirty(
+                        self.tabs.get(self.active_tab).is_some_and(|t| t.dirty),
+                    );
+                    let msg = error.as_deref().unwrap_or("Host save failed");
+                    self.command_line.push_error(msg);
+                    host_bridge::emit_error("host_save_failed", msg);
+                }
+                Task::none()
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod plot_paper_tests {
     use crate::app::{Message, OpenCADStudio};
     use crate::ui::window::plot::PlotDlgMsg;
+
+    const GEO_ORIGIN: [f64; 2] = [-742_925.271_389_167_2, -1_043_020.310_123_933_5];
+    const GEO_SIZE: [f64; 2] = [20.0, 10.0];
+
+    fn set_epsg(app: &mut OpenCADStudio, code: u16) {
+        let crs = crate::io::crs::CrsDefinition::from_epsg(code).unwrap();
+        crate::io::crs::set_document_crs(&mut app.tabs[app.active_tab].scene.document, &crs)
+            .unwrap();
+    }
+
+    fn remove_crs(app: &mut OpenCADStudio) {
+        let document = &mut app.tabs[app.active_tab].scene.document;
+        let handle = crate::io::crs::model_space_geo_data_handle(document).unwrap();
+        assert!(document.objects.remove(&handle).is_some());
+        // Removing a GEODATA through the native owner graph also detaches the
+        // extension-dictionary entry, leaving no stale link behind.
+        let model_space = document.block_records.get("*Model_Space").unwrap().handle;
+        let dictionary = document.extension_dictionary_handle(model_space).unwrap();
+        if let Some(document::objects::ObjectType::Dictionary(dictionary)) =
+            document.objects.get_mut(&dictionary)
+        {
+            dictionary
+                .entries
+                .retain(|(key, _)| !key.eq_ignore_ascii_case(crate::io::crs::GEODATA_DICTIONARY_KEY));
+        }
+    }
+
+    fn geopdf_model_app() -> OpenCADStudio {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        app.tabs[i].scene.add_entity(document::EntityType::Line(
+            document::entities::Line::from_points(
+                document::types::Vector3::new(GEO_ORIGIN[0], GEO_ORIGIN[1], 0.0),
+                document::types::Vector3::new(
+                    GEO_ORIGIN[0] + GEO_SIZE[0],
+                    GEO_ORIGIN[1] + GEO_SIZE[1],
+                    0.0,
+                ),
+            ),
+        ));
+        app.tabs[i].scene.document.header.insertion_units = 6;
+        set_epsg(&mut app, 5514);
+        app.plot_dialog.geopdf = true;
+        app.plot_dialog.to_file = true;
+        app.plot_dialog.file_svg = false;
+        app.plot_dialog.paper_space = false;
+        app.plot_dialog.area = "Extents".into();
+        app
+    }
+
+    fn vp_by_page(bytes: Vec<u8>) -> Vec<bool> {
+        let pdf = hayro::hayro_syntax::Pdf::new(std::sync::Arc::new(bytes)).unwrap();
+        pdf.pages()
+            .iter()
+            .map(|page| page.raw().contains_key(b"VP"))
+            .collect()
+    }
+
+    #[test]
+    fn geopdf_extents_frame_preserves_original_f64_model_coordinates() {
+        let app = geopdf_model_app();
+        let page = app.extents_plot_job().expect("georeferenced model extents");
+        let frame = page.geopdf.expect("explicit GeoPDF frame");
+        let expected_visible = {
+            let scene = &app.tabs[app.active_tab].scene;
+            let (min, max) = scene
+                .visible_block_bounds(scene.model_space_block_handle())
+                .unwrap();
+            [min.x, min.y, max.x, max.y]
+        };
+        assert_eq!(frame.model_window, expected_visible);
+        assert!(frame
+            .model_window
+            .iter()
+            .zip(expected_visible)
+            .any(|(actual, expected)| {
+                (actual - GEO_ORIGIN[0]).abs() < 1e-6
+                    && *actual != expected as f32 as f64
+            }));
+        let survey_window = [
+            GEO_ORIGIN[0],
+            GEO_ORIGIN[1],
+            GEO_ORIGIN[0] + GEO_SIZE[0],
+            GEO_ORIGIN[1] + GEO_SIZE[1],
+        ];
+        let explicit = app
+            .area_plot_job((
+                survey_window[0],
+                survey_window[1],
+                survey_window[2],
+                survey_window[3],
+            ))
+            .unwrap();
+        assert_eq!(explicit.geopdf.unwrap().model_window, survey_window);
+
+        let mut changed_output = app;
+        changed_output.plot_dialog.file_svg = true;
+        assert!(
+            changed_output.extents_plot_job().unwrap().geopdf.is_some(),
+            "a later PDF destination must not inherit the SVG device's suppression"
+        );
+    }
+
+    #[test]
+    fn geopdf_missing_crs_or_units_falls_back_but_unsupported_scenes_are_errors() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        app.plot_dialog.geopdf = true;
+        let window = (
+            GEO_ORIGIN[0],
+            GEO_ORIGIN[1],
+            GEO_ORIGIN[0] + 1.0,
+            GEO_ORIGIN[1] + 1.0,
+        );
+        assert!(app.geopdf_frame_for_window(window).unwrap().is_none());
+        // A GEODATA that stops carrying a CRS (or exists with none) keeps the
+        // same fallback: the export proceeds as a plain PDF.
+        set_epsg(&mut app, 5514);
+        remove_crs(&mut app);
+        assert!(app.geopdf_frame_for_window(window).unwrap().is_none());
+
+        set_epsg(&mut app, 5514);
+        app.tabs[app.active_tab]
+            .scene
+            .document
+            .header
+            .insertion_units = 0;
+        assert!(app.geopdf_frame_for_window(window).unwrap().is_none());
+        app.tabs[app.active_tab]
+            .scene
+            .document
+            .header
+            .insertion_units = 6;
+        assert!(app
+            .geopdf_frame_for_window(window)
+            .unwrap()
+            .is_some());
+
+        let original_rotation = app.tabs[app.active_tab].scene.camera.borrow().rotation;
+        app.tabs[app.active_tab]
+            .scene
+            .camera
+            .borrow_mut()
+            .projection = crate::scene::view::camera::Projection::Perspective;
+        assert!(app
+            .geopdf_frame_for_window(window)
+            .unwrap_err()
+            .contains("perspective"));
+        {
+            let scene = &app.tabs[app.active_tab].scene;
+            let mut camera = scene.camera.borrow_mut();
+            camera.projection = crate::scene::view::camera::Projection::Orthographic;
+            camera.rotation = glam::Quat::from_rotation_x(0.25);
+        }
+        assert!(app
+            .geopdf_frame_for_window(window)
+            .unwrap_err()
+            .contains("top-down"));
+        app.tabs[app.active_tab].scene.camera.borrow_mut().rotation = original_rotation;
+
+        app.tabs[app.active_tab].scene.current_layout = "Layout1".into();
+        assert!(app
+            .geopdf_frame_for_window(window)
+            .unwrap_err()
+            .contains("root model-space"));
+        app.tabs[app.active_tab].scene.current_layout = "Model".into();
+        let block = app.tabs[app.active_tab].scene.model_space_block_handle();
+        app.tabs[app.active_tab].scene.block_edit_block = Some(block);
+        assert!(app
+            .geopdf_frame_for_window(window)
+            .unwrap_err()
+            .contains("block editor"));
+    }
+
+    #[test]
+    fn geopdf_opt_in_falls_back_to_plain_pdf_without_crs_or_units() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        app.tabs[app.active_tab]
+            .scene
+            .add_entity(document::EntityType::Line(
+                document::entities::Line::from_points(
+                    document::types::Vector3::ZERO,
+                    document::types::Vector3::new(10.0, 10.0, 0.0),
+                ),
+            ));
+        app.plot_dialog.geopdf = true;
+        app.plot_dialog.to_file = true;
+        app.plot_dialog.file_svg = false;
+        app.plot_dialog.area = "Extents".into();
+        let _ = app.on_plot_dlg(PlotDlgMsg::Commit);
+
+        let path = std::env::temp_dir().join(format!(
+            "ocs-geopdf-plain-fallback-{}.pdf",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        app.export_pdf_direct(&path, false)
+            .expect("missing CRS must fall back to plain PDF");
+        assert!(path.exists());
+        assert_eq!(vp_by_page(std::fs::read(&path).expect("fallback PDF")), [false]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pdf_destination_controls_geopdf_even_when_svg_was_selected() {
+        let mut app = geopdf_model_app();
+        app.plot_dialog.file_svg = true;
+        app.plot_dialog.background = false;
+        app.plot_dialog.open_when_done = false;
+        let gui_path = std::env::temp_dir().join(format!(
+            "ocs-geopdf-pdf-after-svg-{}.pdf",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&gui_path);
+
+        let _ = app.on_plot_export_path_some(gui_path.clone());
+
+        assert_eq!(
+            vp_by_page(std::fs::read(&gui_path).expect("GUI PDF after SVG selection")),
+            [true]
+        );
+        let _ = std::fs::remove_file(&gui_path);
+
+        let direct_path = std::env::temp_dir().join(format!(
+            "ocs-geopdf-direct-after-svg-{}.pdf",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&direct_path);
+        app.export_pdf_direct(&direct_path, false).unwrap();
+        assert_eq!(
+            vp_by_page(std::fs::read(&direct_path).expect("direct EXPORTPDF after SVG selection")),
+            [true]
+        );
+        let _ = std::fs::remove_file(&direct_path);
+    }
+
+    #[test]
+    fn quick_print_preserves_the_plot_area_instead_of_setting_window_permanently() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let line = app.tabs[app.active_tab]
+            .scene
+            .add_entity(document::EntityType::Line(
+                document::entities::Line::from_points(
+                    document::types::Vector3::ZERO,
+                    document::types::Vector3::new(10.0, 10.0, 0.0),
+                ),
+            ));
+        app.plot_dialog.geopdf = true;
+        app.plot_dialog.file_svg = true;
+        app.plot_dialog.area = "Extents".into();
+        app.plot_dialog.background = false;
+        app.plot_dialog.open_when_done = false;
+        let old_error_revision = app.command_line.error_revision;
+
+        let _ = app.on_quick_print_handles(vec![line]);
+
+        assert_eq!(app.plot_dialog.area, "Extents");
+        assert_eq!(
+            app.command_line.error_revision, old_error_revision,
+            "QuickPrint with missing CRS falls back to ordinary PDF output"
+        );
+    }
+
+    #[test]
+    fn geopdf_flag_cannot_be_toggled_while_its_checkbox_is_hidden() {
+        let mut app = geopdf_model_app();
+        app.plot_dialog.geopdf = false;
+        let flag = crate::ui::window::plot::PlotFlag::GeoPdf;
+        let _ = app.on_plot_dlg(PlotDlgMsg::Flag(flag));
+        assert!(app.plot_dialog.geopdf);
+
+        let _ = app.on_plot_dlg(PlotDlgMsg::Printer(crate::ui::window::plot::OUT_SVG.into()));
+        let _ = app.on_plot_dlg(PlotDlgMsg::Flag(flag));
+        assert!(
+            app.plot_dialog.geopdf,
+            "hidden SVG state leaves it unchanged"
+        );
+
+        let _ = app.on_plot_dlg(PlotDlgMsg::Printer(crate::ui::window::plot::OUT_PDF.into()));
+        app.plot_dialog.paper_space = true;
+        let _ = app.on_plot_dlg(PlotDlgMsg::Flag(flag));
+        assert!(
+            app.plot_dialog.geopdf,
+            "hidden paper-space state leaves it unchanged"
+        );
+    }
+
+    #[test]
+    fn non_scaling_stroke_is_an_svg_only_plot_preference() {
+        let mut app = OpenCADStudio::new_for_test();
+        assert!(!app.plot_dialog.non_scaling_stroke);
+        assert!(!super::OpenCADStudio::pdf_plot_options(&app.plot_dialog).non_scaling_stroke);
+
+        let _ = app.on_plot_dlg(PlotDlgMsg::Printer(crate::ui::window::plot::OUT_SVG.into()));
+        let _ = app.on_plot_dlg(PlotDlgMsg::Flag(
+            crate::ui::window::plot::PlotFlag::NonScalingStroke,
+        ));
+        assert!(app.plot_dialog.non_scaling_stroke);
+        assert!(super::OpenCADStudio::pdf_plot_options(&app.plot_dialog).non_scaling_stroke);
+
+        // PDF ignores the stored SVG preference, and its hidden checkbox cannot
+        // be toggled by a synthetic message.
+        let _ = app.on_plot_dlg(PlotDlgMsg::Printer(crate::ui::window::plot::OUT_PDF.into()));
+        let _ = app.on_plot_dlg(PlotDlgMsg::Flag(
+            crate::ui::window::plot::PlotFlag::NonScalingStroke,
+        ));
+        assert!(app.plot_dialog.non_scaling_stroke);
+    }
 
     /// A Model plot resolves top-level fills against the white sheet, not the
     /// dark screen: colour 7 and ByBlock fills used to plot white, and a
@@ -8957,6 +10447,47 @@ mod plot_paper_tests {
         }
     }
 
+    /// A layout whose paper image origin (DXF 148/149) is not zero has its
+    /// printable corner at minus that origin: a sheet border drawn there
+    /// plots at the paper corner instead of shifted by it (#2864).
+    #[test]
+    fn layout_sheet_origin_follows_the_paper_image_origin() {
+        use document::objects::PlotRotation;
+        let mut app =
+            layout_with_margins_and_stale_limmin((2.0, 3.0, 0.0, 0.0), PlotRotation::None);
+        let i = app.active_tab;
+        for object in app.tabs[i].scene.document.objects.values_mut() {
+            if let document::objects::ObjectType::Layout(layout) = object {
+                if layout.name == "Layout1" {
+                    layout.paper_image_origin_x = -40.0;
+                    layout.paper_image_origin_y = -25.0;
+                }
+            }
+        }
+        app.tabs[i].scene.geometry_epoch += 1;
+        let ((x0, y0), _) = app.tabs[i].scene.paper_limits().unwrap();
+        assert!(
+            (x0 - 38.0).abs() < 1e-9 && (y0 - 22.0).abs() < 1e-9,
+            "sheet origin {x0} {y0}"
+        );
+        let ((px, py), _) = app.tabs[i].scene.printable_area_limits().unwrap();
+        assert!(
+            (px - 40.0).abs() < 1e-9 && (py - 25.0).abs() < 1e-9,
+            "{px} {py}"
+        );
+        let _ = app.on_plot_dialog_open();
+        let page = app.layout_plot_page_for("Layout");
+        let scale = page.scale as f64;
+        let at = (
+            (40.0 + page.offset_x) * scale,
+            (25.0 + page.offset_y) * scale,
+        );
+        assert!(
+            (at.0 - 2.0).abs() < 1e-6 && (at.1 - 3.0).abs() < 1e-6,
+            "printable corner plots at {at:?}"
+        );
+    }
+
     /// Open the metric page-setup fixture written by the commercial
     /// application (see `tests/fixtures/plot/README.md`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -9151,6 +10682,45 @@ mod plot_paper_tests {
         let size = |((x0, y0), (x1, y1)): ((f64, f64), (f64, f64))| (x1 - x0, y1 - y0);
         let (before, after) = (size(sheet_before), size(sheet_after));
         assert!((before.0 - after.0).abs() < 1e-9 && (before.1 - after.1).abs() < 1e-9);
+    }
+
+    /// The sheet a window plot leaves on the layout is the page that plot
+    /// makes: page (0, 0) and (width, height) taken back to paper space.
+    fn page_of_window_plot(app: &OpenCADStudio) -> ((f64, f64), (f64, f64)) {
+        let job = app.window_plot_job().expect("a window plot job");
+        let scale = f64::from(job.scale);
+        (
+            (-job.offset_x, -job.offset_y),
+            (
+                job.paper_w / scale - job.offset_x,
+                job.paper_h / scale - job.offset_y,
+            ),
+        )
+    }
+
+    #[test]
+    fn a_fitted_window_plot_leaves_the_sheet_it_plotted() {
+        let mut app = app_with_printer_named_sheet();
+        let _ = app.on_plot_dialog_open();
+        let _ = app.on_plot_dlg(PlotDlgMsg::Area("Window".into()));
+        // A window away from the sheet's centre, smaller than the sheet.
+        app.plot_window = Some((20.0, 120.0, 170.0, 200.0));
+        app.plot_dialog.window = app.plot_window;
+        app.plot_dialog.fit_to_paper = true;
+        app.plot_dialog.center = true;
+        let _ = app.on_plot_dlg(PlotDlgMsg::SetCurrent);
+        assert_eq!(
+            layout_settings(&app).scale_type,
+            document::objects::ScaledType::ScaleToFit
+        );
+        let ((px0, py0), (px1, py1)) = page_of_window_plot(&app);
+        let ((sx0, sy0), (sx1, sy1)) = app.tabs[app.active_tab].scene.paper_limits().unwrap();
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert!(
+            near(sx0, px0) && near(sy0, py0) && near(sx1, px1) && near(sy1, py1),
+            "the sheet ({sx0:.2}, {sy0:.2})-({sx1:.2}, {sy1:.2}) must be the page the \
+             plot made ({px0:.2}, {py0:.2})-({px1:.2}, {py1:.2})"
+        );
     }
 
     #[test]
@@ -9390,6 +10960,28 @@ mod plot_paper_tests {
             .plot_settings_for("Layout1")
             .unwrap();
         assert_eq!(ps.printer_name, "DWG To PDF.pc3");
+    }
+
+    #[test]
+    fn text_as_outlines_is_an_svg_only_plot_preference() {
+        let mut app = OpenCADStudio::new_for_test();
+        assert!(!app.plot_dialog.text_as_outlines);
+        assert!(!super::OpenCADStudio::pdf_plot_options(&app.plot_dialog).text_as_outlines);
+
+        let _ = app.on_plot_dlg(PlotDlgMsg::Printer(crate::ui::window::plot::OUT_SVG.into()));
+        let _ = app.on_plot_dlg(PlotDlgMsg::Flag(
+            crate::ui::window::plot::PlotFlag::TextAsOutlines,
+        ));
+        assert!(app.plot_dialog.text_as_outlines);
+        assert!(super::OpenCADStudio::pdf_plot_options(&app.plot_dialog).text_as_outlines);
+
+        // PDF ignores the stored SVG preference, and its hidden checkbox cannot
+        // be toggled by a synthetic message.
+        let _ = app.on_plot_dlg(PlotDlgMsg::Printer(crate::ui::window::plot::OUT_PDF.into()));
+        let _ = app.on_plot_dlg(PlotDlgMsg::Flag(
+            crate::ui::window::plot::PlotFlag::TextAsOutlines,
+        ));
+        assert!(app.plot_dialog.text_as_outlines);
     }
 
     #[test]
@@ -9715,11 +11307,139 @@ cupsPrintQuality/Print Quality: *Normal High\n";
         assert_eq!((w, h), (1500.0, 609.6));
         assert_eq!(layout_rotation(&app), document::objects::PlotRotation::None);
     }
+
+    #[test]
+    fn direct_model_preview_normalizes_inherited_paper_layout_scale() {
+        use document::entities::Line;
+        use document::types::Vector3;
+
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        let from = Vector3::new(10_000.0, 10_000.0, 0.0);
+        let to = Vector3::new(20_000.0, 20_000.0, 0.0);
+        app.tabs[i]
+            .scene
+            .add_entity(document::EntityType::Line(Line::from_points(from, to)));
+        let _ = app.update(Message::LayoutSwitch("Layout1".into()));
+
+        // A saved paper setup uses the paper-only Layout area and a fixed 1:1
+        // scale. Direct PREVIEW inherits those fields after switching to Model.
+        app.plot_dialog.area = "Layout".into();
+        app.plot_dialog.paper_space = true;
+        app.plot_dialog.fit_to_paper = false;
+        app.plot_dialog.scale = "1:1".into();
+        app.plot_dialog.center = true;
+        app.plot_dialog.paper_width_mm = 210.0;
+        app.plot_dialog.paper_height_mm = 297.0;
+        let _ = app.update(Message::LayoutSwitch("Model".into()));
+
+        app.refresh_current_plot_context();
+        assert_eq!(app.plot_dialog.area, "Extents");
+        assert!(app.plot_dialog.fit_to_paper);
+        assert!(!app.plot_dialog.paper_space);
+
+        let page = app.direct_plot_page().expect("model line plots");
+        let map = |point: Vector3| {
+            (
+                (point.x + page.offset_x) * page.scale as f64,
+                (point.y + page.offset_y) * page.scale as f64,
+            )
+        };
+        for point in [from, to] {
+            let (x, y) = map(point);
+            assert!(
+                x >= 0.0 && x <= page.paper_w && y >= 0.0 && y <= page.paper_h,
+                "fitted model endpoint ({x}, {y}) is outside {} x {} at scale {}",
+                page.paper_w,
+                page.paper_h,
+                page.scale
+            );
+        }
+    }
+
+    #[test]
+    fn direct_model_preview_keeps_an_explicit_non_fit_extents_scale() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        app.plot_dialog.area = "Extents".into();
+        app.plot_dialog.fit_to_paper = false;
+        app.plot_dialog.scale = "1:100".into();
+        app.plot_dialog.center = false;
+        app.plot_dialog.offset_x = "12.0".into();
+
+        app.refresh_current_plot_context();
+
+        assert!(!app.plot_dialog.fit_to_paper);
+        assert_eq!(app.plot_dialog.scale, "1:100");
+        assert!(!app.plot_dialog.center);
+        assert_eq!(app.plot_dialog.offset_x, "12.0");
+    }
 }
 
 #[cfg(test)]
 mod plot_device_persistence_tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn picked_plot_style_rebinds_same_basename_across_ifccad_save_and_open() {
+        use crate::io::plot_style::{PickedPlotStyle, PlotStyleEntry, PlotStyleTable};
+
+        let mut app = OpenCADStudio::new_for_test();
+        let i = app.active_tab;
+        let layout = app.tabs[i].scene.current_layout.clone();
+        let file = "review-binding.stb";
+        app.tabs[i].scene.document.header.plotstyle_mode = false;
+        let make_pick = |rgb| {
+            let mut table = PlotStyleTable::identity(file);
+            table.is_stb = true;
+            table.named_entries.insert(
+                "Normal".into(),
+                PlotStyleEntry {
+                    name: "Normal".into(),
+                    color: Some(rgb),
+                    ..Default::default()
+                },
+            );
+            let bytes = table.to_bytes().unwrap();
+            PickedPlotStyle::from_bytes(file.into(), bytes).unwrap()
+        };
+        let initial = make_pick([0, 0, 255]);
+        let replacement = make_pick([255, 0, 0]);
+        assert_ne!(initial.source.sha256, replacement.source.sha256);
+        for picked in [&initial, &replacement] {
+            let id = app.tabs[i].id;
+            let _task = app.update(Message::PlotStyleLoaded(
+                id,
+                layout.clone(),
+                Ok(Some(picked.clone())),
+            ));
+            assert!(app.tabs[i].dirty);
+            let tab = &app.tabs[i];
+            let bytes = ocs_save::write_external_for_edit(
+                &tab.scene.document,
+                ocs_save::external_format("ifccad").unwrap(),
+                true,
+                tab.ifccad_session.as_ref(),
+            )
+            .unwrap();
+            let (opened, session) = ocs_save::read_ifccad_for_edit(&bytes).unwrap();
+            let restored = session
+                .as_ref()
+                .unwrap()
+                .plot_style_source(&opened.document, &layout, file)
+                .unwrap();
+            assert_eq!(restored, &picked.source);
+            app.tabs[i].scene.document = opened.document;
+            app.tabs[i].note_document_loaded(session);
+            let table = app.load_layout_plot_style(file).unwrap();
+            assert_eq!(
+                table.named_entries["Normal"].color,
+                picked.table.named_entries["Normal"].color
+            );
+        }
+    }
 
     /// Reopening the Plot dialog must keep the user's printer. Layouts in
     /// real drawings carry plot settings with no device, and the auto-applied
@@ -10125,6 +11845,48 @@ mod background_task_tests {
             .expect("worker panic reported as an error");
         assert!(error.contains("STL export"), "error = {error}");
         assert!(error.contains("worker exploded"), "error = {error}");
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod native_save_worker_tests {
+    use super::native_save_worker;
+    use iced::futures::{executor::block_on, task::noop_waker};
+    use std::{future::Future, sync::mpsc, task::Context, time::Duration};
+
+    #[test]
+    fn waiting_for_save_yields_before_the_worker_finishes() {
+        let (release, released) = mpsc::channel();
+        let (polled, polling) = mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let mut future = Box::pin(native_save_worker(move || {
+                released.recv_timeout(Duration::from_secs(5)).unwrap();
+                42
+            }));
+            let waker = noop_waker();
+            let mut context = Context::from_waker(&waker);
+            let pending = future.as_mut().poll(&mut context).is_pending();
+            polled.send(pending).unwrap();
+            block_on(future).unwrap()
+        });
+        // Release even on failure, so a blocking-wait regression cannot leave
+        // the test worker stuck waiting for its own assertion to finish.
+        let first_poll = polling.recv_timeout(Duration::from_secs(2));
+        release.send(()).unwrap();
+        assert_eq!(waiter.join().unwrap(), 42);
+        assert_eq!(first_poll, Ok(true));
+    }
+
+    #[test]
+    fn save_worker_preserves_returned_failure() {
+        let result = block_on(native_save_worker(|| Err::<(), _>("write failed"))).unwrap();
+        assert_eq!(result, Err("write failed"));
+    }
+
+    #[test]
+    fn save_worker_panic_becomes_a_save_failure() {
+        let error = block_on(native_save_worker(|| panic!("worker exploded"))).unwrap_err();
+        assert_eq!(error.to_string(), "save worker panicked");
     }
 }
 
@@ -10557,5 +12319,58 @@ mod minimized_save_tests {
         assert!(saved.refreshed_preview.is_none());
         assert!(path.is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Folder of the session locks, one per running editor.
+#[cfg(not(target_arch = "wasm32"))]
+fn autosave_session_dir() -> Option<std::path::PathBuf> {
+    crate::config::config_dir().map(|dir| dir.join("sessions"))
+}
+
+/// This editor's session id, part of its unsaved drawings' recovery copy
+/// names. Its lock file is held from the first call until the process ends.
+#[cfg(not(target_arch = "wasm32"))]
+fn autosave_session() -> &'static str {
+    static SESSION: std::sync::OnceLock<(String, Option<std::fs::File>)> =
+        std::sync::OnceLock::new();
+    &SESSION
+        .get_or_init(|| {
+            let started = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or_default();
+            let id = format!("{:x}{started:x}", std::process::id());
+            let lock = autosave_session_dir().and_then(|dir| {
+                std::fs::create_dir_all(&dir).ok()?;
+                let file = std::fs::File::create(dir.join(format!("{id}.lock"))).ok()?;
+                file.try_lock().ok()?;
+                Some(file)
+            });
+            (id, lock)
+        })
+        .0
+}
+
+/// Whether the editor of session `id` still runs: its lock is held. A
+/// session found ended has its lock file removed.
+#[cfg(not(target_arch = "wasm32"))]
+fn session_running(id: &str) -> bool {
+    if id.is_empty() || id == autosave_session() {
+        return !id.is_empty();
+    }
+    let Some(path) = autosave_session_dir().map(|dir| dir.join(format!("{id}.lock"))) else {
+        return false;
+    };
+    let Ok(file) = std::fs::File::open(&path) else {
+        return false;
+    };
+    match file.try_lock() {
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        _ => {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+            false
+        }
     }
 }

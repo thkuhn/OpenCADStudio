@@ -3,7 +3,7 @@ use super::*;
 use crate::command::{AreaPreviewRegion, AreaPreviewSource};
 use crate::scene::model::hatch_model::HatchPattern;
 
-mod block_parameter;
+pub(super) mod block_parameter;
 
 #[cfg(test)]
 mod transform_tests;
@@ -280,6 +280,8 @@ impl Scene {
             return None;
         }
         let mut model = HatchModel {
+            entity: None,
+            effective_layer: None,
             pattern_origin: None,
             render_instance: None,
             world_origin: origin,
@@ -697,7 +699,11 @@ impl Scene {
             // range it reaches is the cue, so it stays drawn.
             let fill_drag =
                 self.table_fill_drag == Some(handle) && self.preview_hidden.contains(&handle);
-            if self.entity_temporarily_hidden(handle) && !fill_drag {
+            // The cell editor hides the table behind its own picture; the
+            // labels stay so the edited cell can be placed.
+            let cell_edit = self.table_cell_editing == Some(handle)
+                && self.command_preview_hidden.contains(&handle);
+            if self.entity_temporarily_hidden(handle) && !fill_drag && !cell_edit {
                 continue;
             }
             let range = (picked == Some(handle))
@@ -764,6 +770,94 @@ impl Scene {
             }
         }
         (wires, hatches)
+    }
+
+    /// ANNOMONITOR 1: a yellow alert badge with an exclamation bar beside
+    /// the text of every dimension whose association no longer resolves
+    /// (measured: 17 x 11 px, upright, its middle 13 px right of and 14 px
+    /// above the end the text reads to, whatever the text's angle; nothing
+    /// at 0, -1 or -2). Screen size.
+    pub(super) fn anno_monitor_overlay(&self, pixel: f64) -> Vec<HatchModel> {
+        if crate::scene::annotative::anno_monitor() != 1 {
+            return Vec::new();
+        }
+        let block = self.content_render_block_handle();
+        let dimensions: Vec<Handle> = self
+            .document
+            .objects
+            .values()
+            .filter_map(|object| match object {
+                document::objects::ObjectType::Associative(object) => match &object.data {
+                    document::objects::AssociativeData::DimensionAssociation(association) => {
+                        Some(association.dimension)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        for handle in dimensions {
+            let Some(entity) = self.document.get_entity(handle) else {
+                continue;
+            };
+            if entity.common().owner_handle != block || self.entity_temporarily_hidden(handle) {
+                continue;
+            }
+            let broken = self
+                .dimension_association_status(handle)
+                .iter()
+                .any(|(_, status)| {
+                    !matches!(
+                        status,
+                        crate::scene::dimension_assoc::ReferenceStatus::Resolved
+                    )
+                });
+            if !broken {
+                continue;
+            }
+            let Some((middle, width, _, angle)) = crate::entities::dimension::as_dimension(entity)
+                .and_then(|dim| crate::entities::dimension::text_box(dim, &self.document))
+            else {
+                continue;
+            };
+            let end_x = middle.x + angle.cos() * width * 0.5;
+            let end_y = middle.y + angle.sin() * width * 0.5;
+            let left = end_x + 4.5 * pixel;
+            let centre = end_y + 14.0 * pixel;
+            let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+                let z = middle.z as f32;
+                [
+                    glam::Vec3::new(x0 as f32, y0 as f32, z),
+                    glam::Vec3::new(x1 as f32, y0 as f32, z),
+                    glam::Vec3::new(x1 as f32, y1 as f32, z),
+                    glam::Vec3::new(x0 as f32, y1 as f32, z),
+                ]
+            };
+            let badge = rect(left, centre - 5.5 * pixel, left + 17.0 * pixel, centre + 5.5 * pixel);
+            // An exclamation mark: a bar over a dot.
+            let bar = rect(
+                left + 7.0 * pixel,
+                centre - 0.5 * pixel,
+                left + 10.0 * pixel,
+                centre + 4.5 * pixel,
+            );
+            let dot = rect(
+                left + 7.0 * pixel,
+                centre - 3.5 * pixel,
+                left + 10.0 * pixel,
+                centre - 1.5 * pixel,
+            );
+            if let Some(model) = Self::indicator_box(&badge, [0.996, 0.851, 0.004, 1.0]) {
+                out.push(model);
+            }
+            for mark in [bar, dot] {
+                if let Some(model) = Self::indicator_box(&mark, [0.08, 0.08, 0.08, 1.0]) {
+                    out.push(model);
+                }
+            }
+        }
+        out
     }
 
     fn indicator_box(corners: &[glam::Vec3; 4], color: [f32; 4]) -> Option<HatchModel> {
@@ -877,5 +971,37 @@ mod table_fill_cue_tests {
             0,
             "a stale drag mark adds nothing once the drag ends"
         );
+    }
+
+    /// The cell editor hides the table behind its picture; the row and
+    /// column labels and the edited cell's band stay drawn.
+    #[test]
+    fn the_cell_editor_keeps_the_row_and_column_labels() {
+        let mut scene = Scene::new();
+        let table =
+            document::entities::Table::new(document::types::Vector3::new(0.0, 0.0, 0.0), 5, 4);
+        let handle = scene.add_entity(EntityType::Table(Box::new(table)));
+        scene.select_table_cells(crate::scene::TableCellSelection {
+            table: handle,
+            anchor: (2, 1),
+            end: (2, 1),
+        });
+        let picked = |scene: &Scene| {
+            scene
+                .table_indicator_overlay(0.01)
+                .1
+                .iter()
+                .filter(|hatch| hatch.color == INDICATOR_PICKED)
+                .count()
+        };
+        scene.set_command_preview_hidden(&[handle]);
+        assert_eq!(picked(&scene), 0, "a command preview hides the labels");
+
+        scene.table_cell_editing = Some(handle);
+        assert!(picked(&scene) > 0, "the cell editor keeps them");
+
+        scene.set_command_preview_hidden(&[]);
+        scene.table_cell_editing = None;
+        assert!(picked(&scene) > 0, "a shown table keeps them");
     }
 }

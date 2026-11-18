@@ -209,6 +209,14 @@ pub struct FillPlane {
 /// A hatched region defined by a closed polygon boundary.
 #[derive(Clone, Debug)]
 pub struct HatchModel {
+    /// The hatch entity this model plots for. Hatch models carry the pattern
+    /// catalog name (not an entity handle) in `name`, so plot exports resolve
+    /// the fill's drawing layer through this handle.
+    pub entity: Option<document::Handle>,
+    /// Fully resolved display/export layer for this occurrence. This is
+    /// placement-specific because one block definition can be inserted on many
+    /// layers; `None` retains the entity-handle fallback for direct hatches.
+    pub effective_layer: Option<std::sync::Arc<str>>,
     /// Recorded hatch origin in its fill plane, independent of intrinsic PAT line bases.
     pub pattern_origin: Option<[f64; 2]>,
     pub render_instance: Option<super::instance_model::RenderInstance>,
@@ -274,6 +282,40 @@ pub struct HatchModel {
 }
 
 impl HatchModel {
+    /// Height of the fill over a boundary vertex (`world_origin`-relative
+    /// XY). The boundary is the fill plane seen from above, so each vertex
+    /// lies at the plane's height over its point. A plane standing on edge
+    /// has no single height there and keeps its origin's; a hatch without a
+    /// plane lies on Z = 0.
+    pub(crate) fn plane_height(&self) -> impl Fn([f32; 2]) -> f32 + Copy {
+        let [base, per_x, per_y] = self.plane_height_terms();
+        move |[x, y]: [f32; 2]| (base + per_x * x as f64 + per_y * y as f64) as f32
+    }
+
+    /// Whether the fill lies on Z = 0 everywhere, where the screen cull
+    /// measures its XY box.
+    pub(crate) fn lies_on_ground(&self) -> bool {
+        self.plane_height_terms() == [0.0; 3]
+    }
+
+    /// `[height at the anchor, slope along X, slope along Y]` of the plane.
+    fn plane_height_terms(&self) -> [f64; 3] {
+        let Some(plane) = self.fill_plane else {
+            return [0.0; 3];
+        };
+        let normal = glam::DVec3::from_array(plane.x_axis)
+            .cross(glam::DVec3::from_array(plane.y_axis))
+            .normalize_or_zero();
+        if normal.z.abs() < 1e-9 {
+            return [plane.origin[2], 0.0, 0.0];
+        }
+        let (per_x, per_y) = (-normal.x / normal.z, -normal.y / normal.z);
+        let base = plane.origin[2]
+            + per_x * (self.world_origin[0] - plane.origin[0])
+            + per_y * (self.world_origin[1] - plane.origin[1]);
+        [base, per_x, per_y]
+    }
+
     /// Apply an entity's resolved opacity to every colour stop. Gradient stop
     /// colours come from the HATCH payload, but transparency remains a common
     /// entity property and must affect both ends equally.
@@ -307,18 +349,32 @@ impl HatchModel {
 
     /// Indexed local-space fill mesh with even-odd loop containment.
     pub(crate) fn fill_mesh(&self) -> (Vec<[f32; 2]>, Vec<u32>) {
+        // Some DWGs contain closed paths that run from A to B and back to A.
+        // They have no area, but passing them to the polygon triangulator can
+        // make it reject the other, valid rings as well. Discard only paths
+        // with fewer than three distinct points; keep the source boundary
+        // intact for picking, editing, and serialization.
+        let has_three_points = |ring: &[[f64; 2]]| {
+            let Some(first) = ring.first() else {
+                return false;
+            };
+            let Some(second) = ring.iter().find(|point| *point != first) else {
+                return false;
+            };
+            ring.iter().any(|point| point != first && point != second)
+        };
         let mut rings = Vec::new();
         let mut ring = Vec::new();
         for &[x, y] in self.boundary.iter() {
             if x.is_finite() && y.is_finite() {
                 ring.push([x as f64, y as f64]);
-            } else if ring.len() >= 3 {
+            } else if has_three_points(&ring) {
                 rings.push(std::mem::take(&mut ring));
             } else {
                 ring.clear();
             }
         }
-        if ring.len() >= 3 {
+        if has_three_points(&ring) {
             rings.push(ring);
         }
 

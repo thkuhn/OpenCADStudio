@@ -242,6 +242,8 @@ fn emit_layer_2d(
                 origin,
             );
             let hatch_model = crate::scene::model::hatch_model::HatchModel {
+                entity: None,
+                effective_layer: None,
                 pattern_origin: None,
                 render_instance: None,
                 boundary: std::sync::Arc::new(rel.clone()),

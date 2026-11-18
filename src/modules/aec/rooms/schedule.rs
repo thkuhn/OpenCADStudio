@@ -254,47 +254,14 @@ impl RoomScheduleCommand {
             );
         }
 
-        WireModel {
-            bg_adapt: None,
-            point_marker: None,
-            taper_widths: Vec::new(),
-            pattern_stations: Vec::new(),
-            world_width: 0.0,
-            depth_override: None,
-            display_visible: true,
-            plot_visible: true,
-            fill_is_3d: false,
-            fill_is_2d_solid: false,
-            render_instance: None,
-            pick_tris: Vec::new(),
-            pick_tris_low: Vec::new(),
-            dash_from_start: false,
-            element_linetype: None,
-            element_color: None,
-            dash_closure: Default::default(),
-            text_verts: Vec::new(),
-            name: "room_schedule_preview".into(),
+        let mut wire = WireModel::solid(
+            "room_schedule_preview".into(),
             points,
-            points_low: Vec::new(),
-            color: WireModel::CYAN,
-            selected: false,
-            pattern_length: 0.0,
-            pattern: [0.0; 8],
-            line_weight_px: 1.0,
-            snap_pts: Vec::new(),
-            tangent_geoms: Vec::new(),
-            aci: 4,
-            key_vertices: Vec::new(),
-            aabb: WireModel::UNBOUNDED_AABB,
-            plinegen: true,
-            fill_tris: Vec::new(),
-            fill_tris_low: Vec::new(),
-            searchable_text: Vec::new(),
-            snap_only: false,
-            reference_only: false,
-            region_boundary_click: false,
-            stub: None,
-        }
+            WireModel::CYAN,
+            false,
+        );
+        wire.aci = 4;
+        wire
     }
 }
 
