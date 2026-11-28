@@ -158,10 +158,21 @@ pub struct XrefManagerPanel {
     pub refresh_open: bool,
     pub path_open: bool,
     pub row_change_path_open: bool,
+    /// A click in the reference list gives it the keys (Delete detaches,
+    /// Esc gives them back) until the drawing or the command line is used,
+    /// as the Layer manager's table does.
+    pub keys_active: bool,
     /// Decoded preview images keyed by `(entry key, resolved path)` — rebuilt
     /// on every refresh for the anchor entry only, so the per-frame `view`
     /// stays pure and file I/O never happens during rendering.
     pub previews: HashMap<(u64, String), iced::widget::image::Handle>,
+    /// The anchor entry's preview to decode on a worker; the app takes it
+    /// ([`Self::take_preview_request`]).
+    preview_request: Option<PreviewRequest>,
+    /// Previews being decoded, so a selection asks for each one once.
+    preview_pending: std::collections::HashSet<(u64, String)>,
+    /// Counts the refreshes: a decode started before the last one is dropped.
+    preview_generation: u64,
     /// Details (`false`) vs Preview (`true`) lower pane.
     pub show_preview: bool,
 }
@@ -194,7 +205,11 @@ impl Default for XrefManagerPanel {
             refresh_open: false,
             path_open: false,
             row_change_path_open: false,
+            keys_active: false,
             previews: HashMap::new(),
+            preview_request: None,
+            preview_pending: std::collections::HashSet::new(),
+            preview_generation: 0,
             show_preview: false,
         }
     }
@@ -244,6 +259,29 @@ impl XrefRowId {
 }
 
 impl XrefManagerPanel {
+    /// Why Detach cannot run now (web, nothing selected, only nested
+    /// references selected), or `None` when it can.
+    pub fn detach_gate(&self) -> Option<String> {
+        if IS_WASM {
+            return Some(
+                crate::t!(
+                    "Reference changes are not available on web — the reference list is read-only."
+                )
+                .into_owned(),
+            );
+        }
+        if self.selected.is_empty() {
+            return Some(crate::t!("Select a reference first.").into_owned());
+        }
+        if self.selected.iter().all(|i| self.nested.contains(i)) {
+            return Some(
+                crate::t!("Nested references are read-only — edit them in their host drawing.")
+                    .into_owned(),
+            );
+        }
+        None
+    }
+
     /// Rebuild `entries` from `doc` via [`collect_entries_with_prev`] and
     /// recompute the parent → children linkage for tree mode. Selection/anchor
     /// survive by `(key, saved_path)` identity; dead indices are dropped.
@@ -345,9 +383,13 @@ impl XrefManagerPanel {
                 .iter()
                 .position(|e| e.key == k && e.saved_path == p)
         });
-        // Previews decode here and on selection change (view stays pure):
-        // the anchor entry only, and only under single selection.
+        // Previews decode on a worker, asked for here and on selection change
+        // (view stays pure): the anchor entry only, and only under single
+        // selection. A decode started before this refresh is dropped.
         self.previews.clear();
+        self.preview_request = None;
+        self.preview_pending.clear();
+        self.preview_generation += 1;
         self.ensure_preview_for_anchor();
         self.expanded.retain(|k| live_keys.contains(k));
         self.entries
@@ -471,15 +513,47 @@ impl XrefManagerPanel {
             return;
         };
         let key = (a.key, found.clone());
-        if self.previews.contains_key(&key) {
+        if self.previews.contains_key(&key) || self.preview_pending.contains(&key) {
             return;
         }
-        if let Some(img) = reference_preview(a) {
-            let (w, h) = (img.width(), img.height());
-            self.previews.insert(
-                key,
-                iced::widget::image::Handle::from_rgba(w, h, img.into_raw()),
-            );
+        self.preview_pending.insert(key.clone());
+        self.preview_request = Some(PreviewRequest {
+            generation: self.preview_generation,
+            key,
+            entry: a.clone(),
+        });
+    }
+
+    /// The preview to decode on a worker ([`read_preview`]), if a selection
+    /// or a refresh asked for one.
+    pub fn take_preview_request(&mut self) -> Option<PreviewRequest> {
+        self.preview_request.take()
+    }
+
+    /// A decode ended: its preview goes into the cache, unless the panel
+    /// was refreshed after the decode started. `None`: the file has no
+    /// preview, and the placeholder shows.
+    pub fn preview_read(
+        &mut self,
+        generation: u64,
+        key: (u64, String),
+        preview: Option<iced::widget::image::Handle>,
+    ) {
+        if generation != self.preview_generation {
+            return;
+        }
+        self.preview_pending.remove(&key);
+        if let Some(preview) = preview {
+            self.previews.insert(key, preview);
+        }
+    }
+
+    /// Decode the asked-for preview here, as the app's worker does.
+    #[cfg(test)]
+    fn read_preview_now(&mut self) {
+        if let Some(request) = self.take_preview_request() {
+            let preview = read_preview(&request.entry);
+            self.preview_read(request.generation, request.key, preview);
         }
     }
 
@@ -646,10 +720,10 @@ impl XrefManagerPanel {
         )
         .into_owned();
         let attach = if IS_WASM {
-            toolbar_tip(crate::t!("Attach DWG").into_owned(), web_tip.clone())
+            toolbar_tip(crate::t!("Attach").into_owned(), web_tip.clone())
         } else {
             split_button(
-                crate::t!("Attach DWG").into_owned(),
+                crate::t!("Attach").into_owned(),
                 Some(Message::XAttachPick),
                 self.attach_open,
                 Message::XrefManagerAttachMenu,
@@ -701,8 +775,10 @@ impl XrefManagerPanel {
         };
         let list_btn = mode_btn(crate::t!("List").into_owned(), !self.tree);
         let tree_btn = mode_btn(crate::t!("Tree").into_owned(), self.tree);
-        // Reference operations (Detach/Unload/Reload/Bind/Overlay/Attach)
-        // live in the per-row right-click menu, not the toolbar.
+        // Reference operations (Unload/Reload/Bind/Overlay/Attach) live in
+        // the per-row right-click menu. Detach, the way to remove a
+        // reference, is in the toolbar too (and on Delete after a click in
+        // the list), so it is not only found by right-clicking.
         // Change Path group: greyed until a reference whose path can change
         // (a direct, non-nested row) is selected. Each option carries its own
         // gate so non-executable choices render greyed with the reason.
@@ -793,8 +869,20 @@ impl XrefManagerPanel {
         // Help opens a modal window explaining the manager (and its web
         // shortcomings): the old disabled tip could never be clicked, and
         // an anchored dropdown squeezes the text into the toolbar's width.
+        let detach = match self.detach_gate() {
+            Some(reason) => toolbar_tip(crate::t!("Detach").into_owned(), reason),
+            None => kit::tooltip(
+                kit::text_button(
+                    crate::t!("Detach").into_owned(),
+                    Some(Message::XrefManagerOp(XrefPaletteOp::Detach)),
+                    false,
+                ),
+                crate::tr!("insert", "xref-detach-tip"),
+                kit::TipPosition::Bottom,
+            ),
+        };
         let help = toolbar_btn(crate::t!("Help").into_owned(), Some(Message::XrefHelpOpen));
-        let toolbar = kit::toolbar(vec![attach, refresh, change_path, help]);
+        let toolbar = kit::toolbar(vec![attach, refresh, change_path, detach, help]);
 
         // ── File References pane title ──────────────────────────────────
         // List / Tree live on this row, right-aligned.
@@ -1159,6 +1247,7 @@ pub(crate) fn status_text(status: RefStatus) -> std::borrow::Cow<'static, str> {
         // Unreadable file: the industry palette term is Unresolved.
         RefStatus::Failed => crate::t!("Unresolved"),
         RefStatus::Stale => crate::t!("Stale"),
+        RefStatus::Circular => crate::t!("Circular reference"),
         RefStatus::Orphaned => crate::t!("Orphaned"),
         RefStatus::Unreferenced => crate::t!("Unreferenced"),
     }
@@ -1198,6 +1287,7 @@ fn status_icon_key(status: RefStatus) -> (&'static [u8], StatusTone) {
         RefStatus::Stale => (icons::DIRTY_DOT, T::Warning),
         RefStatus::NotFound => (icons::CLOSE, T::Danger),
         RefStatus::Failed => (icons::DOT, T::Danger),
+        RefStatus::Circular => (icons::DOT, T::Warning),
         RefStatus::Orphaned => (icons::DOT, T::Warning),
         RefStatus::Unreferenced => (icons::DOC, T::Secondary),
     }
@@ -1410,7 +1500,7 @@ fn xref_row<'a>(
 ) -> Element<'a, Message> {
     let mut name = entry.name.clone();
     if display.is_nested {
-        name.push_str(&crate::t!(" (nested — not rendered)"));
+        name.push_str(&crate::t!(" (nested)"));
     }
     let mut name_cell = row![].align_y(iced::Center);
     if display.depth > 0 {
@@ -1760,6 +1850,26 @@ fn reference_preview(entry: &ReferenceEntry) -> Option<image::RgbaImage> {
     }
 }
 
+/// A preview for the app to decode on a worker: the panel's refresh count
+/// when it was asked for, the cache key, and the entry.
+#[derive(Debug, Clone)]
+pub struct PreviewRequest {
+    pub generation: u64,
+    pub key: (u64, String),
+    pub entry: ReferenceEntry,
+}
+
+/// Decodes an entry's preview ([`read_preview`]).
+pub type PreviewReader = fn(&ReferenceEntry) -> Option<iced::widget::image::Handle>;
+
+/// Decode `entry`'s preview into an image for the panel (run on a worker
+/// thread).
+pub fn read_preview(entry: &ReferenceEntry) -> Option<iced::widget::image::Handle> {
+    let img = reference_preview(entry)?;
+    let (w, h) = (img.width(), img.height());
+    Some(iced::widget::image::Handle::from_rgba(w, h, img.into_raw()))
+}
+
 /// Image definition backing a [`RefKind::Image`] entry, looked up by the
 /// entry key (definition-object handle) for the Details pane extras.
 fn find_image_def(doc: &Document, key: u64) -> Option<&document::objects::ImageDefinition> {
@@ -1805,6 +1915,33 @@ fn detail_row<'a>(
 mod tests {
     use super::*;
     use crate::io::xref_model::RefKind;
+
+    #[test]
+    fn nested_row_label_does_not_claim_geometry_is_hidden() {
+        let _guard = crate::headless_ui_lock();
+        let entry = entry(1, "Detail", "detail.ifccad");
+        let element = xref_row(
+            DisplayRow {
+                index: 0,
+                depth: 0,
+                is_nested: true,
+            },
+            &entry,
+            false,
+            false,
+            false,
+            1200.,
+            &[400., 180., 100., 120., 100., 300.],
+            false,
+        );
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), (1400., 900.), element);
+        let expected = format!("Detail{}", crate::t!(" (nested)"));
+        assert!(
+            ui.find(expected.as_str()).is_ok(),
+            "nested geometry must not be labelled not rendered"
+        );
+    }
 
     #[test]
     fn size_formats_without_deps() {
@@ -2099,12 +2236,45 @@ mod tests {
         let empty = std::collections::HashSet::new();
         let no_prev = std::collections::HashMap::new();
         panel.refresh(&doc, &dir, &empty, &no_prev, "host", "");
+        panel.read_preview_now();
         assert!(panel.previews.is_empty(), "nothing selected → no decode");
         panel.toggle_select(0);
         panel.refresh(&doc, &dir, &empty, &no_prev, "host", "");
+        panel.read_preview_now();
         assert_eq!(panel.previews.len(), 1, "single anchor decodes once");
         let (handle, _) = panel.previews.iter().next().unwrap();
         assert!(panel.entries.iter().any(|e| e.key == handle.0));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A selection asks for its preview once and decodes nothing itself; a
+    /// decode that ends after a refresh is dropped.
+    #[test]
+    fn a_selection_asks_for_its_preview_and_a_stale_one_is_dropped() {
+        let dir = std::env::temp_dir().join(format!("ocs_xref_preview_ask_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = preview_doc(&dir, "img.png");
+        let mut panel = XrefManagerPanel::default();
+        let empty = std::collections::HashSet::new();
+        let no_prev = std::collections::HashMap::new();
+        panel.refresh(&doc, &dir, &empty, &no_prev, "host", "");
+        panel.toggle_select(0);
+        assert!(panel.previews.is_empty(), "no decode during the selection");
+        let request = panel.take_preview_request().expect("a request");
+        let id = XrefRowId::of(panel.entries[0].key, &panel.entries[0].saved_path);
+        panel.click_select(&id, SelectExtend::Single);
+        assert!(
+            panel.take_preview_request().is_none(),
+            "asked once while it decodes"
+        );
+        let preview = read_preview(&request.entry);
+        assert!(preview.is_some());
+        panel.refresh(&doc, &dir, &empty, &no_prev, "host", "");
+        panel.preview_read(request.generation, request.key, preview);
+        assert!(
+            panel.previews.is_empty(),
+            "a decode from before the refresh"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2132,6 +2302,7 @@ mod tests {
         panel.toggle_select(1);
         assert_eq!(panel.selected.len(), 2);
         panel.refresh(&doc, &dir, &empty, &no_prev, "host", "");
+        panel.read_preview_now();
         assert!(
             panel.previews.is_empty(),
             "multi-select → grey field, no decode"
@@ -2165,6 +2336,7 @@ mod tests {
         panel.refresh(&doc, &dir, &empty, &no_prev, "host", "");
         panel.toggle_select(0);
         panel.refresh(&doc, &dir, &empty, &no_prev, "host", "");
+        panel.read_preview_now();
         assert!(
             panel.previews.is_empty(),
             "undecodable file → placeholder, no cache entry"
@@ -2202,6 +2374,7 @@ mod tests {
         panel.refresh(&doc, &dir, &unloaded, &no_prev, "host", "");
         panel.toggle_select(0);
         panel.refresh(&doc, &dir, &unloaded, &no_prev, "host", "");
+        panel.read_preview_now();
         assert_eq!(panel.previews.len(), 1);
         std::fs::remove_dir_all(&dir).ok();
     }

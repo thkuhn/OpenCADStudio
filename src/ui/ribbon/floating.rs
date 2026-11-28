@@ -17,7 +17,7 @@ use iced::{
 };
 
 use super::draw_panel::{self, SlideLook};
-use super::layout::FloatingPanel;
+use super::layout::{FloatingPanel, ToolbarEdge};
 use super::{extras, floating_id, panel_frame, render_group, Ribbon, Strip};
 use crate::app::Message;
 use crate::modules::RibbonGroup;
@@ -358,15 +358,21 @@ impl Ribbon {
         } else {
             (TO_SIDE_ICON, crate::tr!("ribbon-menu", "float-title-side"))
         };
-        iced::widget::row![
-            hover_button(
-                RETURN_ICON,
-                crate::tr!("ribbon-menu", "return-to-ribbon"),
-                FloatMsg::Return(key.clone()),
-            ),
-            hover_button(toggle, tip, FloatMsg::ToggleOrientation(key)),
-        ]
-        .spacing(metrics::FLOAT_HOVER_GAP)
+        let toggle = hover_button(toggle, tip, FloatMsg::ToggleOrientation(key.clone()));
+        // With the ribbon closed there is no ribbon to return to.
+        let row = if self.closed {
+            iced::widget::row![toggle]
+        } else {
+            iced::widget::row![
+                hover_button(
+                    RETURN_ICON,
+                    crate::tr!("ribbon-menu", "return-to-ribbon"),
+                    FloatMsg::Return(key),
+                ),
+                toggle,
+            ]
+        };
+        row.spacing(metrics::FLOAT_HOVER_GAP)
         .into()
     }
 
@@ -609,7 +615,9 @@ impl Ribbon {
                 hover_flag(&mut self.float_ui.tab_hover, key, over);
                 false
             }
+            FloatMsg::Return(_) if self.closed => false,
             FloatMsg::Return(key) => self.dock_floating(&key),
+            FloatMsg::Undock(key) => self.float_docked(&key),
             FloatMsg::ToggleOrientation(key) => {
                 self.float_ui.strip_hover = None;
                 self.float_ui.tab_hover = None;
@@ -667,8 +675,10 @@ impl Ribbon {
                 false
             }
             FloatMsg::Move { at, free } => {
-                let over_ribbon = crate::ui::wrap_bar::recent_bounds(super::TOOL_AREA_ID)
-                    .is_some_and(|area| area.contains(at));
+                // A closed ribbon's last bounds are stale: nothing to dock on.
+                let over_ribbon = !self.closed
+                    && crate::ui::wrap_bar::recent_bounds(super::TOOL_AREA_ID)
+                        .is_some_and(|area| area.contains(at));
                 let Some(drag) = self.float_ui.drag.as_mut() else {
                     return false;
                 };
@@ -693,6 +703,7 @@ impl Ribbon {
                         .collect();
                     let window = Rectangle::new(Point::ORIGIN, Size::new(self.win_w, self.win_h));
                     let ribbon_bottom = crate::ui::wrap_bar::recent_bounds(super::RIBBON_ID)
+                        .filter(|_| !self.closed)
                         .map(|ribbon| ribbon.y + ribbon.height);
                     snap(
                         Rectangle::new(corner, Size::new(size.0, size.1)),
@@ -714,6 +725,22 @@ impl Ribbon {
                     Some(drag) if moved && drag.over_ribbon => {
                         self.dock_floating_at(&drag.key, drag.at.x)
                     }
+                    // Dropped at the window's side: a toolbar docked there.
+                    Some(drag) if moved && self.drop_edge(drag.at).is_some() => {
+                        let edge = self.drop_edge(drag.at).unwrap_or(ToolbarEdge::Left);
+                        let module = self
+                            .layout
+                            .floating
+                            .iter()
+                            .find(|panel| panel.key == drag.key)
+                            .map(|panel| panel.module_id.clone());
+                        let title = drag
+                            .key
+                            .split_once('/')
+                            .map_or(drag.key.as_str(), |(_, title)| title)
+                            .to_string();
+                        module.is_some_and(|module| self.dock_toolbar(&module, &title, edge))
+                    }
                     Some(_) => moved,
                     None => false,
                 };
@@ -727,14 +754,18 @@ impl Ribbon {
     pub fn toolbars(&self) -> Vec<(&'static str, &'static str, bool)> {
         let mut out = Vec::new();
         for (index, module) in self.modules.iter().enumerate() {
-            if super::is_contextual(module.id()) {
+            if self.is_contextual(module.id()) {
                 continue;
             }
             for group in self.ordered_groups(index) {
                 let shown = self
                     .layout
                     .floating_panel(module.id(), group.title)
-                    .is_some();
+                    .is_some()
+                    || self
+                        .layout
+                        .docked_toolbar(module.id(), group.title)
+                        .is_some();
                 out.push((module.id(), group.title, shown));
             }
         }
@@ -763,8 +794,10 @@ impl Ribbon {
     /// line up from `origin` (the drawing's top-left corner) to the right.
     /// Whether anything changed.
     pub fn show_toolbar(&mut self, module: &str, title: &str, show: bool, origin: Point) -> bool {
+        let key = extras::panel_key(module, title);
+        let undocked = self.undock_toolbar(&key);
         if !show {
-            return self.dock_floating(&extras::panel_key(module, title));
+            return self.dock_floating(&key) | undocked;
         }
         // Along the top, left to right, wrapping before the window's edge.
         let (left, mut x, mut y) = (origin.x, origin.x, origin.y);
@@ -778,7 +811,58 @@ impl Ribbon {
                 y += h + 6.0;
             }
         }
-        self.float_panel(module, title, x, y)
+        self.float_panel(module, title, x, y) | undocked
+    }
+
+    /// The Home tab's panels the Toolbar layout shows the first time, and
+    /// Reset toolbars brings back.
+    pub const DEFAULT_TOOLBARS: [&'static str; 4] = ["Draw", "Modify", "Layers", "Properties"];
+
+    /// Show the toolbars of the Toolbar layout (`toolbar`) or the Ribbon
+    /// layout: when the floating and docked toolbars shown belong to the
+    /// other one, the two sets swap. Going to Toolbar the first time with
+    /// none to show, the default toolbars line up from `origin`; every
+    /// panel ends up inside the window.
+    pub fn switch_toolbar_set(&mut self, toolbar: bool, origin: Point) {
+        let layout = &mut self.layout;
+        if layout.toolbar_sets_for_toolbar.unwrap_or(false) != toolbar {
+            self.float_ui = Default::default();
+            std::mem::swap(&mut layout.floating, &mut layout.floating_other_layout);
+            std::mem::swap(&mut layout.docked, &mut layout.docked_other_layout);
+        }
+        layout.toolbar_sets_for_toolbar = Some(toolbar);
+        let first_toolbar = toolbar && !std::mem::replace(&mut layout.toolbar_layout_seeded, true);
+        if first_toolbar && self.layout.floating.is_empty() && self.layout.docked.is_empty() {
+            self.show_default_toolbars(origin);
+        }
+        self.layout
+            .clamp_floating((self.win_w, self.win_h), Self::floating_size);
+    }
+
+    /// Reset toolbars: only the default toolbars, floating from `origin`
+    /// with their titles at the bottom; none docked.
+    pub fn reset_toolbars(&mut self, origin: Point) {
+        self.float_ui = Default::default();
+        self.layout.floating.clear();
+        self.layout.docked.clear();
+        self.show_default_toolbars(origin);
+    }
+
+    fn show_default_toolbars(&mut self, origin: Point) {
+        for title in Self::DEFAULT_TOOLBARS {
+            self.show_toolbar("draw", title, true, origin);
+        }
+    }
+
+    /// Put the titles of all floating toolbars at their side (`true`) or at
+    /// their bottom; whether any changed.
+    pub fn set_toolbar_titles_side(&mut self, side: bool) -> bool {
+        let mut changed = false;
+        for panel in &mut self.layout.floating {
+            changed |= panel.extras_right != side;
+            panel.extras_right = side;
+        }
+        changed
     }
 
     /// Put floating panel `key` back in its tab's ribbon row, at its old
@@ -885,6 +969,8 @@ pub enum FloatMsg {
     ToggleOrientation(String),
     /// Return to ribbon: the panel goes back to its tab, in its old place.
     Return(String),
+    /// A click on a docked toolbar's grip: it floats again.
+    Undock(String),
     /// The pointer entered or left the panel's title strip (or footer).
     StripHover { key: String, over: bool },
     /// The pointer entered or left the tab above the panel's corner.

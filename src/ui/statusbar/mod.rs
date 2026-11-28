@@ -24,6 +24,7 @@ use crate::app::{AecMessage, Message};
 use crate::snap::Snapper;
 use crate::t;
 use crate::ui::statusbar::status_menu::Entry as StatusMenuEntry;
+use crate::ui::window::drafting_settings::DraftingSettingsTab;
 use crate::ui::statusbar::statusbar_config::{StatusBarConfig, StatusPill};
 use crate::ui::wrap_bar::WrapBar;
 
@@ -89,6 +90,22 @@ pub struct StatusBarLayoutState<'a> {
     /// A georeferenced drawing's coordinate system: its name and the
     /// tooltip's details (#2686). `None` hides the pill.
     pub geo_system: Option<(String, String)>,
+    /// A plugin command that is about to run or running (#3650). `None`
+    /// hides the pill.
+    pub plugin_busy: Option<PluginBusy<'a>>,
+}
+
+/// A running plugin command as the status bar shows it.
+#[derive(Debug, Clone, Copy)]
+pub struct PluginBusy<'a> {
+    pub command: &'a str,
+    /// The progress the plugin reported, if any.
+    pub percent: Option<u8>,
+    /// The latest output line it reported, if any.
+    pub line: Option<&'a str>,
+    /// It runs beside the window and can be asked to stop; `Some(true)`
+    /// once asked.
+    pub cancel: Option<bool>,
 }
 
 /// Drafting modes and document settings represented by status bar controls.
@@ -118,6 +135,8 @@ pub struct StatusBarReadout {
     pub coords_mode: i16,
     pub last_point: Option<glam::DVec3>,
     pub picking: bool,
+    /// MODEMACRO's value, shown at the bar's left end when not empty.
+    pub modemacro: String,
 }
 
 #[derive(Clone, Default)]
@@ -195,6 +214,7 @@ impl StatusBar {
             lineweight_display,
             constraint_status,
             geo_system,
+            plugin_busy,
         } = layout;
         let StatusBarModes {
             grid,
@@ -220,6 +240,7 @@ impl StatusBar {
             coords_mode,
             last_point,
             picking,
+            modemacro,
         } = readout;
         let StatusMenuData {
             layout_names,
@@ -381,6 +402,53 @@ impl StatusBar {
         // when the width can't hold them all on one line.
         let vis = |p: StatusPill| config.is_visible(p);
         let mut pills: Vec<Element<'_, Message>> = Vec::new();
+        if !modemacro.is_empty() {
+            pills.push(status_pill(modemacro));
+        }
+        // Not a `StatusPill` and not hideable: it is there only while a
+        // plugin command runs, and leads so it is the first thing seen.
+        if let Some(busy) = plugin_busy {
+            let label = match busy.percent {
+                Some(percent) => crate::tr!(
+                    "plugin-busy",
+                    "pill-progress",
+                    command = busy.command.to_string(),
+                    percent = percent.to_string()
+                ),
+                None => crate::tr!("plugin-busy", "pill", command = busy.command.to_string()),
+            };
+            pills.push(tip(
+                busy_pill(crate::i18n::plain(label)),
+                crate::tr!("plugin-busy", "pill-tip").into(),
+            ));
+            if let Some(line) = busy.line {
+                pills.push(
+                    container(
+                        text(crate::ui::text_util::elide(line, BUSY_LINE_CHARS))
+                            .size(12)
+                            .style(|theme: &Theme| iced::widget::text::Style {
+                                color: Some(crate::ui::style::readable::muted_text(theme)),
+                            }),
+                    )
+                    .padding([4, 2])
+                    .into(),
+                );
+            }
+            match busy.cancel {
+                Some(false) => pills.push(tip(
+                    button(text(crate::tr!("plugin-busy", "cancel")).size(12))
+                        .on_press(Message::PluginRunCancel)
+                        .padding([3, 8])
+                        .into(),
+                    crate::tr!("plugin-busy", "cancel-tip").into(),
+                )),
+                Some(true) => pills.push(busy_pill(crate::i18n::plain(crate::tr!(
+                    "plugin-busy",
+                    "cancel-asked"
+                )))),
+                None => {}
+            }
+        }
         if vis(StatusPill::SpaceMouse) {
             if let Some(pill) = spacemouse {
                 pills.push(pill);
@@ -452,15 +520,23 @@ impl StatusBar {
             );
         }
         if vis(StatusPill::Grid) {
-            pills.push(tip(
-                toggle_pill(crate::ui::icons::GRID, grid, Message::ToggleGrid),
-                t!("Toggle Grid"),
+            pills.push(with_settings(
+                tip(
+                    toggle_pill(crate::ui::icons::GRID, grid, Message::ToggleGrid),
+                    t!("Toggle Grid"),
+                ),
+                t!("Grid Settings..."),
+                DraftingSettingsTab::SnapAndGrid,
             ));
         }
         if vis(StatusPill::Snap) {
-            pills.push(tip(
-                toggle_pill(crate::ui::icons::SNAP, grid_snap, Message::ToggleGridSnap),
-                t!("Toggle Grid Snap"),
+            pills.push(with_settings(
+                tip(
+                    toggle_pill(crate::ui::icons::SNAP, grid_snap, Message::ToggleGridSnap),
+                    t!("Toggle Grid Snap"),
+                ),
+                t!("Snap Settings..."),
+                DraftingSettingsTab::SnapAndGrid,
             ));
         }
         if vis(StatusPill::Ortho) {
@@ -491,15 +567,23 @@ impl StatusBar {
             ));
         }
         if vis(StatusPill::Dyn) {
-            pills.push(tip(
-                toggle_pill(crate::ui::icons::ST_DYN, dyn_input, Message::ToggleDynInput),
-                t!("Dynamic Input\nF12"),
+            pills.push(with_settings(
+                tip(
+                    toggle_pill(crate::ui::icons::ST_DYN, dyn_input, Message::ToggleDynInput),
+                    t!("Dynamic Input\nF12"),
+                ),
+                t!("Dynamic Input Settings..."),
+                DraftingSettingsTab::DynamicInput,
             ));
         }
         if vis(StatusPill::Otrack) {
-            pills.push(tip(
-                toggle_pill(crate::ui::icons::ST_OTRACK, otrack, Message::ToggleOTrack),
-                t!("Object Snap Tracking\nF11"),
+            pills.push(with_settings(
+                tip(
+                    toggle_pill(crate::ui::icons::ST_OTRACK, otrack, Message::ToggleOTrack),
+                    t!("Object Snap Tracking\nF11"),
+                ),
+                t!("Object Snap Tracking Settings..."),
+                DraftingSettingsTab::ObjectSnap,
             ));
         }
         if vis(StatusPill::Ducs) {
@@ -637,13 +721,17 @@ impl StatusBar {
             ));
         }
         if vis(StatusPill::QuickProps) {
-            pills.push(tip(
-                toggle_pill(
-                    crate::ui::icons::ST_QUICKPROPS,
-                    quick_properties,
-                    Message::ToggleQuickProperties,
+            pills.push(with_settings(
+                tip(
+                    toggle_pill(
+                        crate::ui::icons::ST_QUICKPROPS,
+                        quick_properties,
+                        Message::ToggleQuickProperties,
+                    ),
+                    t!("Quick Properties\nFloating panel on selection"),
                 ),
-                t!("Quick Properties\nFloating panel on selection"),
+                t!("Quick Properties Settings..."),
+                DraftingSettingsTab::QuickProperties,
             ));
         }
         if vis(StatusPill::SelFilter) {
@@ -665,13 +753,17 @@ impl StatusBar {
             ));
         }
         if vis(StatusPill::SelCycle) {
-            pills.push(tip(
-                toggle_pill(
-                    crate::ui::icons::ST_SELCYCLE,
-                    selection_cycling,
-                    Message::ToggleSelectionCycling,
+            pills.push(with_settings(
+                tip(
+                    toggle_pill(
+                        crate::ui::icons::ST_SELCYCLE,
+                        selection_cycling,
+                        Message::ToggleSelectionCycling,
+                    ),
+                    t!("Selection Cycling\nRepeat-click to step through overlapping objects"),
                 ),
-                t!("Selection Cycling\nRepeat-click to step through overlapping objects"),
+                t!("Selection Cycling Settings..."),
+                DraftingSettingsTab::SelectionCycling,
             ));
         }
         if vis(StatusPill::Vp) && !vp_label.is_empty() {
@@ -881,6 +973,22 @@ fn tip_node<'a>(content: Element<'a, Message>, body: Element<'a, Message>) -> El
 /// A status-bar toggle, drawn as a tinted icon (issue #216: the old size-10
 /// text labels were too small to read). The name lives in the tooltip each
 /// call site already wraps it with.
+/// `pill` with a right-click menu of one row, `label`, that opens Drafting
+/// Settings on `tab`.
+fn with_settings<'a>(
+    pill: Element<'a, Message>,
+    label: std::borrow::Cow<'static, str>,
+    tab: DraftingSettingsTab,
+) -> Element<'a, Message> {
+    ContextMenu::new(pill, move || {
+        crate::ui::kit::menu::view(vec![crate::ui::kit::menu::Item::new(
+            label.clone(),
+            Message::OpenDraftingSettings(tab),
+        )])
+    })
+    .into()
+}
+
 fn toggle_pill(icon: &'static [u8], active: bool, msg: Message) -> Element<'static, Message> {
     let icon = if active {
         crate::ui::icons::themed_primary_weak_text(icon, 17.0)
@@ -1297,6 +1405,31 @@ fn gpu_pill_label(status: &crate::scene::pipeline::GpuStatus) -> Option<String> 
         GpuStatus::NoRenderer => Some(crate::tr!("gpu", "pill-no-renderer")),
         GpuStatus::Unknown | GpuStatus::Hardware(_) => None,
     }
+}
+
+/// The most characters of a running plugin command's output line the status
+/// bar shows.
+const BUSY_LINE_CHARS: usize = 60;
+
+/// A pill in the theme's primary colours: work is in progress, nothing to
+/// click.
+fn busy_pill(label: impl Into<String>) -> Element<'static, Message> {
+    container(text(label.into()).size(12))
+        .style(|theme: &Theme| {
+            let palette = theme.palette();
+            container::Style {
+                background: Some(Background::Color(palette.primary.weak.color)),
+                text_color: Some(palette.primary.weak.text),
+                border: Border {
+                    color: palette.primary.base.color,
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            }
+        })
+        .padding([4, 8])
+        .into()
 }
 
 /// A pill in the theme's warning colours: the only status-bar item that

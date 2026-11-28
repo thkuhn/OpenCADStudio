@@ -3,7 +3,7 @@ use super::{
     block_actions as actions, block_grips, block_orientation_parameter as orientation,
     render_graph, Scene,
 };
-use crate::command::PointPickContext;
+use crate::snap::PointPickContext;
 use crate::entities::transform::{EntityTransform, WorkingPlane};
 use document::{
     entities::Insert,
@@ -11,7 +11,7 @@ use document::{
     Document, EntityType, Handle,
 };
 use glam::DVec3;
-use kernel::geom2d::{self, Curve, Extent, Line, Tolerance};
+use ocs_geom::geom2d::{self, Curve, Extent, Line, Tolerance};
 
 #[derive(Clone)]
 pub struct Alignment {

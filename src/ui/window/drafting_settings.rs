@@ -1,8 +1,8 @@
-use crate::app::settings::IsoPlane;
 use crate::app::Message;
-use crate::snap::{SnapType, ALL_3D_SNAP_MODES, ALL_SNAP_MODES};
+use crate::app::settings::IsoPlane;
+use crate::snap::{ALL_3D_SNAP_MODES, ALL_SNAP_MODES, SnapType};
 use crate::ui::style::form::{dialog_button, dialog_button_styled_opt};
-use iced::widget::{button, checkbox, column, container, row, scrollable, text, text_input, Space};
+use iced::widget::{Space, button, checkbox, column, container, row, scrollable, text, text_input};
 use iced::{Background, Border, Element, Fill, Theme};
 use std::borrow::Cow;
 
@@ -18,6 +18,18 @@ pub enum DraftingSettingsTab {
     DynamicInput,
     QuickProperties,
     SelectionCycling,
+}
+
+/// Dynamic Input options: the pointer and dimension input switches
+/// (DYNMODE bits 1 and 2), the pointer format for second points
+/// (DYNPIFORMAT, DYNPICOORDS) and when pointer tooltips show (DYNPIVIS).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DynInputPrefs {
+    pub pointer: bool,
+    pub dimension: bool,
+    pub cartesian: bool,
+    pub absolute: bool,
+    pub on_type: bool,
 }
 
 /// Working buffer of drafting settings edited in the dialog.
@@ -53,6 +65,7 @@ pub struct DraftingSettingsState {
     pub snap3d_modes: rustc_hash::FxHashSet<SnapType>,
     // Dynamic Input
     pub dyn_input_on: bool,
+    pub dyn_prefs: DynInputPrefs,
     // Quick Properties
     pub quick_props_on: bool,
     /// Palette location: floating rather than by the cursor (QPLOCATION).
@@ -89,28 +102,38 @@ impl DraftingSettingsState {
             || self.osnap3d_on != saved.osnap3d_on
             || self.snap3d_modes != saved.snap3d_modes
             || self.dyn_input_on != saved.dyn_input_on
+            || self.dyn_prefs != saved.dyn_prefs
             || self.quick_props_on != saved.quick_props_on
             || self.quick_props_float != saved.quick_props_float
             || self.selection_cycling_on != saved.selection_cycling_on
     }
 }
 
-/// Format a snap spacing value for the dialog's text inputs.
+/// Format a snap or grid spacing for the dialog's text inputs, in the
+/// drawing's units (LUNITS, LUPREC): `1'-6"` in an architectural drawing.
 pub fn format_snap_spacing(v: f32) -> String {
-    if (v - v.round()).abs() < 1e-4 {
-        format!("{}", v.round() as i32)
-    } else {
-        format!("{v}")
-    }
+    crate::entities::common::format_length(f64::from(v))
 }
 
-/// Parse a snap spacing input. Spacings must be positive and finite.
+/// Parse a snap or grid spacing input, as any length the command line reads
+/// (`10`, `2.5`, `1/2"`, `1'-6"`). Spacings must be positive and finite.
 pub fn parse_snap_spacing(s: &str) -> Option<f32> {
-    let v: f32 = s.trim().parse().ok()?;
+    let v = crate::entities::common::parse_length(s)? as f32;
     if v.is_finite() && v > 0.0 && v <= 1e9 {
         Some(v)
     } else {
         None
+    }
+}
+
+/// The spacing that an input gives on OK or Apply: `current` while the input
+/// still shows the text it opened with, so an untouched field does not round
+/// the spacing to LUPREC.
+pub fn applied_spacing(input: &str, current: f32) -> Option<f32> {
+    if input == format_snap_spacing(current) {
+        Some(current)
+    } else {
+        parse_snap_spacing(input)
     }
 }
 
@@ -581,40 +604,112 @@ pub fn view_window<'a>(
     let dynamic_input_view = {
         let dyn_input_toggle = toggle(
             state.dyn_input_on,
-            crate::t!("Enable Pointer Input (F12)"),
+            crate::t!("Dynamic Input (F12)"),
             Message::DraftingSettingsToggleDynInput,
         );
 
+        let prefs = state.dyn_prefs;
+        let choice = |on: bool, label: &'static str, next: DynInputPrefs| {
+            row![
+                checkbox(on)
+                    .size(14)
+                    .on_toggle(move |_| Message::DraftingSettingsDynPrefs(next)),
+                text(crate::t!(label)).size(11),
+            ]
+            .spacing(7)
+            .align_y(iced::Center)
+        };
         let pointer_group = group(
             crate::t!("Pointer Input"),
             column![
-                row![
-                    checkbox(true).size(14),
-                    text(crate::t!("Display coordinate input near crosshairs")).size(11),
-                ]
-                .spacing(7)
-                .align_y(iced::Center),
-                row![
-                    checkbox(true).size(14),
-                    text(crate::t!("Enable dimension input fields")).size(11),
-                ]
-                .spacing(7)
-                .align_y(iced::Center),
+                choice(
+                    prefs.pointer,
+                    "Enable Pointer Input",
+                    DynInputPrefs {
+                        pointer: !prefs.pointer,
+                        ..prefs
+                    },
+                ),
+                text(crate::t!("Format for second or next points")).size(11),
+                choice(
+                    !prefs.cartesian,
+                    "Polar format",
+                    DynInputPrefs {
+                        cartesian: false,
+                        ..prefs
+                    },
+                ),
+                choice(
+                    prefs.cartesian,
+                    "Cartesian format",
+                    DynInputPrefs {
+                        cartesian: true,
+                        ..prefs
+                    },
+                ),
+                choice(
+                    !prefs.absolute,
+                    "Relative coordinates",
+                    DynInputPrefs {
+                        absolute: false,
+                        ..prefs
+                    },
+                ),
+                choice(
+                    prefs.absolute,
+                    "Absolute coordinates",
+                    DynInputPrefs {
+                        absolute: true,
+                        ..prefs
+                    },
+                ),
+                text(crate::t!("Show coordinate tooltips")).size(11),
+                choice(
+                    prefs.on_type,
+                    "As soon as I type coordinate data",
+                    DynInputPrefs {
+                        on_type: true,
+                        ..prefs
+                    },
+                ),
+                choice(
+                    !prefs.on_type,
+                    "When a command asks for a point",
+                    DynInputPrefs {
+                        on_type: false,
+                        ..prefs
+                    },
+                ),
             ]
+            .spacing(6),
+        );
+
+        let dimension_group = group(
+            crate::t!("Dimension Input"),
+            column![choice(
+                prefs.dimension,
+                "Enable Dimension Input where possible",
+                DynInputPrefs {
+                    dimension: !prefs.dimension,
+                    ..prefs
+                },
+            )]
             .spacing(6),
         );
 
         let prompt_group = group(
             crate::t!("Dynamic Prompts"),
-            column![row![
-                checkbox(true).size(14),
-                text(crate::t!(
-                    "Show command prompting and command input near crosshairs"
-                ))
-                .size(11),
+            column![
+                row![
+                    checkbox(true).size(14),
+                    text(crate::t!(
+                        "Show command prompting and command input near crosshairs"
+                    ))
+                    .size(11),
+                ]
+                .spacing(7)
+                .align_y(iced::Center),
             ]
-            .spacing(7)
-            .align_y(iced::Center),]
             .spacing(6),
         );
 
@@ -622,6 +717,7 @@ pub fn view_window<'a>(
             dyn_input_toggle,
             Space::new().height(4),
             pointer_group,
+            dimension_group,
             prompt_group,
         ]
         .spacing(10)

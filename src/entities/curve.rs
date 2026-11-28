@@ -34,15 +34,16 @@ use document::entities::{
 };
 use document::types::Vector3;
 use document::EntityType;
-use kernel::geom2d::{
+use ocs_geom::geom2d::{
     characteristic_points, Arc, Circle, Curve, Ellipse, EllipseArc, Line, Polyline, PolylineVertex,
     Ray, SnapKind, Transform, XLine,
 };
-use kernel::space::{are_coplanar, coplanarity_tolerance, PlanarCurve, Plane, Vec3};
+use ocs_geom::space::{are_coplanar, coplanarity_tolerance, PlanarCurve, Plane, Vec3};
 
-use crate::modules::draw::modify::spline_ops::spline_to_nurbs_on;
-use crate::scene::model::wire_model::SnapHint;
-use crate::scene::view::transform::ocs_axes;
+use crate::entities::spline::spline_to_nurbs_on;
+use crate::display::wire_model::SnapHint;
+use crate::entities::transform::ocs_axes;
+use glam::DVec3;
 
 /// The codec's vector as the array the kernel speaks in. The two have no
 /// conversion between them by design — neither crate knows the other — so the
@@ -111,8 +112,8 @@ pub fn entity_curve(entity: &EntityType) -> Option<PlanarCurve> {
 
 /// Exact spatial source geometry for commands that traverse nonplanar curves.
 /// Curve construction and arc-length calculations remain in the kernel.
-pub fn entity_spatial_measurement(entity: &EntityType) -> Option<kernel::space::ArcLengthCurve3> {
-    use kernel::space::{ArcLengthCurve3, NurbsCurve3};
+pub fn entity_spatial_measurement(entity: &EntityType) -> Option<ocs_geom::space::ArcLengthCurve3> {
+    use ocs_geom::space::{ArcLengthCurve3, NurbsCurve3};
     let curve = match entity {
         EntityType::Polyline3D(polyline) => {
             if polyline.flags.spline_fit {
@@ -494,7 +495,7 @@ pub fn entity_with_lwpolyline_world_xy_owned(entity: EntityType) -> EntityType {
 
 /// World-space wire points sampled by the kernel's angular policy.
 pub fn curve_points(curve: &PlanarCurve) -> Vec<[f64; 3]> {
-    curve.tessellate_angle(kernel::tessellation::DEFAULT_ANGLE)
+    curve.tessellate_angle(ocs_geom::tessellation::DEFAULT_ANGLE)
 }
 
 /// The snap candidates an entity's curve offers, in the two channels the
@@ -573,6 +574,83 @@ fn normalized(normal: Vector3) -> Vector3 {
     unit_vector(normal).unwrap_or(Vector3::new(0.0, 0.0, 1.0))
 }
 
+/// Apply fixed endpoint membership, shared by ordinary and dynamic Stretch.
+pub(crate) fn stretch_arc_endpoints(
+    arc: &mut document::entities::Arc,
+    start_in: bool,
+    finish_in: bool,
+    delta: DVec3,
+) -> bool {
+    use document::types::{Matrix3, Vector3};
+    let ocs = Matrix3::arbitrary_axis(arc.normal);
+    let end = |angle: f64| {
+        Vector3::new(
+            arc.center.x + arc.radius * angle.cos(),
+            arc.center.y + arc.radius * angle.sin(),
+            arc.center.z,
+        )
+    };
+    let (start, finish) = (end(arc.start_angle), end(arc.end_angle));
+    if !start_in && !finish_in {
+        return false;
+    }
+    let local = ocs.transpose() * Vector3::new(delta.x, delta.y, delta.z);
+    if start_in && finish_in {
+        arc.center = arc.center + local;
+        return true;
+    }
+    let sweep = (arc.end_angle - arc.start_angle).rem_euclid(std::f64::consts::TAU);
+    let shift = |p: Vector3, moved: bool| if moved { p + local } else { p };
+    let (a, b) = (shift(start, start_in), shift(finish, finish_in));
+    let old_chord = (finish.x - start.x).hypot(finish.y - start.y);
+    let new_chord = (b.x - a.x).hypot(b.y - a.y);
+    if old_chord <= 1e-12 || new_chord <= 1e-12 {
+        return false;
+    }
+    let bulge = (sweep / 4.0).tan() * old_chord / new_chord;
+    // The arc through `a` and `b` with that bulge, counter-clockwise from
+    // `a`: its centre sits off the chord's midpoint by the apothem.
+    let sweep = 4.0 * bulge.atan();
+    let radius = new_chord / (2.0 * (sweep / 2.0).sin());
+    let apothem = radius * (sweep / 2.0).cos();
+    let (ux, uy) = ((b.x - a.x) / new_chord, (b.y - a.y) / new_chord);
+    let centre = Vector3::new(
+        (a.x + b.x) / 2.0 - uy * apothem,
+        (a.y + b.y) / 2.0 + ux * apothem,
+        arc.center.z,
+    );
+    arc.center = centre;
+    arc.radius = radius.abs();
+    arc.start_angle = (a.y - centre.y).atan2(a.x - centre.x);
+    arc.end_angle = (b.y - centre.y).atan2(b.x - centre.x);
+    true
+}
+
+/// The bulge of the segment from vertex `k` once its ends moved from
+/// `before` to `after`: the arc keeps its height, bulge · chord / 2.
+pub(crate) fn held_bulge(
+    bulge: f64,
+    before: &[[f64; 2]],
+    after: &[[f64; 2]],
+    k: usize,
+    closed: bool,
+) -> f64 {
+    let next = if k + 1 < before.len() {
+        k + 1
+    } else if closed {
+        0
+    } else {
+        return bulge;
+    };
+    let chord = |p: &[[f64; 2]]| (p[next][0] - p[k][0]).hypot(p[next][1] - p[k][1]);
+    let (old, new) = (chord(before), chord(after));
+    if bulge == 0.0 || old <= 1e-12 || new <= 1e-12 {
+        bulge
+    } else {
+        bulge * old / new
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,7 +708,7 @@ mod tests {
         assert!(!curve.plane.is_xy_aligned());
         assert_on(&curve, |t| {
             let a = t * FRAC_PI_2;
-            let wcs = crate::scene::view::transform::ocs_point_to_wcs(
+            let wcs = crate::entities::transform::ocs_point_to_wcs(
                 (5.0 + a.cos(), a.sin(), 2.0),
                 (0.0, 0.0, -1.0),
             );
@@ -919,12 +997,11 @@ mod tests {
     /// where it happens rather than the next time somebody reaches for it.
     #[test]
     fn the_solid_layer_and_the_acis_bridge_are_reachable() {
-        let solid = kernel::brep::make::cuboid([0.0; 3], [1.0; 3])
-            .expect("the kernel builds its own primitives");
-        assert!(solid.validate().is_empty());
-        assert_eq!(solid.euler_characteristic(), 2);
+        let solid = ocs_solid::model::make_box([0.0; 3], [1.0; 3]).expect("Solidcore builds a box");
+        assert!(ocs_solid::model::check(&solid).is_empty());
+        assert_eq!(solid.vertices.len() + solid.faces.len() - solid.edges.len(), 2);
         let document = document::entities::acis::types::SatDocument::new();
-        let (bodies, loss) = ocs_acis::lift(&document);
+        let (bodies, loss) = ocs_solid::lift(&document);
         assert!(
             bodies.is_empty() && loss.is_empty(),
             "an empty document lifts to nothing"
@@ -959,14 +1036,14 @@ mod tests {
         ray.base_point = v3(1.0, 1.0, 0.0);
         ray.direction = v3(2.0, 0.0, 0.0);
         let curve = entity_curve(&EntityType::Ray(ray)).unwrap();
-        assert_eq!(curve.extent(), kernel::geom2d::Extent::Forward);
+        assert_eq!(curve.extent(), ocs_geom::geom2d::Extent::Forward);
         assert_eq!(curve.point_at(1.0), [3.0, 1.0, 0.0]);
 
         let mut line = XLineEnt::default();
         line.base_point = v3(0.0, 0.0, 0.0);
         line.direction = v3(0.0, 3.0, 0.0);
         let curve = entity_curve(&EntityType::XLine(line)).unwrap();
-        assert_eq!(curve.extent(), kernel::geom2d::Extent::Infinite);
+        assert_eq!(curve.extent(), ocs_geom::geom2d::Extent::Infinite);
         assert_eq!(curve.point_at(-1.0), [0.0, -3.0, 0.0]);
     }
 }

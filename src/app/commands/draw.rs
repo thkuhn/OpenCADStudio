@@ -364,20 +364,15 @@ impl OpenCADStudio {
                             .entities_mut()
                             .find(|e| e.common().handle == *handle)
                         {
-                            if !crate::app::control::block_ops::glob_match_ci(
-                                block_spec,
-                                &ins.block_name,
-                            ) {
+                            if !crate::wildcard::wildcard_match(&ins.block_name, block_spec) {
                                 continue;
                             }
                             for attr in &mut ins.attributes {
-                                if !crate::app::control::block_ops::glob_match_ci(
-                                    tag_spec, &attr.tag,
-                                ) {
+                                if !crate::wildcard::wildcard_match(&attr.tag, tag_spec) {
                                     continue;
                                 }
                                 let value = attr.get_value().to_string();
-                                if crate::app::control::block_ops::glob_match_ci(value_spec, &value)
+                                if crate::wildcard::wildcard_match(&value, value_spec)
                                     && value.contains(old)
                                 {
                                     occurrences += value.matches(old).count();
@@ -976,6 +971,23 @@ impl OpenCADStudio {
                 }
             }
 
+            // GAPCHECK steps through small openings between the loose ends
+            // of the selected curves; it changes nothing.
+            "GAPCHECK" => {
+                use crate::modules::manage::gapcheck::{curve_ends, GapCheckCommand};
+                if self.tabs[i].scene.selected.is_empty() {
+                    use crate::modules::draw::select::SelectObjectsCommand;
+                    let selection = SelectObjectsCommand::new("GAPCHECK");
+                    self.command_line.push_info(&selection.prompt());
+                    self.tabs[i].active_cmd = Some(Box::new(selection));
+                } else {
+                    let ends = curve_ends(self.tabs[i].scene.selected_entities());
+                    let command = GapCheckCommand::new(ends);
+                    self.command_line.push_info(&command.prompt());
+                    self.tabs[i].active_cmd = Some(Box::new(command));
+                }
+            }
+
             "MEASUREGEOM" | "MEASURERADIUS" | "MEASUREANGLE" => {
                 use crate::modules::draw::inquiry::measuregeom::MeasureGeomCommand;
                 let new_cmd = match cmd {
@@ -1415,15 +1427,6 @@ impl OpenCADStudio {
                         &mut self.tabs[i].scene,
                         &handles,
                     );
-                    let delta_safe = self.delta_erase_safe(i, &handles);
-                    let pending = self.begin_undo(i, "ERASE", handles.len(), delta_safe);
-                    // Stash the erased entities so OOPS can restore them.
-                    self.oops_cache = handles
-                        .iter()
-                        .filter_map(|h| self.tabs[i].scene.document.get_entity_arc(*h))
-                        .collect();
-                    self.aec_erase_openings_respecting_active_display_config(i, &handles);
-                    self.aec_erase_control_planes_or_facets(i, &handles);
                     // Erasing an associative hatch drops its link to its boundary.
                     let associative_hatch = handles.iter().any(|h| {
                         matches!(
@@ -1431,16 +1434,10 @@ impl OpenCADStudio {
                             Some(document::EntityType::Hatch(hatch)) if hatch.is_associative
                         )
                     });
-                    self.tabs[i].scene.erase_entities(&handles);
-                    crate::modules::aec::rooms::schedule::update_all_room_schedules(&mut self.tabs[i].scene);
-                    self.tabs[i].dirty = true;
-                    self.refresh_properties();
+                    self.erase_selected_handles(i, &handles);
                     if associative_hatch {
                         self.command_line
                             .push_output(&crate::tr!("hatch-cmd", "associativity-removed"));
-                    }
-                    if let Some(pd) = pending {
-                        self.commit_undo_delta(i, pd);
                     }
                 }
             }
@@ -2925,7 +2922,7 @@ impl OpenCADStudio {
                         else {
                             continue;
                         };
-                        let Some(body) = kernel::brep::planar_region(plane, &loops) else {
+                        let Some(body) = ocs_solid::model::planar_region(plane, &loops) else {
                             continue;
                         };
                         let mut region = Region::new();
@@ -2944,7 +2941,7 @@ impl OpenCADStudio {
                     .filter(|(handle, _)| !sources.contains(handle))
                     .filter_map(|(_, entity)| crate::entities::curve::entity_curve(entity))
                     .collect();
-                let open_plane = kernel::space::common_curve_plane(&open_curves, 1.0e-6);
+                let open_plane = ocs_geom::space::common_curve_plane(&open_curves, 1.0e-6);
                 let open_plane_rejected = !open_curves.is_empty() && open_plane.is_none();
                 if let Some(plane) = open_plane {
                     let working_plane = crate::command::WorkingPlane::new(
@@ -2982,7 +2979,7 @@ impl OpenCADStudio {
                         else {
                             continue;
                         };
-                        let Some(body) = kernel::brep::planar_region(plane, &[curves]) else {
+                        let Some(body) = ocs_solid::model::planar_region(plane, &[curves]) else {
                             continue;
                         };
                         let mut region = Region::new();
@@ -3335,7 +3332,7 @@ impl OpenCADStudio {
                             1 => ([0.0, v, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
                             _ => ([0.0, 0.0, v], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
                         };
-                        let plane = kernel::space::Plane::orthonormal(origin, x, normal)
+                        let plane = ocs_geom::space::Plane::orthonormal(origin, x, normal)
                             .expect("fixed world axes define a plane");
                         let side = glam::DVec3::from_array(origin)
                             + glam::DVec3::from_array(normal) * if keep_low { -1.0 } else { 1.0 };
@@ -3576,7 +3573,50 @@ impl OpenCADStudio {
                     };
                 }
             }
+            M::PatternPicker => {
+                let current = match &settings.fill {
+                    crate::modules::draw::draw::hatch::HatchFill::Pattern(name) => name.clone(),
+                    _ => String::new(),
+                };
+                let picker = &mut self.hatch_drafts.pattern_picker;
+                if picker.take().is_some() {
+                    return Task::none();
+                }
+                let focus = crate::ui::properties::filtered_hatch_patterns("")
+                    .iter()
+                    .position(|entry| entry.name.eq_ignore_ascii_case(&current))
+                    .unwrap_or(0);
+                *picker = Some((String::new(), focus, current));
+                return iced::widget::operation::focus(iced::widget::Id::new(
+                    "hatch-panel-pattern-search",
+                ));
+            }
+            M::PatternSearch(search) => {
+                if let Some(picker) = self.hatch_drafts.pattern_picker.as_mut() {
+                    picker.0 = search;
+                    picker.1 = 0;
+                }
+                return Task::none();
+            }
+            M::PatternFocus(index) => {
+                if let Some(picker) = self.hatch_drafts.pattern_picker.as_mut() {
+                    picker.1 = index;
+                }
+                return Task::none();
+            }
+            M::PatternConfirm => {
+                let name = self.hatch_drafts.pattern_picker.as_ref().and_then(|picker| {
+                    crate::ui::properties::filtered_hatch_patterns(&picker.0)
+                        .get(picker.1)
+                        .map(|entry| entry.name.clone())
+                });
+                return match name {
+                    Some(name) => self.on_hatch_panel(M::Pattern(name)),
+                    None => Task::none(),
+                };
+            }
             M::Pattern(name) => {
+                self.hatch_drafts.pattern_picker = None;
                 settings.fill = if name.eq_ignore_ascii_case("SOLID") {
                     crate::modules::draw::draw::hatch::HatchFill::Solid
                 } else {
@@ -3749,6 +3789,11 @@ impl OpenCADStudio {
             }
             M::Draft(text) => {
                 state.draft = text;
+                state.suggestions_hidden = false;
+                return Task::none();
+            }
+            M::HideSuggestions => {
+                state.suggestions_hidden = true;
                 return Task::none();
             }
             M::AddCommand => {
@@ -3761,6 +3806,10 @@ impl OpenCADStudio {
                     let command = self.resolve_alias(&typed).unwrap_or(typed);
                     panel.commands.push(command);
                 }
+            }
+            M::PickSuggestion(name) => {
+                state.draft = name;
+                return self.on_ribbon_customize(M::AddCommand);
             }
             M::RemoveCommand(at) => {
                 if let Some(panel) = selected.and_then(|index| panels.get_mut(index)) {
@@ -3778,6 +3827,85 @@ impl OpenCADStudio {
                 }
             }
             M::Shortcuts => return Task::done(Message::ShortcutsPanelOpen),
+            M::Export => {
+                let text = crate::ui::window::ribbon_customize::panels_to_string(&panels);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = text;
+                    return Task::none();
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                return Task::perform(
+                    async move {
+                        let handle = crate::sys::file_dialog()
+                            .set_file_name("ribbon-panels.json")
+                            .add_filter("JSON (*.json)", &["json"])
+                            .save_file()
+                            .await?;
+                        let path = crate::sys::handle_path(&handle);
+                        Some(
+                            std::fs::write(&path, text)
+                                .map(|()| path.display().to_string())
+                                .map_err(|e| e.to_string()),
+                        )
+                    },
+                    |result| Message::RibbonCustomize(M::Exported(result)),
+                );
+            }
+            M::Import => {
+                #[cfg(target_arch = "wasm32")]
+                return Task::none();
+                #[cfg(not(target_arch = "wasm32"))]
+                return Task::perform(
+                    async {
+                        let handle = crate::sys::file_dialog()
+                            .add_filter("JSON (*.json)", &["json"])
+                            .pick_file()
+                            .await?;
+                        let path = crate::sys::handle_path(&handle);
+                        Some(std::fs::read_to_string(path).map_err(|e| e.to_string()))
+                    },
+                    |result| Message::RibbonCustomize(M::Imported(result)),
+                );
+            }
+            M::Exported(result) => {
+                match result {
+                    Some(Ok(path)) => self.command_line.push_info(
+                        crate::tr!("ribbon-customize", "exported", path = path).as_ref(),
+                    ),
+                    Some(Err(error)) => self.command_line.push_error(
+                        crate::tr!("ribbon-customize", "export-failed", error = error).as_ref(),
+                    ),
+                    None => {}
+                }
+                return Task::none();
+            }
+            M::Imported(result) => {
+                let Some(result) = result else {
+                    return Task::none();
+                };
+                match result
+                    .and_then(|text| crate::ui::window::ribbon_customize::panels_from_str(&text))
+                {
+                    Ok(imported) => {
+                        state.selected = (!imported.is_empty()).then_some(0);
+                        state.draft.clear();
+                        let count = imported.len();
+                        panels = imported;
+                        self.command_line.push_info(
+                            crate::tr!("ribbon-customize", "imported", count = count).as_ref(),
+                        );
+                    }
+                    Err(error) => {
+                        // The panels stay as they were.
+                        self.command_line.push_error(
+                            crate::tr!("ribbon-customize", "import-failed", error = error)
+                                .as_ref(),
+                        );
+                        return Task::none();
+                    }
+                }
+            }
         }
         self.ribbon.set_custom_panels(panels);
         self.save_config();
@@ -3794,3 +3922,174 @@ impl OpenCADStudio {
         iced::Point::new(left + 8.0, 74.0)
     }
 }
+
+impl OpenCADStudio {
+    /// ERASE / Delete of `handles` as one undo step. A polyline picked by
+    /// segment (Ctrl+click) loses only those segments; the rest stays as
+    /// open polylines (#3552).
+    pub(in crate::app) fn erase_selected_handles(
+        &mut self,
+        i: usize,
+        handles: &[document::Handle],
+    ) {
+        let remains: Vec<document::EntityType> = handles
+            .iter()
+            .filter_map(|h| self.tabs[i].scene.polyline_without_picked_segments(*h))
+            .flatten()
+            .collect();
+        // Erase is delta-safe unless a target is in a group (group cleanup
+        // rewrites document.objects).
+        let delta_safe = self.delta_erase_safe(i, handles);
+        let pending = self.begin_undo(i, "ERASE", handles.len(), delta_safe);
+        // Stash the erased entities so OOPS can restore them.
+        self.oops_cache = handles
+            .iter()
+            .filter_map(|h| self.tabs[i].scene.document.get_entity_arc(*h))
+            .collect();
+        self.aec_erase_openings_respecting_active_display_config(i, handles);
+        self.aec_erase_control_planes_or_facets(i, handles);
+        self.tabs[i].scene.erase_entities(handles);
+        for piece in remains {
+            self.tabs[i].scene.add_entity_clone(piece);
+        }
+        crate::modules::aec::rooms::schedule::update_all_room_schedules(&mut self.tabs[i].scene);
+        self.tabs[i].dirty = true;
+        self.refresh_properties();
+        if let Some(pd) = pending {
+            self.commit_undo_delta(i, pd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod ribbon_customize_suggestion_tests {
+    use crate::app::OpenCADStudio;
+    use crate::ui::window::ribbon_customize::{suggestions, Msg, State};
+
+    fn app_with_panel() -> OpenCADStudio {
+        let mut app = OpenCADStudio::new_for_test();
+        app.ribbon
+            .set_custom_panels(vec![crate::ui::ribbon::CustomPanel {
+                title: "Mine".into(),
+                commands: Vec::new(),
+            }]);
+        app.ribbon_customize = Some(State {
+            selected: Some(0),
+            ..State::default()
+        });
+        app
+    }
+
+    #[test]
+    fn suggestions_rank_prefix_before_substring_and_are_capped() {
+        let none = rustc_hash::FxHashMap::default();
+        let found = suggestions("lin", &[], &none);
+        assert!(!found.is_empty() && found.len() <= 6);
+        assert!(found.contains(&"LINE".to_owned()));
+        let first_substring = found.iter().position(|n| !n.starts_with("LIN"));
+        let last_prefix = found.iter().rposition(|n| n.starts_with("LIN"));
+        if let (Some(sub), Some(pre)) = (first_substring, last_prefix) {
+            assert!(pre < sub, "prefix matches come first: {found:?}");
+        }
+        // Substring match: typed text found inside a name.
+        assert!(suggestions("ayer", &[], &none)
+            .iter()
+            .any(|n| n.contains("AYER")));
+        assert!(suggestions("", &[], &none).is_empty());
+        assert!(suggestions("QQQQZZ", &[], &none).is_empty());
+    }
+
+    #[test]
+    fn suggestions_include_plugin_commands() {
+        let none = rustc_hash::FxHashMap::default();
+        let found = suggestions("zzplug", &["ZzPlugCmd".to_owned()], &none);
+        assert_eq!(found, vec!["ZZPLUGCMD".to_owned()]);
+    }
+
+    #[test]
+    fn picking_a_suggestion_goes_through_the_add_path() {
+        let mut app = app_with_panel();
+        let _ = app.on_ribbon_customize(Msg::PickSuggestion("LINE".to_owned()));
+        assert_eq!(app.ribbon.custom_panels()[0].commands, vec!["LINE"]);
+        assert!(app.ribbon_customize.as_ref().unwrap().draft.is_empty());
+        // The add path resolves an alias to its command, as typing it would.
+        app.command_aliases
+            .insert("QQ".to_owned(), "CIRCLE".to_owned());
+        let _ = app.on_ribbon_customize(Msg::PickSuggestion("QQ".to_owned()));
+        assert_eq!(
+            app.ribbon.custom_panels()[0].commands,
+            vec!["LINE", "CIRCLE"]
+        );
+    }
+
+    /// The customize window as it is drawn: where the label is, when any of
+    /// it shows.
+    fn shown(app: &OpenCADStudio, label: &str) -> Option<iced::Rectangle> {
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(1280.0, 900.0),
+            app.view_main(),
+        );
+        ui.find(label.to_string())
+            .ok()
+            .and_then(|found| found.visible_bounds())
+    }
+
+    fn open_window_with_draft(draft: &str) -> (OpenCADStudio, Vec<String>) {
+        let mut app = app_with_panel();
+        app.active_modal = Some(crate::app::ModalKind::RibbonCustomize);
+        let _ = app.on_ribbon_customize(Msg::Draft(draft.to_owned()));
+        let wanted = suggestions(
+            draft,
+            &app.command_line.dynamic_commands,
+            &app.command_aliases,
+        );
+        (app, wanted)
+    }
+
+    /// The window is sized before anything is typed, so the rows must fit in
+    /// the size it has then: every row shows, above the Close row, and the
+    /// Close row stays where it was with an empty box.
+    #[test]
+    fn suggestion_rows_show_without_growing_the_window() {
+        let (empty, none) = open_window_with_draft("");
+        assert!(none.is_empty());
+        let close_before = shown(&empty, "Close").expect("Close shows with an empty box");
+
+        let (typed, wanted) = open_window_with_draft("lin");
+        assert_eq!(wanted.len(), 6, "a full list: {wanted:?}");
+        let close_after = shown(&typed, "Close").expect("Close still shows with the rows");
+        assert_eq!(
+            close_after, close_before,
+            "the rows must not move the Close row"
+        );
+        for name in &wanted {
+            let row = shown(&typed, name).unwrap_or_else(|| panic!("{name} does not show"));
+            assert!(
+                row.height > 10.0 && row.y + row.height <= close_after.y,
+                "{name} {row:?} is cut off or under the Close row {close_after:?}"
+            );
+        }
+    }
+
+    /// A click on a row in the drawn window adds that command.
+    #[test]
+    fn clicking_a_suggestion_row_adds_the_command() {
+        let (mut app, wanted) = open_window_with_draft("lin");
+        let last = wanted.last().expect("a suggestion").clone();
+        let messages: Vec<_> = {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(1280.0, 900.0),
+                app.view_main(),
+            );
+            ui.click(last.clone()).expect("the last row can be clicked");
+            ui.into_messages().collect()
+        };
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(app.ribbon.custom_panels()[0].commands, vec![last]);
+    }
+}
+

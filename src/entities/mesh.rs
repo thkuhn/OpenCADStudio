@@ -1,7 +1,7 @@
 use document::entities::{mesh::Mesh, polygon_mesh::PolygonMesh, Face3D, PolyfaceMesh};
 use glam::Vec3;
-use kernel::geom2d::{triangulate, Tolerance};
-use kernel::space::{polygon, NurbsSurface3, Plane, Vec3 as KernelVec3};
+use ocs_geom::geom2d::{triangulate, Tolerance};
+use ocs_geom::space::{polygon, NurbsSurface3, Plane, Vec3 as KernelVec3};
 
 use crate::entities::common::{
     edit_prop as edit, edit_scalar_prop as edit_scalar, parse_f64, ro_prop as ro, square_grip,
@@ -9,9 +9,9 @@ use crate::entities::common::{
 };
 use crate::entities::traits::{Grippable, PropertyEditable, RenderConvertible, Transformable};
 use crate::entities::transform::EntityTransform;
-use crate::scene::convert::acad_to_render::{RenderEntity, RenderObject};
-use crate::scene::model::object::{GripApply, GripDef, PropSection, PropValue, Property};
-use crate::scene::model::wire_model::SnapHint;
+use crate::display::render_entity::{RenderEntity, RenderObject};
+use crate::entities::object::{GripApply, GripDef, PropSection, PropValue, Property};
+use crate::display::wire_model::SnapHint;
 use crate::t;
 
 /// Triangulate a planar polygon through the kernel.
@@ -199,7 +199,7 @@ impl PropertyEditable for Face3D {
     fn geometry_properties(&self, _text_style_names: &[String]) -> Vec<PropSection> {
         let was_triangle = self.is_triangle();
         let vertex_count = if was_triangle { 3 } else { 4 };
-        let current = crate::scene::view::dispatch::prop_current_vertex().min(vertex_count - 1);
+        let current = crate::entities::dispatch::prop_current_vertex().min(vertex_count - 1);
         let corner = match current {
             0 => &self.first_corner,
             1 => &self.second_corner,
@@ -261,7 +261,7 @@ impl PropertyEditable for Face3D {
         };
         let was_triangle = self.is_triangle();
         let vertex_count = if was_triangle { 3 } else { 4 };
-        let current = crate::scene::view::dispatch::prop_current_vertex().min(vertex_count - 1);
+        let current = crate::entities::dispatch::prop_current_vertex().min(vertex_count - 1);
         let corner = match current {
             0 => &mut self.first_corner,
             1 => &mut self.second_corner,
@@ -282,7 +282,7 @@ impl PropertyEditable for Face3D {
 
 impl Transformable for Face3D {
     fn apply_transform(&mut self, t: &EntityTransform) {
-        crate::scene::view::transform::apply_standard_entity_transform(
+        crate::entities::transform::apply_standard_entity_transform(
             self,
             t,
             |entity, p1, p2| {
@@ -292,7 +292,7 @@ impl Transformable for Face3D {
                     &mut entity.third_corner,
                     &mut entity.fourth_corner,
                 ] {
-                    crate::scene::view::transform::reflect_xy_point(
+                    crate::entities::transform::reflect_xy_point(
                         &mut corner.x,
                         &mut corner.y,
                         p1,
@@ -306,7 +306,7 @@ impl Transformable for Face3D {
 
 // ── PolygonMesh (N×M grid) ────────────────────────────────────────────────────
 
-fn polygon_mesh_display(mesh: &PolygonMesh) -> (Vec<[f64; 3]>, usize, usize) {
+pub(crate) fn polygon_mesh_display(mesh: &PolygonMesh) -> (Vec<[f64; 3]>, usize, usize) {
     use document::entities::polygon_mesh::SurfaceSmoothType;
 
     let m = mesh.m_vertex_count.max(0) as usize;
@@ -472,7 +472,7 @@ impl PropertyEditable for PolygonMesh {
         };
         let vertex_count = self.vertices.len();
         let current =
-            crate::scene::view::dispatch::prop_current_vertex().min(vertex_count.saturating_sub(1));
+            crate::entities::dispatch::prop_current_vertex().min(vertex_count.saturating_sub(1));
         let vertex = self.vertices.get(current);
         let current_vertex = if vertex_count == 0 { 0 } else { current + 1 };
         vec![
@@ -613,7 +613,7 @@ impl PropertyEditable for PolygonMesh {
                 let Some(number) = parse_f64(value).filter(|number| number.is_finite()) else {
                     return;
                 };
-                let index = crate::scene::view::dispatch::prop_current_vertex()
+                let index = crate::entities::dispatch::prop_current_vertex()
                     .min(self.vertices.len().saturating_sub(1));
                 if let Some(vertex) = self.vertices.get_mut(index) {
                     match field {
@@ -631,12 +631,12 @@ impl PropertyEditable for PolygonMesh {
 
 impl Transformable for PolygonMesh {
     fn apply_transform(&mut self, t: &EntityTransform) {
-        crate::scene::view::transform::apply_standard_entity_transform(
+        crate::entities::transform::apply_standard_entity_transform(
             self,
             t,
             |entity, p1, p2| {
                 for v in &mut entity.vertices {
-                    crate::scene::view::transform::reflect_xy_point(
+                    crate::entities::transform::reflect_xy_point(
                         &mut v.location.x,
                         &mut v.location.y,
                         p1,
@@ -766,12 +766,12 @@ impl PropertyEditable for PolyfaceMesh {
 
 impl Transformable for PolyfaceMesh {
     fn apply_transform(&mut self, t: &EntityTransform) {
-        crate::scene::view::transform::apply_standard_entity_transform(
+        crate::entities::transform::apply_standard_entity_transform(
             self,
             t,
             |entity, p1, p2| {
                 for v in &mut entity.vertices {
-                    crate::scene::view::transform::reflect_xy_point(
+                    crate::entities::transform::reflect_xy_point(
                         &mut v.location.x,
                         &mut v.location.y,
                         p1,
@@ -790,13 +790,13 @@ impl Transformable for PolyfaceMesh {
 // solid views draw the same Catmull-Clark surface described by the DWG.
 
 #[derive(Clone)]
-struct RefinedMesh {
-    vertices: Vec<[f64; 3]>,
-    faces: Vec<Vec<usize>>,
-    creases: std::collections::HashMap<(usize, usize), f64>,
+pub(crate) struct RefinedMesh {
+    pub(crate) vertices: Vec<[f64; 3]>,
+    pub(crate) faces: Vec<Vec<usize>>,
+    pub(crate) creases: std::collections::HashMap<(usize, usize), f64>,
 }
 
-fn edge_key(a: usize, b: usize) -> (usize, usize) {
+pub(crate) fn edge_key(a: usize, b: usize) -> (usize, usize) {
     if a < b {
         (a, b)
     } else {
@@ -849,7 +849,8 @@ fn base_refined_mesh(mesh: &Mesh) -> RefinedMesh {
         .edges
         .iter()
         .filter_map(|edge| {
-            let sharpness = edge.crease?;
+            // A negative crease ("Always") stays sharp at every level.
+            let sharpness = edge.crease.map(|c| if c < 0.0 { f64::INFINITY } else { c })?;
             (edge.start < vertices.len() && edge.end < vertices.len() && sharpness > 0.0)
                 .then_some((edge_key(edge.start, edge.end), sharpness))
         })
@@ -1042,7 +1043,16 @@ fn subdivide_catmull_clark(mesh: &RefinedMesh, blend_crease: bool) -> RefinedMes
     }
 }
 
-fn display_mesh(mesh: &Mesh) -> RefinedMesh {
+/// The cage `mesh` is drawn as at its smoothness level: vertices, face loops and the creases
+/// left (infinite for one that stays sharp).
+pub(crate) fn smoothed_cage(
+    mesh: &Mesh,
+) -> (Vec<[f64; 3]>, Vec<Vec<usize>>, std::collections::HashMap<(usize, usize), f64>) {
+    let refined = display_mesh(mesh);
+    (refined.vertices, refined.faces, refined.creases)
+}
+
+pub(crate) fn display_mesh(mesh: &Mesh) -> RefinedMesh {
     let mut refined = base_refined_mesh(mesh);
     for _ in 0..mesh.subdivision_level.clamp(0, 4) {
         refined = subdivide_catmull_clark(&refined, mesh.blend_crease);
@@ -1053,14 +1063,14 @@ fn display_mesh(mesh: &Mesh) -> RefinedMesh {
 /// Convert a closed indexed mesh entity to an exact planar-faced B-rep.
 /// Open, non-manifold, non-planar, and degenerate meshes return `None` so a
 /// modelling command can leave the source untouched.
-pub(crate) fn closed_mesh_body(entity: &document::EntityType) -> Option<kernel::brep::Body> {
+pub(crate) fn closed_mesh_body(entity: &document::EntityType) -> Option<ocs_solid::model::Brep> {
     if let document::EntityType::PolygonMesh(mesh) = entity {
         if !mesh.is_closed_m() || !mesh.is_closed_n() {
             return None;
         }
     }
     let (vertices, faces) = mesh_polygons(entity)?;
-    kernel::brep::make::faceted_solid(&vertices, &faces)
+    ocs_solid::model::faceted_solid(&vertices, &faces)
 }
 
 /// The vertices and face loops (vertex indices) of a MESH, polygon mesh or
@@ -1176,7 +1186,7 @@ pub(crate) fn clipped_mesh(
     (!mesh.faces.is_empty()).then_some(mesh)
 }
 
-fn face_triangle_indices(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> (Vec<u32>, Vec<usize>) {
+pub(crate) fn face_triangle_indices(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> (Vec<u32>, Vec<usize>) {
     let mut indices = Vec::new();
     let mut triangle_faces = Vec::new();
     for (face_index, face) in faces.iter().enumerate() {
@@ -1207,7 +1217,7 @@ fn face_triangle_indices(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> (Vec<u3
     (indices, triangle_faces)
 }
 
-fn vertex_normals(vertices: &[[f64; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
+pub(crate) fn vertex_normals(vertices: &[[f64; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut normals = vec![[0.0f64; 3]; vertices.len()];
     for triangle in indices.chunks_exact(3) {
         let (Some(&a), Some(&b), Some(&c)) = (
@@ -1248,7 +1258,7 @@ fn vertex_normals(vertices: &[[f64; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
         .collect()
 }
 
-fn append_feature_edge(
+pub(crate) fn append_feature_edge(
     edge_verts: &mut Vec<[f32; 3]>,
     edge_verts_low: &mut Vec<[f32; 3]>,
     vertices: &[[f64; 3]],
@@ -1289,7 +1299,7 @@ pub fn set_edge_smooth_degrees(degrees: f32) {
 /// The edges of `edges` worth drawing: boundary edges, edges shared by
 /// more than two faces, and those whose two faces meet at more than the
 /// VSEDGESMOOTH angle.
-fn crease_edges(
+pub(crate) fn crease_edges(
     vertices: &[[f64; 3]],
     faces: &[Vec<usize>],
     edges: std::collections::HashSet<(usize, usize)>,
@@ -1334,156 +1344,6 @@ fn crease_edges(
             _ => true,
         })
         .collect()
-}
-
-fn make_mesh_lod_set(
-    name: String,
-    color: [f32; 4],
-    vertices: Vec<[f64; 3]>,
-    faces: Vec<Vec<usize>>,
-    visible_edges: std::collections::HashSet<(usize, usize)>,
-    face_colors: &[Option<[f32; 4]>],
-) -> Option<crate::scene::model::mesh_model::MeshLodSet> {
-    let visible_edges = crease_edges(&vertices, &faces, visible_edges);
-    let (indices, triangle_faces) = face_triangle_indices(&vertices, &faces);
-    if indices.is_empty() {
-        return None;
-    }
-    let normals = vertex_normals(&vertices, &indices);
-    let triangle_colors = triangle_faces
-        .iter()
-        .map(|&face| face_colors.get(face).copied().flatten())
-        .collect();
-    let model = crate::scene::convert::solid3d_tess::finalize_mesh(
-        name,
-        vertices.clone(),
-        normals,
-        indices,
-        Vec::new(),
-        triangle_colors,
-        color,
-        None,
-    );
-    let mut set = crate::scene::model::mesh_model::MeshLodSet::from_lods(vec![model]);
-    for (a, b) in visible_edges {
-        append_feature_edge(
-            &mut set.edge_verts,
-            &mut set.edge_verts_low,
-            &vertices,
-            a,
-            b,
-        );
-    }
-    Some(set)
-}
-
-/// Convert every standard DWG mesh family to the material-aware shaded mesh
-/// pipeline. The retained wire entity carries snaps/grips only; fill, normals,
-/// depth, materials and face colours live in `MeshLodSet`.
-pub(crate) fn tessellate_shaded_mesh(
-    entity: &document::EntityType,
-    color: [f32; 4],
-) -> Option<crate::scene::model::mesh_model::MeshLodSet> {
-    use std::collections::HashSet;
-
-    match entity {
-        document::EntityType::Mesh(mesh) => {
-            let display = display_mesh(mesh);
-            let mut edges = HashSet::new();
-            for face in &display.faces {
-                for corner in 0..face.len() {
-                    edges.insert(edge_key(face[corner], face[(corner + 1) % face.len()]));
-                }
-            }
-            make_mesh_lod_set(
-                mesh.common.handle.value().to_string(),
-                color,
-                display.vertices,
-                display.faces,
-                edges,
-                &[],
-            )
-        }
-        document::EntityType::PolygonMesh(mesh) => {
-            let (vertices, m, n) = polygon_mesh_display(mesh);
-            if m == 0 || n == 0 || vertices.len() < m.saturating_mul(n) {
-                return None;
-            }
-            let closed_m = mesh.is_closed_m();
-            let closed_n = mesh.is_closed_n();
-            let m_cells = if closed_m { m } else { m.saturating_sub(1) };
-            let n_cells = if closed_n { n } else { n.saturating_sub(1) };
-            let mut faces = Vec::with_capacity(m_cells.saturating_mul(n_cells));
-            let mut edges = HashSet::new();
-            for i in 0..m_cells {
-                for j in 0..n_cells {
-                    let face = vec![
-                        i * n + j,
-                        ((i + 1) % m) * n + j,
-                        ((i + 1) % m) * n + (j + 1) % n,
-                        i * n + (j + 1) % n,
-                    ];
-                    for corner in 0..4 {
-                        edges.insert(edge_key(face[corner], face[(corner + 1) % 4]));
-                    }
-                    faces.push(face);
-                }
-            }
-            make_mesh_lod_set(
-                mesh.common.handle.value().to_string(),
-                color,
-                vertices,
-                faces,
-                edges,
-                &[],
-            )
-        }
-        document::EntityType::PolyfaceMesh(mesh) => {
-            let vertices: Vec<[f64; 3]> = mesh
-                .vertices
-                .iter()
-                .map(|vertex| [vertex.location.x, vertex.location.y, vertex.location.z])
-                .collect();
-            let mut faces = Vec::new();
-            let mut face_colors = Vec::new();
-            let mut edges = HashSet::new();
-            for face in &mesh.faces {
-                let raw = [face.index1, face.index2, face.index3, face.index4];
-                let indices: Vec<usize> = raw
-                    .iter()
-                    .filter(|&&index| index != 0)
-                    .filter_map(|&index| (index.unsigned_abs() as usize).checked_sub(1))
-                    .filter(|&index| index < vertices.len())
-                    .collect();
-                if indices.len() < 3 {
-                    continue;
-                }
-                for corner in 0..indices.len() {
-                    if raw[corner] > 0 {
-                        edges.insert(edge_key(
-                            indices[corner],
-                            indices[(corner + 1) % indices.len()],
-                        ));
-                    }
-                }
-                faces.push(indices);
-                face_colors.push(
-                    face.color
-                        .as_ref()
-                        .map(crate::scene::convert::tess_util::aci_to_rgba),
-                );
-            }
-            make_mesh_lod_set(
-                mesh.common.handle.value().to_string(),
-                color,
-                vertices,
-                faces,
-                edges,
-                &face_colors,
-            )
-        }
-        _ => None,
-    }
 }
 
 impl RenderConvertible for Mesh {
@@ -1641,12 +1501,12 @@ impl PropertyEditable for Mesh {
 
 impl Transformable for Mesh {
     fn apply_transform(&mut self, t: &EntityTransform) {
-        crate::scene::view::transform::apply_standard_entity_transform(
+        crate::entities::transform::apply_standard_entity_transform(
             self,
             t,
             |entity, p1, p2| {
                 for v in &mut entity.vertices {
-                    crate::scene::view::transform::reflect_xy_point(&mut v.x, &mut v.y, p1, p2);
+                    crate::entities::transform::reflect_xy_point(&mut v.x, &mut v.y, p1, p2);
                 }
             },
         );

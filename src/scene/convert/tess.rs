@@ -1,6 +1,9 @@
 // Auto-split from scene/mod.rs. Pure text-move; behaviour unchanged.
 use super::super::*;
 use crate::scene::model::wire_model::DashClosure;
+pub(crate) use crate::entities::bounds::{
+    civil_drawn_cache, entity_aabb_in, entity_bounds, entity_bounds_in,
+};
 
 /// Dim an already-bg-adapted colour toward the background when the entity's
 /// layer is locked, so locked objects read as non-editable (they stay visible
@@ -12,7 +15,7 @@ fn fade_if_locked(
     bg: [f32; 4],
 ) -> [f32; 4] {
     if view::render::layer_locked(document, e) {
-        crate::scene::cache::block_cache::fade_toward_bg(color, bg)
+        crate::scene::cache::block_cache::layer_lock_fade(color, bg)
     } else {
         color
     }
@@ -144,7 +147,7 @@ pub(crate) fn complex_linetype_anno(
 pub(crate) fn walk_complex_linetype(
     name: &str,
     path: &[[f64; 3]],
-    linetype: &crate::io::linetypes::ComplexLt,
+    linetype: &crate::catalog::linetypes::ComplexLt,
     scale: f32,
     closure: DashClosure,
     color: [f32; 4],
@@ -266,7 +269,7 @@ fn walk_mline_element(
     viewport: Option<Handle>,
 ) -> Vec<WireModel> {
     let linetype = wire.element_linetype.as_deref().and_then(|element| {
-        crate::io::linetypes::resolve_complex_lt(
+        crate::catalog::linetypes::resolve_complex_lt(
             document,
             crate::entities::mline::element_linetype_name(document, layer, element, viewport),
         )
@@ -277,7 +280,7 @@ fn walk_mline_element(
     let path: Vec<[f64; 3]> = (0..wire.points.len())
         .map(|index| {
             let p = wire.points[index];
-            let low = wire.points_low.get(index).copied().unwrap_or([0.0; 3]);
+            let low = wire.points_low.get(index).unwrap_or([0.0; 3]);
             [
                 p[0] as f64 + low[0] as f64,
                 p[1] as f64 + low[1] as f64,
@@ -751,7 +754,7 @@ fn section_symbol_wires(
     // Lines (ticks + shafts + glyphs): a fill-free wire so the strokes render.
     let (lp, lp_low) = convert::tessellate::points_to_ds(lines);
     let mut lw = WireModel::solid(h.value().to_string(), lp, color, sel);
-    lw.points_low = lp_low;
+    lw.points_low = lp_low.into();
     lw.line_weight_px = lw_px;
     wires.push(lw);
     // Filled arrowheads: a separate wire carrying only triangles.
@@ -867,7 +870,7 @@ fn proxy_preview_wires(
         let (color, aci, pattern_length, pattern, lw_px) = resolve(style);
         let (pts, pts_low) = convert::tessellate::points_to_ds(lines);
         let mut w = WireModel::solid(name.clone(), pts, color, sel);
-        w.points_low = pts_low;
+        w.points_low = pts_low.into();
         let (tris, tris_low) = convert::tessellate::points_to_ds(tris);
         w.fill_tris = tris;
         w.fill_tris_low = tris_low;
@@ -1282,27 +1285,7 @@ fn tessellate_entity_inner(
     // blob, the vector preview its author cached for exactly this case. Draw it
     // when the object enabler is missing, so the entity
     // occupies its real place instead of silently disappearing.
-    let proxy_blob: Option<std::borrow::Cow<'_, [u8]>> = match e {
-        EntityType::Unknown(_) => e
-            .common()
-            .graphic_data
-            .as_deref()
-            .map(std::borrow::Cow::Borrowed),
-        EntityType::Extended(entity) => match &entity.data {
-            document::entities::ExtendedEntityData::Proxy(proxy) => {
-                Some(std::borrow::Cow::Owned(proxy.graphics.data()))
-            }
-            // Arch objects the codec names but does not draw (walls, doors,
-            // windows…) still carry the preview their application cached.
-            document::entities::ExtendedEntityData::Arch(_) => e
-                .common()
-                .graphic_data
-                .as_deref()
-                .map(std::borrow::Cow::Borrowed),
-            _ => None,
-        },
-        _ => None,
-    };
+    let proxy_blob = proxy_blob(e);
     // ── Civil 3D objects ─────────────────────────────────────────────────────
     //
     // The display cache Civil 3D saved, when it kept one, is what the object
@@ -1422,16 +1405,18 @@ fn tessellate_entity_inner(
             geom: std::sync::Arc::new(crate::scene::WireGeom {
                 taper_widths: Vec::new(),
                 pattern_stations: Vec::new(),
-                pick_tris,
-                pick_tris_low,
                 text_verts: Vec::new(),
                 points,
-                points_low: Vec::new(),
+                points_low: Default::default(),
                 snap_pts: vec![],
                 tangent_geoms: vec![],
                 key_vertices: vec![[x0, y0, 0.0], [x1, y1, 0.0]],
-                fill_tris: vec![],
-                fill_tris_low: Vec::new(),
+                surfaces: crate::scene::model::wire_model::WireSurfaces {
+                    pick_tris,
+                    pick_tris_low,
+                    ..Default::default()
+                }
+                .into_optional(),
                 ..crate::scene::WireGeom::default()
             }),
             ..Default::default()
@@ -1485,7 +1470,7 @@ fn tessellate_entity_inner(
 
     if let EntityType::Dimension(dim) = e {
         let aabb = entity_aabb_in(document, e);
-        use crate::entities::dimension::DimensionTess;
+        use crate::scene::convert::dimension_tess::DimensionTess;
         let mut wires = dim.tessellate(
             document,
             h,
@@ -1516,7 +1501,7 @@ fn tessellate_entity_inner(
 
     if let EntityType::MultiLeader(ml) = e {
         let aabb = entity_aabb_in(document, e);
-        use crate::entities::multileader::MultiLeaderTess;
+        use crate::scene::convert::multileader_tess::MultiLeaderTess;
         let mut wires = ml.tessellate(
             document,
             h,
@@ -1680,16 +1665,12 @@ fn tessellate_entity_inner(
             geom: std::sync::Arc::new(crate::scene::WireGeom {
                 taper_widths: Vec::new(),
                 pattern_stations: Vec::new(),
-                pick_tris: Vec::new(),
-                pick_tris_low: Vec::new(),
                 text_verts: Vec::new(),
                 points: vec![],
-                points_low: Vec::new(),
+                points_low: Default::default(),
                 snap_pts: vec![(ip, model::wire_model::SnapHint::Insertion)],
                 tangent_geoms: vec![],
                 key_vertices: vec![],
-                fill_tris: vec![],
-                fill_tris_low: Vec::new(),
                 ..crate::scene::WireGeom::default()
             }),
             ..Default::default()
@@ -1718,7 +1699,7 @@ fn tessellate_entity_inner(
         let is_xref = expanded.is_xref;
         let mut wires = expanded.wires;
 
-        crate::entities::insert::append_insert_attribute_wires(
+        crate::scene::convert::insert_tess::append_insert_attribute_wires(
             &mut wires,
             document,
             ins,
@@ -1793,7 +1774,7 @@ fn tessellate_entity_inner(
                 continue;
             };
             let (color, pattern_length, pattern, element_aci) =
-                crate::entities::mline::element_style(
+                crate::scene::mline_style::element_style(
                     document,
                     mline,
                     color,
@@ -1818,7 +1799,7 @@ fn tessellate_entity_inner(
         for piece in crate::scene::model::pdf_vector::underlay_snap_geometry(underlay, document) {
             let (points, points_low) = convert::tessellate::points_to_ds(piece.points);
             let mut wire = WireModel::solid(h.value().to_string(), points, entity_color, sel);
-            wire.points_low = points_low;
+            wire.points_low = points_low.into();
             wire.display_visible = false;
             wire.plot_visible = false;
             // Snaps find it; a click on the page does not select the underlay.
@@ -1884,7 +1865,7 @@ fn tessellate_entity_inner(
     // wire per arc plus one wire of its straight segments, so it walks its own
     // ordered path (`polyline_lt_path`); every other entity is one wire.
     let own_complex = (!matches!(e, EntityType::MLine(_)))
-        .then(|| crate::io::linetypes::resolve_complex_lt(document, lt_name))
+        .then(|| crate::catalog::linetypes::resolve_complex_lt(document, lt_name))
         .flatten();
     if let Some(clt) = own_complex {
         let complex_lt_anno = complex_linetype_anno(document, linetype_anno, viewport_lt);
@@ -1902,7 +1883,7 @@ fn tessellate_entity_inner(
                         if p[0].is_nan() {
                             return [f64::NAN; 3];
                         }
-                        let l = base.points_low.get(i).copied().unwrap_or([0.0; 3]);
+                        let l = base.points_low.get(i).unwrap_or([0.0; 3]);
                         [
                             p[0] as f64 + l[0] as f64,
                             p[1] as f64 + l[1] as f64,
@@ -2134,8 +2115,6 @@ fn lod_stub_wire(
         geom: std::sync::Arc::new(crate::scene::WireGeom {
             taper_widths: Vec::new(),
             pattern_stations: Vec::new(),
-            pick_tris: Vec::new(),
-            pick_tris_low: Vec::new(),
             text_verts: Vec::new(),
             // Diagonal of the entity's 3D AABB so depth tests against
             // shaded / hidden-line geometry are correct — the stub doesn't
@@ -2143,12 +2122,10 @@ fn lod_stub_wire(
             // different elevation. 2D entities (text fallbacks) pass
             // z_min = z_max = 0 to keep the historical behaviour.
             points: vec![[ax, ay, z_min], [bx, by, z_max]],
-            points_low: Vec::new(),
+            points_low: Default::default(),
             snap_pts: vec![],
             tangent_geoms: vec![],
             key_vertices: vec![[cx as f64, cy as f64, cz as f64]],
-            fill_tris: vec![],
-            fill_tris_low: Vec::new(),
             ..crate::scene::WireGeom::default()
         }),
         ..Default::default()
@@ -2235,19 +2212,15 @@ fn lod_stub_wire_3d(
         geom: std::sync::Arc::new(crate::scene::WireGeom {
             taper_widths: Vec::new(),
             pattern_stations: Vec::new(),
-            pick_tris: Vec::new(),
-            pick_tris_low: Vec::new(),
             text_verts: Vec::new(),
             points,
-            points_low: Vec::new(),
+            points_low: Default::default(),
             snap_pts: vec![],
             tangent_geoms: vec![],
             // No `key_vertices` — Face3DGpu requires 4 corners to emit a
             // fill quad, and we don't want this stub painted as a solid
             // face. The wire pass still draws its 12 edges.
             key_vertices: vec![],
-            fill_tris: vec![],
-            fill_tris_low: Vec::new(),
             ..crate::scene::WireGeom::default()
         }),
         ..Default::default()
@@ -2269,7 +2242,7 @@ pub(crate) fn wire_points_aabb(w: &WireModel) -> [f32; 4] {
     let mut max = [f32::NEG_INFINITY; 2];
     let mut any = false;
     for (i, p) in w.points.iter().enumerate() {
-        let lo = w.points_low.get(i).copied().unwrap_or([0.0; 3]);
+        let lo = w.points_low.get(i).unwrap_or([0.0; 3]);
         let (x, y) = (p[0] + lo[0], p[1] + lo[1]);
         if x.is_finite() && y.is_finite() {
             min[0] = min[0].min(x);
@@ -2317,7 +2290,7 @@ pub(crate) fn set_wire_aabb(w: &mut WireModel, entity_box: [f32; 4]) {
     };
 
     for (i, &p) in w.points.iter().enumerate() {
-        extend(p, w.points_low.get(i).copied().unwrap_or([0.0; 3]));
+        extend(p, w.points_low.get(i).unwrap_or([0.0; 3]));
     }
     for (i, &p) in w.pick_tris.iter().enumerate() {
         extend(p, w.pick_tris_low.get(i).copied().unwrap_or([0.0; 3]));
@@ -2341,97 +2314,6 @@ pub(crate) fn set_wire_aabb(w: &mut WireModel, entity_box: [f32; 4]) {
     }
 
     w.aabb = out;
-}
-
-pub(crate) fn entity_bounds(e: &document::EntityType) -> ([f64; 3], [f64; 3]) {
-    if let document::EntityType::Region(region) = e {
-        if region.wires.is_empty() {
-            if let Some(bounds) = super::solid3d_tess::kernel_region_body(region)
-                .and_then(|body| kernel::brep::body_bounds(&body))
-            {
-                return (bounds.min, bounds.max);
-            }
-        }
-    }
-    if let document::EntityType::Line(line) = e {
-        if let Some(association) =
-            document::entities::CenterMarkAssociation::read(&line.common.extended_data)
-        {
-            return crate::scene::centermark::mark_bounds(&association);
-        }
-    }
-    if let document::EntityType::Solid(solid) = e {
-        if let Some(bounds) = crate::entities::solid::wcs_bounds(solid) {
-            return (bounds.min, bounds.max);
-        }
-    }
-    if let document::EntityType::Spline(spline) = e {
-        if let Some(bounds) = crate::entities::spline::fit_geometry_bounds(spline) {
-            return (bounds.min, bounds.max);
-        }
-    }
-    if let document::EntityType::Ellipse(ellipse) = e {
-        if let Some(bounds) = ellipse_bounds(ellipse) {
-            return bounds;
-        }
-    }
-    let bounds = e.as_entity().bounding_box();
-    (
-        [bounds.min.x, bounds.min.y, bounds.min.z],
-        [bounds.max.x, bounds.max.y, bounds.max.z],
-    )
-}
-
-/// Tight WCS box of an ellipse or elliptical arc: the swept endpoints plus
-/// every axis-extreme parameter inside the sweep. The generic
-/// `bounding_box()` uses the major radius on both axes.
-fn ellipse_bounds(el: &document::entities::Ellipse) -> Option<([f64; 3], [f64; 3])> {
-    let (c, a, n) = (el.center, el.major_axis, el.normal);
-    let r = el.minor_axis_ratio;
-    // A stored normal need not be unit length; the minor axis must be.
-    let len = (n.x * n.x + n.y * n.y + n.z * n.z).sqrt();
-    if !(len > 0.0) {
-        return None;
-    }
-    let n = document::types::Vector3::new(n.x / len, n.y / len, n.z / len);
-    // Minor axis = normal x major, scaled by the ratio.
-    let b = [
-        (n.y * a.z - n.z * a.y) * r,
-        (n.z * a.x - n.x * a.z) * r,
-        (n.x * a.y - n.y * a.x) * r,
-    ];
-    let a = [a.x, a.y, a.z];
-    if !(a.iter().chain(b.iter()).all(|v| v.is_finite())) || a == [0.0; 3] {
-        return None;
-    }
-    let tau = std::f64::consts::TAU;
-    let start = el.start_parameter;
-    let mut sweep = (el.end_parameter - start).rem_euclid(tau);
-    if sweep <= 1e-12 {
-        sweep = tau;
-    }
-    let mut params = vec![start, start + sweep];
-    for k in 0..3 {
-        // d/dt (a cos t + b sin t) = 0  ->  t = atan2(b, a) (+ pi)
-        let t0 = b[k].atan2(a[k]);
-        for t in [t0, t0 + std::f64::consts::PI] {
-            let off = (t - start).rem_euclid(tau);
-            if off <= sweep {
-                params.push(start + off);
-            }
-        }
-    }
-    let (mut min, mut max) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    let cc = [c.x, c.y, c.z];
-    for t in params {
-        let (ct, st) = (t.cos(), t.sin());
-        for k in 0..3 {
-            let v = cc[k] + a[k] * ct + b[k] * st;
-            min[k] = min[k].min(v);
-            max[k] = max[k].max(v);
-        }
-    }
-    Some((min, max))
 }
 
 #[cfg(test)]
@@ -2462,57 +2344,6 @@ mod ellipse_bounds_tests {
         assert!(min[0].abs() < 1e-9 && (max[0] - 10.0).abs() < 1e-9);
         assert!(min[1].abs() < 1e-9 && (max[1] - 3.0).abs() < 1e-9);
     }
-}
-
-/// [`entity_bounds`] with the document, for entities whose extent is not
-/// stored on the entity: an underlay spans its page (or its clip), and a block
-/// reference spans what its definition draws once the reference transform is
-/// applied to it.
-pub(crate) fn entity_bounds_in(
-    document: &document::Document,
-    e: &document::EntityType,
-) -> ([f64; 3], [f64; 3]) {
-    if let document::EntityType::Underlay(underlay) = e {
-        if let Some(bounds) = crate::entities::underlay::world_bounds(underlay, document) {
-            return bounds;
-        }
-    }
-    if let document::EntityType::Insert(insert) = e {
-        if let Some(bounds) = crate::app::helpers::insert_world_bounds(document, insert) {
-            return (
-                [bounds.min.x, bounds.min.y, bounds.min.z],
-                [bounds.max.x, bounds.max.y, bounds.max.z],
-            );
-        }
-    }
-    entity_bounds(e)
-}
-
-/// [`entity_aabb`] with the document (see [`entity_bounds_in`]).
-pub(crate) fn entity_aabb_in(document: &document::Document, e: &document::EntityType) -> [f32; 4] {
-    if let document::EntityType::Underlay(underlay) = e {
-        if let Some((min, max)) = crate::entities::underlay::world_bounds(underlay, document) {
-            return [min[0] as f32, min[1] as f32, max[0] as f32, max[1] as f32];
-        }
-    }
-    entity_aabb(e)
-}
-
-pub(crate) fn entity_aabb(e: &document::EntityType) -> [f32; 4] {
-    let (min, max) = entity_bounds(e);
-    let min_x = min[0] as f32;
-    let min_y = min[1] as f32;
-    let max_x = max[0] as f32;
-    let max_y = max[1] as f32;
-    // The all-zero box is bounding_box()'s Default — returned by entities with
-    // no usable box (unimplemented) — so treat it as UNBOUNDED (never
-    // pre-rejected). A genuinely zero-size box *away* from the origin (e.g. a
-    // POINT) is a valid, cullable position: keep it, otherwise point-heavy
-    // drawings fill the always-checked set and stall hit-testing.
-    if min_x == 0.0 && min_y == 0.0 && max_x == 0.0 && max_y == 0.0 {
-        return WireModel::UNBOUNDED_AABB;
-    }
-    [min_x, min_y, max_x, max_y]
 }
 
 /// AABB of `e` in WCS f64 (no world_offset subtraction). `None` for
@@ -2547,9 +2378,52 @@ pub(crate) fn is_unindexable_entity(e: &document::EntityType) -> bool {
 /// Whether a Civil 3D display cache holds what the object draws rather than
 /// a placeholder: a drawn cache opens with its layer, a placeholder with the
 /// class name as text (record 36).
-pub(crate) fn civil_drawn_cache(blob: &[u8]) -> bool {
-    // An 8-byte header, then records of `u32 size, u32 type, payload`.
-    blob.get(12..16).is_some_and(|t| u32::from_le_bytes([t[0], t[1], t[2], t[3]]) != 36)
+/// The proxy-graphics preview an entity carries: an unsupported entity's
+/// cached vector preview, or that of an application object the codec names
+/// but does not draw.
+fn proxy_blob(e: &EntityType) -> Option<std::borrow::Cow<'_, [u8]>> {
+    match e {
+        EntityType::Unknown(_) => e
+            .common()
+            .graphic_data
+            .as_deref()
+            .map(std::borrow::Cow::Borrowed),
+        EntityType::Extended(entity) => match &entity.data {
+            document::entities::ExtendedEntityData::Proxy(proxy) => {
+                Some(std::borrow::Cow::Owned(proxy.graphics.data()))
+            }
+            // Arch objects the codec names but does not draw (walls, doors,
+            // windows…) still carry the preview their application cached.
+            document::entities::ExtendedEntityData::Arch(_) => e
+                .common()
+                .graphic_data
+                .as_deref()
+                .map(std::borrow::Cow::Borrowed),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a proxy, application or civil object draws, decoded into
+/// primitives: the civil object rebuilt from its record when its cache is
+/// only a placeholder, otherwise its proxy-graphics preview. `None` when it
+/// draws nothing this way.
+pub(crate) fn proxy_preview(
+    document: &document::Document,
+    e: &EntityType,
+) -> Option<convert::proxy_graphics::Decoded> {
+    let blob = proxy_blob(e);
+    if let EntityType::Extended(entity) = e {
+        if let document::entities::ExtendedEntityData::Arch(data) = &entity.data {
+            if data.civil_kind().is_some() && !blob.as_deref().is_some_and(civil_drawn_cache) {
+                return crate::entities::civil::decoded(data, e.common().handle.value(), document)
+                    .filter(|dec| !dec.is_empty());
+            }
+        }
+    }
+    blob.map(|blob| convert::proxy_graphics::decode(&blob))
+        .filter(|dec| !dec.is_empty())
 }
 
 #[cfg(test)]

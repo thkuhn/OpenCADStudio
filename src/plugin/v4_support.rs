@@ -1,9 +1,10 @@
 //! Host-side V4 snapshot and notification support for the Python REPL plugin.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use ocs_plugin_api::host::{HostNotification, PluginNotification};
-use ocs_plugin_api::host_v4::{manager, HostV4SnapshotManager};
+use ocs_plugin_api::host_v4::{HostV4SnapshotManager, manager};
 use ocs_plugin_api::process::NotificationHandler;
 use ocs_plugin_api::shm::DocumentViewInfo;
 
@@ -29,21 +30,27 @@ pub fn close_document_view_v4(tab_id: u64) {
 /// Publish the latest document to the V4 shared view for `tab_id` and broadcast
 /// a change notification when successful.
 ///
-/// `Ok(())` covers BOTH a real publication and the legitimate no-op (no V4
-/// consumer has opened a snapshot for this tab — nothing to publish, no
-/// notification to send, and the mutation boundary still settles).
-/// `Err` is a real failure the caller must report instead of claiming a
-/// boundary that plugins cannot observe.
-pub fn publish_document_view_v4(tab_id: u64, doc: &document::Document) -> Result<(), String> {
-    match mgr().publish(tab_id, doc) {
-        Ok(Some(info)) => {
+/// Returns the snapshot correlation of what THIS call published — the
+/// `(version, generation)` pair the boundary's `DocumentChangedDelta`
+/// carries, read atomically with the publication. `Ok(None)` covers BOTH a
+/// real publication and the legitimate no-op (no V4 consumer has opened a
+/// snapshot for this tab — nothing to publish, no notification to send, and
+/// the mutation boundary still settles) plus the no-store case where there
+/// is nothing to correlate. `Err` is a real failure the caller must report
+/// instead of claiming a boundary that plugins cannot observe.
+pub fn publish_document_view_v4(
+    tab_id: u64,
+    doc: &document::Document,
+) -> Result<Option<ocs_plugin_api::host::DocumentDeltaSnapshot>, String> {
+    match mgr().publish_correlated(tab_id, doc) {
+        Ok(Some(correlation)) => {
             broadcast(HostNotification::DocumentChangedV4 {
                 tab_id,
-                version: info.version,
+                version: correlation.version,
             });
-            Ok(())
+            Ok(Some(correlation))
         }
-        Ok(None) => Ok(()),
+        Ok(None) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -105,6 +112,90 @@ pub fn publish_selection_changed(handles: Vec<document::Handle>) {
 /// message boundary (`OpenCADStudio::notify_plugins_document_changed`).
 pub fn publish_document_changed(version: u64) {
     broadcast(HostNotification::DocumentChanged { version });
+}
+
+/// Exact, categorized change payload of one document boundary (API v27),
+/// classified from the scene journal between the last published boundary and
+/// now: `added` handles were absent before and present after, `modified`
+/// handles existed on both sides with changed data, and `deleted` handles
+/// existed before and are absent after — deleted handles STAY in the list
+/// even though lookup now fails (the deletion itself is the information).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DocumentBoundary {
+    pub added: Vec<document::Handle>,
+    pub modified: Vec<document::Handle>,
+    pub deleted: Vec<document::Handle>,
+    pub records: Vec<(document::Handle, String)>,
+    /// The drained legacy dirty set (identity of what the pre-27 v13 Regions
+    /// notification would carry): empty at built-in boundaries = the
+    /// documented "walk everything" degradation — never a wrong claim.
+    pub legacy_entities: Vec<document::Handle>,
+    /// V4 snapshot-store correlation published for this same boundary: the
+    /// exact (version, generation) a plugin can match against its loaded
+    /// mapping. `None` when no snapshot was published for the boundary (no
+    /// V4 store was open, its publication failed, or the boundary could not
+    /// be proven exact — see `full_refresh_required`).
+    pub snapshot: Option<ocs_plugin_api::host::DocumentDeltaSnapshot>,
+    /// True when the journal cannot prove the entity sets complete: a journal
+    /// gap ( eviction past the cap, whole-snapshot restore) or a failed
+    /// snapshot publication. Consumers must resynchronize the whole document
+    /// and never trust the lists in this case.
+    pub full_refresh_required: bool,
+}
+
+/// Publish the exact categorized boundary delta, routed per endpoint
+/// (the [`HostNotification::SelectionChangedDigest`] discipline): API v27+
+/// endpoints receive `DocumentChangedDelta` INSTEAD OF the legacy Regions
+/// notification — one notification per boundary, never a duplicate Regions +
+/// delta stream — while pre-27 endpoints keep their exact legacy
+/// `DocumentChangedRegions` stream (whose empty set keeps its documented
+/// "unknown, walk everything" meaning).
+pub fn publish_document_delta(tab_id: u64, version: u64, boundary: DocumentBoundary) {
+    let DocumentBoundary {
+        added,
+        modified,
+        deleted,
+        records,
+        legacy_entities,
+        snapshot,
+        full_refresh_required,
+    } = boundary;
+    // Legacy v13 payload: the drained region sets, exactly as the v13
+    // boundary always published them (empty at built-in boundaries = the
+    // documented "walk everything" degradation — never a wrong claim).
+    let legacy = HostNotification::DocumentChangedRegions {
+        tab_id,
+        version,
+        entities: legacy_entities,
+        records: records.clone(),
+    };
+    // Exact categorized delta for API v27+ endpoints: the classified
+    // added/modified/deleted sets with the snapshot correlation of the
+    // state the classification was computed from.
+    let delta_notification = HostNotification::DocumentChangedDelta {
+        tab_id,
+        version,
+        added,
+        modified,
+        deleted,
+        records: records.clone(),
+        snapshot,
+        full_refresh_required,
+    };
+    #[cfg(test)]
+    {
+        record_test_dispatch(&legacy);
+        record_test_dispatch(&delta_notification);
+    }
+    crate::plugin::external::with_manager(|mgr| {
+        mgr.broadcast_for_api(None, &|api: u32| {
+            if api >= 27 {
+                Some(delta_notification.clone())
+            } else {
+                Some(legacy.clone())
+            }
+        });
+    });
 }
 
 /// Broadcast the DIRTY REGION payload (API v13): the identity set of what
@@ -194,6 +285,34 @@ pub fn publish_panel_action_to_plugin(
     }
 }
 
+/// Deliver a semantic panel-surface event to the OWNING plugin only
+/// (api v29). Panel surfaces are plugin-owned: only the owner may act on
+/// its events (no fan-out). Best-effort by contract — a dead owner's
+/// event drops silently (the same law as every v4 notification), and the
+/// runner-side `notification_api_version` gate keeps v28 runners from
+/// receiving tag 16.
+pub fn publish_surface_event_to_plugin(
+    plugin_id: &str,
+    panel_id: String,
+    sequence: u64,
+    event: ocs_plugin_api::scene::SurfaceEvent,
+) {
+    let notification = HostNotification::PanelSurfaceEvent {
+        panel_id,
+        sequence,
+        event,
+    };
+    #[cfg(test)]
+    record_test_dispatch(&notification);
+    crate::plugin::external::with_manager(|mgr| {
+        if let Some((process, _api_version, alive)) = mgr.grip_endpoint(plugin_id) {
+            if alive {
+                let _ = process.notify_plugin(None, notification);
+            }
+        }
+    });
+}
+
 /// Deliver a quad cursor menu pick to the OWNING plugin only (API v15).
 ///
 /// The quad is not an active command: the pick path resolves the item's
@@ -266,6 +385,22 @@ pub fn notification_handler() -> NotificationHandler {
                     .unwrap_or_else(|e| e.into_inner())
                     .push(plugin_id.to_string());
             }
+            // What a running plugin command reports for the status bar
+            // (#3650); the main thread reads it with `take_command_status`.
+            PluginNotification::Progress { percent } => {
+                command_status(plugin_id, |status| status.percent = Some(percent.min(100)));
+            }
+            PluginNotification::Output { text } | PluginNotification::Error { text } => {
+                let line = text
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("");
+                if !line.is_empty() {
+                    let line = line.trim().to_string();
+                    command_status(plugin_id, |status| status.line = Some(line));
+                }
+            }
             _ => {}
         }
     })
@@ -277,6 +412,40 @@ fn broadcast(notification: HostNotification) {
     crate::plugin::external::with_manager(|mgr| {
         mgr.broadcast_notification(None, notification);
     });
+}
+
+// ── Running command status (#3650) ──────────────────────────────────────────
+//
+// The latest progress and output line each plugin reported, written by the
+// reader-thread handler and read by the main thread while that plugin's
+// command runs. Only the latest values matter, so this is a map, not a queue.
+
+/// What a running plugin command reported last.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommandStatus {
+    pub percent: Option<u8>,
+    pub line: Option<String>,
+}
+
+static COMMAND_STATUS: std::sync::Mutex<Option<HashMap<String, CommandStatus>>> =
+    std::sync::Mutex::new(None);
+
+fn command_status(plugin_id: &str, update: impl FnOnce(&mut CommandStatus)) {
+    let mut map = COMMAND_STATUS.lock().unwrap_or_else(|e| e.into_inner());
+    update(
+        map.get_or_insert_with(HashMap::new)
+            .entry(plugin_id.to_string())
+            .or_default(),
+    );
+}
+
+/// The status `plugin_id` reported since the last call, cleared.
+pub fn take_command_status(plugin_id: &str) -> Option<CommandStatus> {
+    COMMAND_STATUS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .and_then(|map| map.remove(plugin_id))
 }
 
 // ── ChannelReady ack queue (API v13) ────────────────────────────────────────
@@ -383,6 +552,32 @@ fn record_test_dispatch(notification: &HostNotification) {
             "QuadAction({panel_id}.{control_id}, {} handles)",
             handles.len()
         ),
+        HostNotification::DocumentChangedDelta {
+            added,
+            modified,
+            deleted,
+            records,
+            full_refresh_required,
+            ..
+        } => format!(
+            "DocumentChangedDelta(+{}, ~{}, -{}, {} records{})",
+            added.len(),
+            modified.len(),
+            deleted.len(),
+            records.len(),
+            if *full_refresh_required {
+                ", FULL REFRESH REQUIRED"
+            } else {
+                ""
+            }
+        ),
+        // API v29 (S08 equivalence): one entry per owner-targeted surface
+        // event; identity is the per-surface sequence, so the log keeps it.
+        HostNotification::PanelSurfaceEvent {
+            panel_id,
+            sequence,
+            event,
+        } => format!("PanelSurfaceEvent({panel_id}, seq {sequence}, {event:?})"),
         _ => "Other".to_string(),
     };
     TEST_DISPATCH_LOG.with(|log| log.borrow_mut().push(kind));

@@ -119,8 +119,6 @@ pub(super) struct State {
     /// can detect highlight changes without polling the full selection.
     selection_revision: u64,
     pub(super) routing: bool,
-    /// Session-scoped named handle sets for selection_set_save/load.
-    selection_sets: std::collections::BTreeMap<String, Vec<document::Handle>>,
     /// Live `user_select` request — the client asked the person at the screen
     /// to pick entities; Some until that person answers with Enter/Escape.
     pub(super) user_select: Option<UserSelectSession>,
@@ -131,6 +129,8 @@ pub(super) struct State {
     /// screenshotting in the same batch as the state change used to return the
     /// previous frame (C11). Cleared by `on_control_capture_frame`.
     pub(super) capture_frame_pending: bool,
+    /// Shared cancellation token for an in-flight off-screen `capture` worker.
+    pub(super) capture_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Whether the parked capture actually waited for a redraw (vs. the
     /// anti-hang timer). Reported in the capture result as `waited_for_frame`.
     pub(super) capture_after_redraw: bool,
@@ -216,6 +216,10 @@ struct Operation {
     /// Set when an interactive request (`getpoint`/`user_select`) was answered
     /// with a cancellation, so the final status reports "cancelled".
     cancelled: bool,
+    /// A failure found after the request returned (work off the UI thread):
+    /// the settled answer is this failure, as the request would have
+    /// answered it at once.
+    failure: Option<Value>,
 }
 fn failure(code: &str, error: impl ToString) -> Value {
     json!({"ok":false,"status":"failed","code":code,"error":error.to_string()})
@@ -565,6 +569,7 @@ pub(super) fn xref_status_name(status: &crate::io::xref::XrefStatus) -> &'static
 pub(super) fn ref_status_name(status: crate::io::xref_model::RefStatus) -> &'static str {
     use crate::io::xref_model::RefStatus as S;
     match status {
+        S::Circular => "circular",
         S::Loaded => "loaded",
         S::Unloaded => "unloaded",
         S::NotFound => "not_found",
@@ -585,6 +590,14 @@ impl OpenCADStudio {
     /// dialog, a popup, typed text) or step a command back a level, and the
     /// client has no other way to finish the job. (#1930)
     fn control_cancel(&mut self) -> Task<Message> {
+        self.control.capture_frame_pending = false;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.control.capture_deadline = None;
+        }
+        if let Some(cancel) = self.control.capture_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         let mut tasks = vec![self.update(Message::CommandEscape)];
         // ponytail: fixed Esc budget; covers every overlay + step-back chain
         // in the escape path today, raise it if a deeper chain appears.
@@ -686,6 +699,17 @@ impl OpenCADStudio {
     }
 
     pub(super) fn control_request(&mut self, req: Value) -> (Value, Task<Message>) {
+        // A test build checks that a change of the drawing has an undo step.
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let undo_guard =
+            crate::app::update::undo_record_guard::begin_request(self, "control", &req);
+        let response = self.control_request_unguarded(req);
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        crate::app::update::undo_record_guard::end(self, undo_guard);
+        response
+    }
+
+    fn control_request_unguarded(&mut self, req: Value) -> (Value, Task<Message>) {
         // First control contact marks the session automated (#1349): a
         // DonationPrompt that is still queued (not yet shown) is dropped so
         // automation never waits behind it, and `queue_startup_prompts`
@@ -711,6 +735,9 @@ impl OpenCADStudio {
                 | "snap"
                 | "grips"
                 | "query"
+                | "civil_station_offset"
+                | "civil_surface_stats"
+                | "civil_surface_mesh"
                 | "records"
                 | "record_schema"
                 | "capabilities"
@@ -733,8 +760,13 @@ impl OpenCADStudio {
                 | "cad_extract_block_instances"
                 | "keytips"
                 | "plugins"
+                | "plugin_panels"
         );
-        if !query && !self.control.enabled {
+        #[cfg(target_arch = "wasm32")]
+        let query_blocked = crate::io::host_bridge::is_embed_mode() && !self.control.enabled;
+        #[cfg(not(target_arch = "wasm32"))]
+        let query_blocked = false;
+        if (!query || query_blocked) && !self.control.enabled {
             return (
                 failure("disabled", "Automation is stopped. Enable it in OCS."),
                 Task::none(),
@@ -986,7 +1018,10 @@ impl OpenCADStudio {
                     "activate" | "switch_document" | "close" | "entities_copy_to"
                 )
             {
-                if req["active_only"].as_bool() == Some(true) || !query && !background_mutation(op)
+                let background_capture =
+                    op == "capture" && offscreen_capture::is_offscreen_capture(&req);
+                if req["active_only"].as_bool() == Some(true)
+                    || !query && !background_mutation(op) && !background_capture
                 {
                     return (
                         failure(
@@ -1003,7 +1038,13 @@ impl OpenCADStudio {
         } else if !query
             && !matches!(
                 op,
-                "new" | "open" | "font_register" | "stop" | "user_select" | "getpoint"
+                "new"
+                    | "open"
+                    | "font_register"
+                    | "stop"
+                    | "user_select"
+                    | "getpoint"
+                    | "plugin_panel_action"
             )
         {
             return (
@@ -1130,7 +1171,10 @@ impl OpenCADStudio {
                 .owner
                 .as_ref()
                 .is_some_and(|(owner_tab, owner)| *owner_tab == tab.id && *owner != client);
+        let offscreen_capture_req =
+            op == "capture" && offscreen_capture::is_offscreen_capture(&req);
         if tab.active_cmd.is_some()
+            && !offscreen_capture_req
             && (cancels_foreign_command
                 || (self.control.owner.as_ref() != Some(&(tab.id, client.clone()))
                     || matches!(
@@ -1153,7 +1197,7 @@ impl OpenCADStudio {
                 .map(|(_, owner)| owner.clone()));
             return (busy, Task::none());
         }
-        if matches!(op, "run" | "start" | "input") && tab.is_start {
+        if (matches!(op, "run" | "start" | "input") || offscreen_capture_req) && tab.is_start {
             return (
                 failure("no_document", "Create or open a drawing first"),
                 Task::none(),
@@ -1192,6 +1236,7 @@ impl OpenCADStudio {
             geometry_revision: tab.scene.geometry_epoch,
             result: json!({}),
             cancelled: false,
+            failure: None,
         });
         self.control.routing = true;
         let action = self.control_action(&req);
@@ -1210,7 +1255,7 @@ impl OpenCADStudio {
                 return (error, Task::none());
             }
         };
-        if self.tabs[self.active_tab].active_cmd.is_some() {
+        if !offscreen_capture_req && self.tabs[self.active_tab].active_cmd.is_some() {
             self.control.owner = Some((self.tabs[self.active_tab].id, client));
         }
         if matches!(op, "new" | "activate" | "switch_document" | "dgn_import")
@@ -1231,10 +1276,10 @@ impl OpenCADStudio {
             // counter stays at one so settle keeps returning `running` until
             // the person at the screen answers and the resolver zeroes it.
             // `capture` is parked the same way until the next drawn frame.
-            if !matches!(
-                p.request["op"].as_str(),
-                Some("user_select" | "getpoint" | "capture")
-            ) {
+            let parked = matches!(p.request["op"].as_str(), Some("user_select" | "getpoint"))
+                || (p.request["op"].as_str() == Some("capture")
+                    && self.control.capture_frame_pending);
+            if !parked {
                 p.pending -= 1;
             }
         }
@@ -1453,11 +1498,22 @@ impl OpenCADStudio {
             "grip_drag" => self.control_grip_drag(req)?,
             "click" => self.control_click(req)?,
             "pointer" => self.control_pointer(req)?,
+            "key" => self.control_key(req)?,
             "set_properties" => self.control_set_record_properties(req)?,
             "action" => self.control_ui_action(req)?,
             "panel_input" => self.control_panel_input(req)?,
             "panel_button" => self.control_panel_button(req)?,
             "panel_action" => self.control_panel_action(req)?,
+            // The surface facade's activation rides the same route as the GUI
+            // gesture; the control envelope owns request_id idempotency.
+            "plugin_panel_action" => {
+                let result = self.automation_op_inner(&req.to_string());
+                if result["ok"] != true {
+                    return Err(result);
+                }
+                self.set_control_result(result);
+                Task::none()
+            }
             #[cfg(not(target_arch = "wasm32"))]
             "embed_image" => self.control_embed_image(req)?,
             "dgn_import" => self.control_dgn_import(req)?,
@@ -1467,6 +1523,7 @@ impl OpenCADStudio {
             "plot" => self.control_plot(req)?,
             "entities_create" => self.control_entities_create(req)?,
             "entities_set" => self.control_entities_set(req)?,
+            "xref_source_register" => self.control_xref_source_register(req)?,
             "xref_reload" => self.control_xref_reload(req)?,
             "xref_unload" => self.control_xref_unload(req)?,
             "xref_detach" => self.control_xref_detach(req)?,
@@ -1567,7 +1624,7 @@ impl OpenCADStudio {
                         true,
                         require_new_destination,
                     )
-                        .map_err(|e| failure("save_failed", e))?;
+                    .map_err(|e| failure("save_failed", e))?;
                     Task::none()
                 } else {
                     self.prepare_native_save(i);
@@ -1598,6 +1655,9 @@ impl OpenCADStudio {
             // Web: no filesystem path; the drawing comes back in the reply.
             #[cfg(target_arch = "wasm32")]
             "save" => {
+                if let Some(refusal) = self.read_only_save_refusal() {
+                    return Err(refusal);
+                }
                 if self.tabs[i].block_test.is_some() {
                     return Err(failure(
                         "temporary_document",
@@ -1666,6 +1726,9 @@ impl OpenCADStudio {
                         "invalid_request",
                         "view region needs bounds [min_x, min_y, max_x, max_y]",
                     ));
+                }
+                if offscreen_capture::is_offscreen_capture(req) {
+                    return self.control_capture_offscreen(req);
                 }
                 self.main_window
                     .ok_or_else(|| failure("gui_required", "Capture requires a GUI window"))?;
@@ -1752,6 +1815,15 @@ impl OpenCADStudio {
         }
     }
 
+    /// The pending request failed after it returned (work off the UI
+    /// thread): it settles with `value` (from `failure`), with its
+    /// `request_id`, as if it had failed at once.
+    pub(super) fn set_control_failure(&mut self, value: Value) {
+        if let Some(operation) = self.control.pending.as_mut() {
+            operation.failure = Some(value);
+        }
+    }
+
     pub(super) fn control_track(&mut self, task: Task<Message>) -> Task<Message> {
         let track_zero_unit = self.control.pending.as_ref().is_some_and(|p| {
             p.request["op"] == "run"
@@ -1792,18 +1864,22 @@ impl OpenCADStudio {
         self.control.routing = true;
         let task = self.update(msg);
         self.control.routing = false;
+        let mut moved_to_new_tab = false;
         if let Some(pending) = self.control.pending.as_mut() {
-            if pending.document_id.is_none()
-                && matches!(
-                    pending.request["op"].as_str(),
-                    Some("new" | "open" | "activate" | "switch_document")
-                )
-                && pending.origin_document != self.tabs[self.active_tab].id
-            {
+            let op = pending.request["op"].as_str();
+            // A DGN import into a new drawing opens it when its read ends:
+            // the request follows that drawing, as it does when the import
+            // places at once.
+            let follows = (pending.document_id.is_none()
+                && matches!(op, Some("new" | "open" | "activate" | "switch_document")))
+                || (op == Some("dgn_import")
+                    && pending.document_id == Some(pending.origin_document));
+            if follows && pending.origin_document != self.tabs[self.active_tab].id {
                 pending.document_id = Some(self.tabs[self.active_tab].id);
+                moved_to_new_tab = op == Some("dgn_import");
             }
         }
-        if target.is_some() && previous < self.tabs.len() {
+        if target.is_some() && !moved_to_new_tab && previous < self.tabs.len() {
             self.active_tab = previous;
         }
         self.control_track(task)
@@ -1871,19 +1947,30 @@ impl OpenCADStudio {
         {
             self.active_tab = index;
         }
-        let failed = self.command_line.error_revision != p.error_revision;
+        let is_offscreen_capture =
+            p.request["op"] == "capture" && offscreen_capture::is_offscreen_capture(&p.request);
+        let failed = p.failure.is_some() || self.command_line.error_revision != p.error_revision;
         let waiting = self.tabs[self.active_tab].active_cmd.is_some()
             || self.active_modal.is_some()
             || self.mtext_editor.is_some()
             || self.text_inline.is_some();
-        if !waiting {
+        if !is_offscreen_capture && !waiting {
             self.control.owner = None;
+        }
+        // A command that starts after the request returned (one that asks
+        // for a file first) belongs to the client that ran it.
+        if matches!(p.request["op"].as_str(), Some("run" | "start"))
+            && self.control.owner.is_none()
+            && self.tabs[self.active_tab].active_cmd.is_some()
+        {
+            let client = p.request["client_id"].as_str().unwrap_or("default").to_owned();
+            self.control.owner = Some((self.tabs[self.active_tab].id, client));
         }
         let status = if failed {
             "failed"
         } else if p.cancelled || p.request["op"] == "cancel" {
             "cancelled"
-        } else if waiting {
+        } else if waiting && !is_offscreen_capture {
             "waiting_input"
         } else {
             "completed"
@@ -1908,7 +1995,15 @@ impl OpenCADStudio {
                 })
                 .collect::<Vec<_>>()
         });
-        let response = json!({"ok":!failed,"status":status,"request_id":p.id,"error":if failed{self.command_line.last_error.clone()}else{None},"result":p.result,"changes":changes,"state":self.control_state()});
+        let response = match p.failure.clone() {
+            Some(mut reply) => {
+                reply["request_id"] = json!(p.id);
+                reply
+            }
+            None => {
+                json!({"ok":!failed,"status":status,"request_id":p.id,"error":if failed{self.command_line.last_error.clone()}else{None},"result":p.result,"changes":changes,"state":self.control_state()})
+            }
+        };
         self.control.serial += 1;
         self.control.events.push_back(json!({"sequence":self.control.serial,"request_id":p.id,"status":status,"document_id":self.tabs[self.active_tab].id,"revision":self.tabs[self.active_tab].edit_revision}));
         while self.control.events.len() > 128 {
@@ -1950,7 +2045,7 @@ impl OpenCADStudio {
                 .cloned()
                 .or_else(|| {
                     let h = &tab.scene.document.header;
-                    crate::entities::solid3d::tessellate_volume(
+                    crate::scene::convert::solid3d_tess::tessellate_volume(
                         entity,
                         [1.; 4],
                         h.facet_resolution,
@@ -1964,8 +2059,8 @@ impl OpenCADStudio {
                 })
             };
             let solid_bounds = if let document::EntityType::Solid3D(solid) = entity {
-                crate::scene::convert::solid3d_tess::kernel_body(solid)
-                    .and_then(|body| kernel::brep::body_bounds(&body))
+                crate::scene::convert::solid3d_tess::solid_record(solid)
+                    .and_then(|body| ocs_solid::model::aabb(&body))
                     .map(|bounds| (bounds.min, bounds.max))
                     .filter(valid_bounds)
                     .or_else(|| {
@@ -2115,48 +2210,12 @@ impl OpenCADStudio {
 
             // Optional Set-of-Marks visual overlay badges
             if annotate {
-                for ent_val in &grounding.visible_entities {
-                    if let (Some(tag), Some(px_arr), Some(selected)) = (
-                        ent_val["tag"].as_u64(),
-                        ent_val["screen_pixel"].as_array(),
-                        ent_val["selected"].as_bool(),
-                    ) {
-                        if px_arr.len() == 2 {
-                            if let (Some(x), Some(y)) = (px_arr[0].as_i64(), px_arr[1].as_i64()) {
-                                vision::draw_som_badge(
-                                    &mut image,
-                                    x as i32,
-                                    y as i32,
-                                    tag as usize,
-                                    selected,
-                                );
-                            }
-                        }
-                    }
-                }
+                offscreen_capture::draw_som_annotations(&mut image, &grounding.visible_entities);
             }
 
-            #[cfg(not(target_arch = "wasm32"))]
-            image
-                .save_with_format(&path, image::ImageFormat::Png)
-                .map_err(|e| e.to_string())?;
-            // No filesystem behind a web "path": encode the PNG in memory and
-            // hand it to the browser as a download named after the request's
-            // file name — the delivery every other web output uses.
-            #[cfg(target_arch = "wasm32")]
-            {
-                let mut png = Vec::new();
-                image
-                    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-                    .map_err(|e| e.to_string())?;
-                let download = path
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or("capture.png")
-                    .to_string();
-                crate::sys::download_bytes(&download, &png);
-            }
+            // On native, save PNG directly; on web (no filesystem), hand the
+            // encoded PNG to the browser as a download named after the path.
+            offscreen_capture::save_capture_png(&image, &path)?;
 
             let doc_unit = crate::app::properties::insunits_name(
                 self.tabs[self.active_tab]
@@ -2166,21 +2225,14 @@ impl OpenCADStudio {
                     .insertion_units,
             );
 
-            let spatial_obj = json!({
-                "crs": "CAD_WCS",
-                "unit": doc_unit,
-                "pixel_resolution": [image.width(), image.height()],
-                "world_bounds": grounding.viewport_world_bounds,
-                "pixel_to_world_matrix": grounding.pixel_to_world_matrix,
-                "world_to_pixel_matrix": grounding.world_to_pixel_matrix,
-                "camera": grounding.camera,
-                "target_plane": grounding.target_plane,
-                "annotations": grounding.visible_entities.clone(),
-            });
+            let spatial_obj =
+                offscreen_capture::spatial_metadata_json(doc_unit, &image, &grounding);
 
             Ok(json!({
                 "path": path,
                 "scope": actual_scope,
+                "layout": self.tabs[self.active_tab].scene.current_layout,
+                "offscreen": false,
                 "width": image.width(),
                 "height": image.height(),
                 "scale_factor": s.scale_factor,
@@ -2294,14 +2346,19 @@ impl OpenCADStudio {
     }
 }
 mod actions;
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) use actions::EmbedImageRead;
 pub(crate) mod vision;
-pub(crate) use actions::{property_json, row_id};
+pub(crate) use actions::{color_value, control_color, property_json, row_id};
 mod dgn_import;
 mod entities;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod http_bridge;
 mod interactive;
 mod node_graph;
+mod offscreen_capture;
+#[cfg(not(target_arch = "wasm32"))]
+mod offscreen_gpu;
 mod plugins;
 mod sheets;
 mod xrefs;
@@ -2311,6 +2368,8 @@ pub(crate) mod block_ops;
 pub(crate) mod spellcheck;
 pub(crate) mod text_ops;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod embed_image_tests;
 #[cfg(test)]
 mod p1_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -2347,6 +2406,34 @@ mod tests {
             r
         }
     }
+    #[test]
+    fn plugin_panel_surface_ops_pass_the_control_envelope() {
+        let mut app = OpenCADStudio::new_for_test();
+        assert_eq!(request(&mut app, json!({"op":"new"}))["ok"], true);
+        // plugin_panels is a query: no request_id, no document_id.
+        let read = request(&mut app, json!({"op":"plugin_panels"}));
+        assert_eq!(read["ok"], true, "{read}");
+        assert!(read["panels"].is_array(), "{read}");
+        // plugin_panel_action carries a request_id (idempotent replay) but
+        // needs no document_id — panel surfaces are app-level state.
+        let payload = json!({
+            "op":"plugin_panel_action","request_id":"env-1",
+            "panel_id":"nobody:here","element":1,"kind":"node_activated"
+        });
+        let act = request(&mut app, payload.clone());
+        assert_eq!(act["ok"], false, "{act}");
+        assert!(
+            act["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("unknown panel"),
+            "the envelope must let the action reach the facade: {act}"
+        );
+        // The same request_id replays the cached response (no double fire).
+        let replay = request(&mut app, payload);
+        assert_eq!(replay, act, "replay returns the cached response");
+    }
+
     #[test]
     fn edits_reach_an_inactive_document_without_switching_tabs() {
         let mut app = OpenCADStudio::new_for_test();
@@ -4628,7 +4715,11 @@ mod tests {
 
         let measured = app.control_measure(&json!({"handles":[handle_text]}));
         let mesh = &measured["measurements"][0]["mesh"];
-        assert!((mesh["volume"].as_f64().unwrap() - 50.0).abs() < 1e-9);
+        assert!(
+            (mesh["volume"].as_f64().unwrap() - 50.0).abs() < 1e-9,
+            "{}",
+            mesh["volume"]
+        );
         assert_eq!(mesh["principal_moments"].as_array().unwrap().len(), 3);
         assert!(matches!(
             app.tabs[app.active_tab]
@@ -4736,6 +4827,33 @@ mod tests {
         ));
     }
 
+    /// A request that fails after it returned settles with that failure
+    /// (its `code` and `error`) and its `request_id`, as if it had failed
+    /// at once.
+    #[test]
+    fn a_later_failure_settles_with_its_code_and_request_id() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.control.pending = Some(Operation {
+            id: "later-failure".to_string(),
+            request: json!({"op":"dgn_import"}),
+            pending: 0,
+            error_revision: app.command_line.error_revision,
+            document_id: None,
+            origin_document: app.tabs[app.active_tab].id,
+            geometry_revision: 0,
+            result: json!({}),
+            cancelled: false,
+            failure: None,
+        });
+        app.set_control_failure(failure("invalid_dgn", "Not a DGN file"));
+        app.control_settle();
+        let (_, _, response) = app.control.completed.back().expect("settled").clone();
+        assert_eq!(
+            response,
+            json!({"ok":false,"status":"failed","code":"invalid_dgn","error":"Not a DGN file","request_id":"later-failure"})
+        );
+    }
+
     #[test]
     fn controlled_open_recovers_instead_of_waiting_on_the_recovery_prompt() {
         let mut app = OpenCADStudio::new_for_test();
@@ -4750,6 +4868,7 @@ mod tests {
             geometry_revision: 0,
             result: json!({}),
             cancelled: false,
+            failure: None,
         });
         recoverable_open_failure(&mut app);
         assert!(app.opening.is_none());
@@ -4951,7 +5070,10 @@ mod tests {
     fn block_definition_dialog_fields_are_automatable() {
         use crate::app::ModalKind;
         let mut app = OpenCADStudio::new_for_test();
-        assert_eq!(request(&mut app, json!({"op":"new"}))["status"], "completed");
+        assert_eq!(
+            request(&mut app, json!({"op":"new"}))["status"],
+            "completed"
+        );
         let drawn = request(&mut app, json!({"op":"run","cmd":"LINE 0,0 10,0"}));
         assert_eq!(drawn["ok"], true, "{drawn}");
         let selected = request(&mut app, json!({"op":"run","cmd":"SELECTALL"}));
@@ -5838,11 +5960,8 @@ mod tests {
             .header
             .insertion_units = 6;
         let crs = crate::io::crs::CrsDefinition::from_epsg(5514).unwrap();
-        crate::io::crs::set_document_crs(
-            &mut app.tabs[app.active_tab].scene.document,
-            &crs,
-        )
-        .unwrap();
+        crate::io::crs::set_document_crs(&mut app.tabs[app.active_tab].scene.document, &crs)
+            .unwrap();
         app.plot_dialog.geopdf = true;
         // The destination extension, not this stale device selection, decides
         // whether the output is PDF and needs GeoPDF validation.
@@ -5870,8 +5989,7 @@ mod tests {
                 std::process::id()
             ));
             let _ = std::fs::remove_file(&path);
-            let mut plot =
-                json!({"op":"plot","layout":layout,"path":path.to_string_lossy()});
+            let mut plot = json!({"op":"plot","layout":layout,"path":path.to_string_lossy()});
             if kind == "mixed" {
                 // Paper-space non-Layout areas are deliberately plain. They
                 // must not inherit the model page's GeoPDF eligibility check.
@@ -5886,9 +6004,10 @@ mod tests {
             } else {
                 assert!(flags.len() > 1);
                 assert!(flags[model_index]);
-                assert!(flags.iter().enumerate().all(|(index, vp)| {
-                    index == model_index || !vp
-                }));
+                assert!(flags
+                    .iter()
+                    .enumerate()
+                    .all(|(index, vp)| { index == model_index || !vp }));
             }
             let _ = std::fs::remove_file(&path);
         }
@@ -5939,23 +6058,20 @@ mod tests {
 
         // A drawing without a CRS exports as an ordinary plain PDF; the
         // GeoPDF opt-in neither fails the plot nor writes geospatial metadata.
-        let response = request(
-            &mut app,
-            json!({"op":"plot","path":pdf.to_string_lossy()}),
-        );
+        let response = request(&mut app, json!({"op":"plot","path":pdf.to_string_lossy()}));
         assert_eq!(response["status"], "completed", "{response}");
         assert!(pdf.exists(), "{response}");
-        assert_eq!(vp_by_page(std::fs::read(&pdf).expect("fallback PDF")), [false]);
+        assert_eq!(
+            vp_by_page(std::fs::read(&pdf).expect("fallback PDF")),
+            [false]
+        );
         let _ = std::fs::remove_file(&pdf);
 
         let svg = std::env::temp_dir().join(format!(
             "ocs-geopdf-control-missing-crs-{}.svg",
             std::process::id()
         ));
-        let response = request(
-            &mut app,
-            json!({"op":"plot","path":svg.to_string_lossy()}),
-        );
+        let response = request(&mut app, json!({"op":"plot","path":svg.to_string_lossy()}));
         assert_eq!(response["status"], "completed", "{response}");
         roxmltree::Document::parse(&std::fs::read_to_string(&svg).unwrap()).unwrap();
         let _ = std::fs::remove_file(&svg);
@@ -6039,19 +6155,19 @@ mod tests {
         // Monochrome maps every index colour (ByLayer cyan frame, explicit
         // red) to black; the true-color line keeps its RGB by definition.
         assert!(
-            !text.contains("0 1 1 rg") && !text.contains("0 1 1 RG"),
+            !text.contains("0.0 1.0 1.0 rg") && !text.contains("0.0 1.0 1.0 RG"),
             "cyan frame must be CTB-mapped to monochrome"
         );
         assert!(
-            !text.contains("1 0 0 rg") && !text.contains("1 0 0 RG"),
+            !text.contains("1.0 0.0 0.0 rg") && !text.contains("1.0 0.0 0.0 RG"),
             "explicit red must be CTB-mapped to monochrome"
         );
         assert!(
-            text.contains("0 1 0 rg") || text.contains("0 1 0 RG"),
+            text.contains("0.0 1.0 0.0 rg") || text.contains("0.0 1.0 0.0 RG"),
             "true-color line keeps its RGB (aci 0 is not CTB-mapped)"
         );
         assert!(
-            text.contains("0 0 0 rg") || text.contains("0 0 0 RG"),
+            text.contains("0.0 0.0 0.0 rg") || text.contains("0.0 0.0 0.0 RG"),
             "monochrome strokes must plot black"
         );
 
@@ -6539,6 +6655,100 @@ mod tests {
         );
     }
 
+    fn two_line_handles(app: &mut OpenCADStudio) -> Vec<String> {
+        request(app, json!({"op":"new"}));
+        request(app, json!({"op":"run","cmd":"LINE 0,0 10,0"}));
+        request(app, json!({"op":"run","cmd":"LINE 0,5 10,5"}));
+        let lines = app.control_request(json!({"op":"query","type":"Line"})).0;
+        lines["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entity| entity["handle"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn handle_of(hex: &str) -> document::Handle {
+        document::Handle::new(u64::from_str_radix(hex, 16).unwrap())
+    }
+
+    /// A set saved by the op is in the drawing, where NAMEDSEL and a save
+    /// of the file find it.
+    #[test]
+    fn a_set_saved_by_the_op_is_in_the_drawing() {
+        let mut app = OpenCADStudio::new_for_test();
+        let handles = two_line_handles(&mut app);
+        let saved = request(
+            &mut app,
+            json!({"op":"selection_set_save","name":"frame-set","handles":handles}),
+        );
+        assert_eq!(saved["ok"], true, "{saved}");
+        assert_eq!(saved["result"]["count"], 2, "{saved}");
+        let stored = app.tabs[app.active_tab].scene.named_selection("FRAME-SET");
+        assert_eq!(
+            stored.map(|(_, members)| members),
+            Some(handles.iter().map(|hex| handle_of(hex)).collect())
+        );
+    }
+
+    #[test]
+    fn the_load_op_reads_a_set_saved_by_namedsel() {
+        let mut app = OpenCADStudio::new_for_test();
+        let handles = two_line_handles(&mut app);
+        let _ = app.dispatch_command(&format!("NAMEDSEL SAVE FRAME {}", handles[0]));
+        let loaded = request(&mut app, json!({"op":"selection_set_load","name":"frame"}));
+        assert_eq!(loaded["ok"], true, "{loaded}");
+        assert_eq!(loaded["result"]["selected"], 1, "{loaded}");
+        assert_eq!(loaded["result"]["name"], "FRAME", "{loaded}");
+        let selected: Vec<document::Handle> = app.tabs[app.active_tab]
+            .scene
+            .selected_entities()
+            .into_iter()
+            .map(|(handle, _)| handle)
+            .collect();
+        assert_eq!(selected, [handle_of(&handles[0])]);
+    }
+
+    #[test]
+    fn the_save_op_is_one_undo_step() {
+        let mut app = OpenCADStudio::new_for_test();
+        let handles = two_line_handles(&mut app);
+        request(
+            &mut app,
+            json!({"op":"selection_set_save","name":"A","handles":handles}),
+        );
+        assert!(app.tabs[app.active_tab]
+            .scene
+            .named_selection("A")
+            .is_some());
+        assert_eq!(request(&mut app, json!({"op":"undo"}))["ok"], true);
+        assert!(app.tabs[app.active_tab]
+            .scene
+            .named_selection("A")
+            .is_none());
+        assert_eq!(
+            app.tabs[app.active_tab].scene.document.entities().count(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_save_op_refuses_a_bad_name_or_no_objects() {
+        let mut app = OpenCADStudio::new_for_test();
+        let handles = two_line_handles(&mut app);
+        let bad = request(
+            &mut app,
+            json!({"op":"selection_set_save","name":"A B","handles":handles}),
+        );
+        assert_eq!(bad["code"], "invalid_value", "{bad}");
+        let none = request(
+            &mut app,
+            json!({"op":"selection_set_save","name":"A","handles":["FFFFF"]}),
+        );
+        assert_eq!(none["code"], "entity_absent", "{none}");
+        assert!(app.tabs[app.active_tab].scene.named_selections().is_empty());
+    }
+
     /// An attributed placement that raises the insertion form has no command
     /// line left to type into, so the form's rows answer through actions.
     #[test]
@@ -6860,47 +7070,60 @@ mod tests {
         let before = app.tabs[0].scene.document.clone();
         let before_undo = app.tabs[0].history.undo_stack.len();
 
-        let response = request(&mut app, json!({
-            "op": "panel_input",
-            "panel_id": panel_id,
-            "control_id": "SegmentLength",
-            "text": "101.5",
-        }));
+        let response = request(
+            &mut app,
+            json!({
+                "op": "panel_input",
+                "panel_id": panel_id,
+                "control_id": "SegmentLength",
+                "text": "101.5",
+            }),
+        );
         assert_eq!(response["ok"], true, "{response}");
         assert_eq!(
-            app.plugin_panels[panel_id].text_values.get("SegmentLength").map(String::as_str),
+            app.plugin_panels[panel_id]
+                .text_values
+                .get("SegmentLength")
+                .map(String::as_str),
             Some("101.5"),
         );
         assert_eq!(app.tabs[0].scene.document, before);
         assert_eq!(app.tabs[0].history.undo_stack.len(), before_undo);
 
-        let response = request(&mut app, json!({
-            "op": "panel_button",
-            "panel_id": panel_id,
-            "control_id": "reset",
-        }));
+        let response = request(
+            &mut app,
+            json!({
+                "op": "panel_button",
+                "panel_id": panel_id,
+                "control_id": "reset",
+            }),
+        );
         assert_eq!(response["ok"], true, "{response}");
         assert_eq!(
-            app.plugin_panels[panel_id].text_values.get("SegmentLength").map(String::as_str),
+            app.plugin_panels[panel_id]
+                .text_values
+                .get("SegmentLength")
+                .map(String::as_str),
             Some("100"),
         );
         assert_eq!(
             app.plugin_panels[panel_id].owner_plugin_id.as_deref(),
             Some("opencad.civil_ifc"),
         );
-        let declared_action = OpenCADStudio::panel_button_action(
-            &app.plugin_panels[panel_id].def.controls,
-            "apply",
-        );
+        let declared_action =
+            OpenCADStudio::panel_button_action(&app.plugin_panels[panel_id].def.controls, "apply");
         assert_eq!(declared_action.as_deref(), Some("CVI_IFC_PANEL_APPLY"));
         assert_eq!(app.tabs[0].scene.document, before);
         assert_eq!(app.tabs[0].history.undo_stack.len(), before_undo);
 
-        let response = request(&mut app, json!({
-            "op": "panel_button",
-            "panel_id": panel_id,
-            "control_id": "apply",
-        }));
+        let response = request(
+            &mut app,
+            json!({
+                "op": "panel_button",
+                "panel_id": panel_id,
+                "control_id": "apply",
+            }),
+        );
         assert_eq!(response["ok"], true, "{response}");
         assert_eq!(app.tabs[0].scene.document, before);
         assert_eq!(app.tabs[0].history.undo_stack.len(), before_undo);

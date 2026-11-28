@@ -118,6 +118,9 @@ struct MTextPreview {
     content_h: f32,
     /// The box-width ruler above the text; absent on a turned preview.
     ruler: Option<BoxRuler>,
+    /// The caret paragraph's tab stops on the ruler: kind (`L`, `C`, `R`,
+    /// `D`) and distance from the box's left edge, in layout units.
+    tabs: Vec<(char, f32)>,
     /// The text's rotation (cos, sin). Strokes and glyph boxes are laid out
     /// upright; the preview turns them only when drawing, and turns pointer
     /// positions back, so caret and selection stay in the layout frame.
@@ -127,6 +130,8 @@ struct MTextPreview {
     translucent: bool,
     /// The misspelled words, underlined (visible ranges).
     marks: Vec<(usize, usize)>,
+    /// The fields' text (visible ranges), shaded gray under FIELDDISPLAY.
+    fields: Vec<(usize, usize)>,
     /// The selection's fill (None: the theme's).
     highlight: Option<Color>,
     /// The in-place box is filled (Show Background).
@@ -257,10 +262,19 @@ impl MTextPreview {
             let d = dy * 1000.0 + dx; // prefer the correct line first
             if d < best_d {
                 best_d = d;
-                best = b.vis;
-                // After the glyph centre → caret sits after this char.
-                if wx > (b.xmin + b.xmax) * 0.5 {
-                    best = b.vis + 1;
+                if b.is_rtl {
+                    if wx < (b.xmin + b.xmax) * 0.5 {
+                        best = b.vis + 1;
+                    } else {
+                        best = b.vis;
+                    }
+                } else {
+                    best = b.vis;
+                    // After the glyph centre → caret sits after this char.
+                    // A line's zero-width start slot is a caret place itself.
+                    if b.xmax > b.xmin && wx > (b.xmin + b.xmax) * 0.5 {
+                        best = b.vis + 1;
+                    }
                 }
             }
         }
@@ -492,6 +506,11 @@ impl iced::widget::canvas::Program<Message> for MTextPreview {
                             p.move_to(point);
                             p.line_to(point + normal * if i % 5 == 0 { 7.0 } else { 3.5 });
                         }
+                        let span = (ruler.right - ruler.left).max(f32::EPSILON);
+                        for &(kind, at) in self.tabs.iter().filter(|(_, at)| *at <= span) {
+                            let base = a + edge * (at / span) + normal * 13.0;
+                            tab_mark(p, kind, base, normal * 6.0, along * 4.0);
+                        }
                     });
                     frame.stroke(
                         &ruler_line,
@@ -525,6 +544,22 @@ impl iced::widget::canvas::Program<Message> for MTextPreview {
                         Color::WHITE,
                     );
                 }
+            }
+        }
+        // A field's gray background, as the canvas draws it.
+        let [r, g, blue, _] = crate::entities::field::BACKGROUND;
+        let gray = Color::from_rgb(r, g, blue);
+        for &(a, b) in &self.fields {
+            for bx in self.boxes.iter().filter(|bx| bx.vis >= a && bx.vis < b) {
+                let (low, high) = line_band(&self.boxes, bx);
+                let quad = Path::new(|p| {
+                    p.move_to(map(bx.xmin, low));
+                    p.line_to(map(bx.xmax, low));
+                    p.line_to(map(bx.xmax, high));
+                    p.line_to(map(bx.xmin, high));
+                    p.close();
+                });
+                frame.fill(&quad, gray);
             }
         }
         // Selection highlight behind the glyphs, over the whole line height
@@ -601,6 +636,17 @@ impl iced::widget::canvas::Program<Message> for MTextPreview {
                 for x in [l, r] {
                     p.move_to(iced::Point::new(x, 4.0));
                     p.line_to(iced::Point::new(x, MTEXT_RULER_H - 4.0));
+                }
+                for &(kind, at) in &self.tabs {
+                    let x = map(ruler.left + at, 0.0).x;
+                    let base = iced::Point::new(x, MTEXT_RULER_H - 2.0);
+                    tab_mark(
+                        p,
+                        kind,
+                        base,
+                        iced::Vector::new(0.0, -6.0),
+                        iced::Vector::new(4.0, 0.0),
+                    );
                 }
             });
             frame.stroke(&rule, Stroke::default().with_color(color).with_width(1.0));
@@ -680,6 +726,60 @@ fn ed_marks(ed: &super::super::mtext_editor::MTextEditorState) -> Vec<(usize, us
     ed.spell_marks.clone()
 }
 
+/// The fields the editor shades, when FIELDDISPLAY is on.
+fn ed_fields(ed: &super::super::mtext_editor::MTextEditorState) -> Vec<(usize, usize)> {
+    if crate::entities::field::display() {
+        ed.field_shading()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The caret paragraph's tab stops, for the ruler.
+fn ed_tabs(ed: &super::super::mtext_editor::MTextEditorState) -> Vec<(char, f32)> {
+    use document::entities::mtext_format::TabStop;
+    let h = ed.height_value();
+    ed.caret_paragraph_props()
+        .tab_stops
+        .iter()
+        .map(|tab| {
+            let kind = match tab {
+                TabStop::Left(_) => 'L',
+                TabStop::Center(_) => 'C',
+                TabStop::Right(_) => 'R',
+                TabStop::Decimal(_) | TabStop::DecimalWithCharacter { .. } => 'D',
+            };
+            (kind, (tab.position() * h) as f32)
+        })
+        .collect()
+}
+
+/// A tab-stop mark at `base`: a stem along `up` with a foot along `along`
+/// on the side the text runs from it (both sides for centre and decimal,
+/// which adds a dot).
+fn tab_mark(
+    p: &mut iced::widget::canvas::path::Builder,
+    kind: char,
+    base: iced::Point,
+    up: iced::Vector,
+    along: iced::Vector,
+) {
+    p.move_to(base);
+    p.line_to(base + up);
+    let (back, ahead) = match kind {
+        'L' => (0.0, 1.0),
+        'R' => (1.0, 0.0),
+        _ => (1.0, 1.0),
+    };
+    p.move_to(base - along * back);
+    p.line_to(base + along * ahead);
+    if kind == 'D' {
+        let dot = base + up * 0.5 + along * 0.6;
+        p.move_to(dot);
+        p.line_to(dot + along * 0.3);
+    }
+}
+
 /// The selection fill set with Text Highlight Color.
 fn ed_highlight() -> Option<Color> {
     crate::app::mtext_prefs::prefs()
@@ -748,11 +848,13 @@ pub(super) fn table_cell_editor_overlay(
         scale: 1.0,
         content_h: size.1,
         ruler: None,
+        tabs: Vec::new(),
         rotation: (angle.cos(), angle.sin()),
         cell: Some(cell),
         inplace: false,
         translucent: false,
         marks: ed_marks(ed),
+        fields: ed_fields(ed),
         highlight: ed_highlight(),
         background: false,
     };
@@ -825,7 +927,7 @@ pub(super) fn mtext_inplace_overlay<'a>(
         scale: 1.0,
         content_h: size.1,
         ruler: ed.ruler.then(|| {
-            let width = ed.rect_width as f32;
+            let width = ed.frame_width() as f32;
             let growth = ed.box_growth();
             let left = if growth == 2.0 {
                 -width * 0.5
@@ -840,12 +942,14 @@ pub(super) fn mtext_inplace_overlay<'a>(
                 growth,
             }
         }),
+        tabs: ed_tabs(ed),
         rotation: (angle.cos(), angle.sin()),
         cell: Some(cell),
         inplace: true,
         // A multileader owns additional graphics and cannot be hidden whole.
         translucent: ed.editing.is_none() || ed.hidden_source_tab.is_some(),
         marks: ed_marks(ed),
+        fields: ed_fields(ed),
         highlight: ed_highlight(),
         background: crate::app::mtext_prefs::prefs().show_background,
     };
@@ -1008,6 +1112,7 @@ fn mtext_editor_content<'a>(
      -> Element<'static, Message> {
         text_input(placeholder, val)
             .on_input(on)
+            .on_submit(Message::MTextFieldSubmit)
             .width(iced::Length::Fixed(w))
             .padding(3)
             .size(12)
@@ -1340,7 +1445,7 @@ fn mtext_editor_content<'a>(
         // none (the status bar's field still sets the width). The box grows
         // from its attachment: rightwards, both ways or leftwards.
         let ruler = (rotation == (1.0, 0.0)).then(|| {
-            let width = ed.rect_width as f32;
+            let width = ed.frame_width() as f32;
             let growth = ed.box_growth();
             let (left, right) = if growth == 2.0 {
                 (-width * 0.5, width * 0.5)
@@ -1388,11 +1493,13 @@ fn mtext_editor_content<'a>(
             scale,
             content_h,
             ruler,
+            tabs: ed_tabs(ed),
             rotation,
             cell: None,
             inplace: false,
             translucent: false,
             marks: ed_marks(ed),
+            fields: ed_fields(ed),
             highlight: ed_highlight(),
             background: false,
         };
@@ -3182,11 +3289,13 @@ mod cell_editor_wheel_tests {
             scale: 1.0,
             content_h: 600.0,
             ruler: None,
+            tabs: Vec::new(),
             rotation: (1.0, 0.0),
             cell: Some(cell),
             inplace,
             translucent: false,
             marks: Vec::new(),
+            fields: Vec::new(),
             highlight: None,
             background: false,
         };

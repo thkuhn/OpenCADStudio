@@ -1,8 +1,11 @@
-use document::entities::acis::{SabReader, SatBody, SatDocument};
+use document::entities::acis::SatDocument;
 use document::entities::{Body, Region, Solid3D, Surface};
-use kernel::brep::Body as KernelBody;
+use ocs_solid::model::Brep;
 
 use crate::scene::model::mesh_model::{MeshLodSet, MeshModel};
+pub(crate) use crate::entities::solid3d::{acis_document, acis_record, parse_acis};
+pub use crate::entities::solid3d::region_record;
+use document::EntityType;
 
 fn tessellate_acis(
     sat: &SatDocument,
@@ -24,162 +27,14 @@ fn tessellate_acis(
     )
 }
 
-pub(crate) fn body_transform(
-    sat: &SatDocument,
-    body_record: usize,
-) -> Result<Option<([f64; 9], [f64; 3], f64)>, ()> {
-    let body = SatBody::from_record(sat.record(body_record).ok_or(())?).ok_or(())?;
-    let Some(transform_record) = body.transform().index() else {
-        return Ok(None);
-    };
-    let transform = sat.record(transform_record).ok_or(())?;
-    if transform.entity_type != "transform" {
-        return Err(());
-    }
-    let mut values = Vec::with_capacity(13);
-    for token in &transform.tokens {
-        if values.len() >= 13 {
-            break;
-        }
-        if let Some((components, len)) = token.coordinate_components() {
-            values.extend_from_slice(&components[..len]);
-        } else if let Some(value) = token.as_float() {
-            values.push(value);
-        } else if let Some(value) = token.as_integer() {
-            values.push(value as f64);
-        } else if let Some(text) = token.as_string() {
-            for word in text.split_ascii_whitespace() {
-                let Ok(value) = word.parse::<f64>() else {
-                    break;
-                };
-                values.push(value);
-                if values.len() >= 13 {
-                    break;
-                }
-            }
-        }
-    }
-    (values.len() >= 13 && values[..13].iter().all(|value| value.is_finite()) && values[12] > 0.0)
-        .then(|| {
-            (
-                [
-                    values[0], values[1], values[2], values[3], values[4], values[5], values[6],
-                    values[7], values[8],
-                ],
-                [values[9], values[10], values[11]],
-                values[12],
-            )
-        })
-        .map(Some)
-        .ok_or(())
+/// A 3DSOLID's ACIS data as a Solidcore record.
+pub fn solid_record(solid: &Solid3D) -> Option<Brep> {
+    acis_record(&solid.acis_data)
 }
 
-pub(crate) fn finalize_mesh(
-    name: String,
-    verts: Vec<[f64; 3]>,
-    normals: Vec<[f32; 3]>,
-    indices: Vec<u32>,
-    triangle_material_handles: Vec<Option<document::Handle>>,
-    triangle_colors: Vec<Option<[f32; 4]>>,
-    color: [f32; 4],
-    xform: Option<([f64; 9], [f64; 3], f64)>,
-) -> MeshModel {
-    let mut verts_high = Vec::with_capacity(verts.len());
-    let mut verts_low = Vec::with_capacity(verts.len());
-    for [x, y, z] in verts {
-        let [x, y, z] = match xform {
-            Some((matrix, translation, scale)) => [
-                scale * (x * matrix[0] + y * matrix[3] + z * matrix[6]) + translation[0],
-                scale * (x * matrix[1] + y * matrix[4] + z * matrix[7]) + translation[1],
-                scale * (x * matrix[2] + y * matrix[5] + z * matrix[8]) + translation[2],
-            ],
-            None => [x, y, z],
-        };
-        let high = [x as f32, y as f32, z as f32];
-        verts_high.push(high);
-        verts_low.push([
-            (x - high[0] as f64) as f32,
-            (y - high[1] as f64) as f32,
-            (z - high[2] as f64) as f32,
-        ]);
-    }
-    let normals = match xform {
-        Some((matrix, _, _)) => normals
-            .iter()
-            .map(|normal| {
-                let [x, y, z] = [normal[0] as f64, normal[1] as f64, normal[2] as f64];
-                let transformed = [
-                    x * matrix[0] + y * matrix[3] + z * matrix[6],
-                    x * matrix[1] + y * matrix[4] + z * matrix[7],
-                    x * matrix[2] + y * matrix[5] + z * matrix[8],
-                ];
-                let length = (transformed[0] * transformed[0]
-                    + transformed[1] * transformed[1]
-                    + transformed[2] * transformed[2])
-                    .sqrt();
-                if length > 1e-9 {
-                    [
-                        (transformed[0] / length) as f32,
-                        (transformed[1] / length) as f32,
-                        (transformed[2] / length) as f32,
-                    ]
-                } else {
-                    *normal
-                }
-            })
-            .collect(),
-        None => normals,
-    };
-    MeshModel {
-        name,
-        verts: verts_high,
-        verts_low,
-        normals,
-        indices,
-        triangle_material_handles,
-        triangle_colors,
-        color,
-        selected: false,
-    }
-}
-
-fn parse_acis(
-    sat_fn: impl FnOnce() -> Option<SatDocument>,
-    is_binary: bool,
-    sab_data: &[u8],
-) -> Option<SatDocument> {
-    sat_fn().or_else(|| {
-        (is_binary && !sab_data.is_empty())
-            .then(|| SabReader::read(sab_data).ok())
-            .flatten()
-    })
-}
-
-pub fn kernel_body(solid: &Solid3D) -> Option<KernelBody> {
-    kernel_acis_body(&solid.acis_data)
-}
-
-pub fn kernel_region_body(region: &Region) -> Option<KernelBody> {
-    kernel_acis_body(&region.acis_data)
-}
-
-pub fn kernel_surface_body(surface: &Surface) -> Option<KernelBody> {
-    kernel_acis_body(&surface.acis_data)
-}
-
-/// An object's ACIS data as a document, from its text or its binary form.
-pub(crate) fn acis_document(acis: &document::entities::AcisData) -> Option<SatDocument> {
-    parse_acis(|| acis.parse(), acis.is_binary, &acis.sab_data)
-}
-
-pub(crate) fn kernel_acis_body(acis: &document::entities::AcisData) -> Option<KernelBody> {
-    let sat = acis_document(acis)?;
-    let (mut bodies, loss) = ocs_acis::lift(&sat);
-    if !loss.is_empty() || bodies.len() != 1 {
-        return None;
-    }
-    // The kernel's lift already applies the body's transform record.
-    bodies.pop()
+/// A SURFACE's ACIS data as a Solidcore record.
+pub fn surface_record(surface: &Surface) -> Option<Brep> {
+    acis_record(&surface.acis_data)
 }
 
 fn remap_acis_material_bindings(set: &mut MeshLodSet, acis: &document::entities::AcisData) {
@@ -315,4 +170,107 @@ pub fn tessellate_solid3d(
         None,
         &solid.acis_data,
     )
+}
+
+pub(crate) fn finalize_mesh(
+    name: String,
+    verts: Vec<[f64; 3]>,
+    normals: Vec<[f32; 3]>,
+    indices: Vec<u32>,
+    triangle_material_handles: Vec<Option<document::Handle>>,
+    triangle_colors: Vec<Option<[f32; 4]>>,
+    color: [f32; 4],
+    xform: Option<([f64; 9], [f64; 3], f64)>,
+) -> MeshModel {
+    let mut verts_high = Vec::with_capacity(verts.len());
+    let mut verts_low = Vec::with_capacity(verts.len());
+    for [x, y, z] in verts {
+        let [x, y, z] = match xform {
+            Some((matrix, translation, scale)) => [
+                scale * (x * matrix[0] + y * matrix[3] + z * matrix[6]) + translation[0],
+                scale * (x * matrix[1] + y * matrix[4] + z * matrix[7]) + translation[1],
+                scale * (x * matrix[2] + y * matrix[5] + z * matrix[8]) + translation[2],
+            ],
+            None => [x, y, z],
+        };
+        let high = [x as f32, y as f32, z as f32];
+        verts_high.push(high);
+        verts_low.push([
+            (x - high[0] as f64) as f32,
+            (y - high[1] as f64) as f32,
+            (z - high[2] as f64) as f32,
+        ]);
+    }
+    let normals = match xform {
+        Some((matrix, _, _)) => normals
+            .iter()
+            .map(|normal| {
+                let [x, y, z] = [normal[0] as f64, normal[1] as f64, normal[2] as f64];
+                let transformed = [
+                    x * matrix[0] + y * matrix[3] + z * matrix[6],
+                    x * matrix[1] + y * matrix[4] + z * matrix[7],
+                    x * matrix[2] + y * matrix[5] + z * matrix[8],
+                ];
+                let length = (transformed[0] * transformed[0]
+                    + transformed[1] * transformed[1]
+                    + transformed[2] * transformed[2])
+                    .sqrt();
+                if length > 1e-9 {
+                    [
+                        (transformed[0] / length) as f32,
+                        (transformed[1] / length) as f32,
+                        (transformed[2] / length) as f32,
+                    ]
+                } else {
+                    *normal
+                }
+            })
+            .collect(),
+        None => normals,
+    };
+    MeshModel {
+        name,
+        verts: verts_high,
+        verts_low,
+        normals,
+        indices,
+        triangle_material_handles,
+        triangle_colors,
+        color,
+        selected: false,
+    }
+}
+
+/// Build material-aware shaded geometry for every standard 3-D solid/surface
+/// and mesh family, returning `None` when decoded geometry is unusable.
+pub fn tessellate_volume(
+    e: &EntityType,
+    color: [f32; 4],
+    facet_res: f64,
+    chordal_deflection: Option<f64>,
+    isolines: usize,
+) -> Option<MeshLodSet> {
+    match e {
+        EntityType::Solid3D(s) => {
+            tessellate_solid3d(s, color, facet_res, chordal_deflection, isolines)
+        }
+        EntityType::Region(r) => {
+            tessellate_region(r, color, facet_res, chordal_deflection, isolines)
+        }
+        EntityType::Body(b) => {
+            tessellate_body(b, color, facet_res, chordal_deflection, isolines)
+        }
+        EntityType::Surface(s) => tessellate_surface(
+            s,
+            color,
+            facet_res,
+            chordal_deflection,
+            crate::entities::solid3d::surface_isoline_counts(s),
+            crate::entities::solid3d::surface_property_state(s).isolines,
+        ),
+        EntityType::Mesh(_) | EntityType::PolygonMesh(_) | EntityType::PolyfaceMesh(_) => {
+            crate::scene::convert::mesh_tess::tessellate_shaded_mesh(e, color)
+        }
+        _ => None,
+    }
 }

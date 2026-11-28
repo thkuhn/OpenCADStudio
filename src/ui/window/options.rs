@@ -1,12 +1,12 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod graphics;
 pub(crate) mod spacemouse;
+use crate::app::Message;
 use crate::app::config::UiThemeConfig;
 use crate::app::settings;
 use crate::app::settings::{CursorType, RightClickMode};
-use crate::app::Message;
 use crate::ui::style::form::{dialog_button, dialog_button_styled_opt};
-use iced::widget::{button, column, container, row, scrollable, slider, text, text_input, Space};
+use iced::widget::{Space, button, column, container, row, scrollable, slider, text, text_input};
 use iced::{Background, Border, Element, Fill, Theme};
 use std::fmt;
 
@@ -64,8 +64,18 @@ pub struct AppPrefs {
     pub command_line_font_size: u16,
     /// MENUBAR: the pull-down menus show above the ribbon.
     pub show_menu_bar: bool,
+    /// Where the pull-down menus show while MENUBAR is 1.
+    pub menu_bar_position: crate::ui::menu_bar::MenuBarPosition,
     /// The ribbon shows (RIBBON / RIBBONCLOSE).
     pub show_ribbon: bool,
+    /// Where the Quick Access Toolbar shows while the ribbon is open.
+    pub qat_position: crate::ui::ribbon::QatPosition,
+    /// STATUSBAR: the status bar shows.
+    pub show_status_bar: bool,
+    /// The ribbon's tabs and panels sit in its middle.
+    pub ribbon_centered: bool,
+    /// The mouse wheel over the ribbon steps through its tabs.
+    pub ribbon_wheel_tabs: bool,
     /// HPASSOC: new hatches follow their boundary objects.
     pub hatch_associative: bool,
     /// ZOOMWHEEL: reverse the mouse-wheel zoom direction.
@@ -74,6 +84,8 @@ pub struct AppPrefs {
     pub navigation_style: crate::app::settings::NavigationStyle,
     /// Scroll pans and Ctrl+scroll zooms (touchpads).
     pub touchpad_pan: bool,
+    /// The numeric keypad's decimal key always types a decimal point.
+    pub keypad_decimal_point: bool,
     /// Interface scale in percent.
     pub ui_scale_percent: u16,
     /// ZOOMFACTOR. The slider sets the range the system variable has; the
@@ -90,6 +102,8 @@ pub struct AppPrefs {
     pub annotation_auto_scale: i8,
     /// Polar tracking increment in degrees.
     pub polar_increment_deg: f32,
+    /// The AutoSnap Magnet: the crosshairs lock onto an object snap point.
+    pub autosnap_magnet: bool,
     /// NAVVCUBE: show the navigation cube.
     pub show_viewcube: bool,
     /// UCSICON: show the UCS icon.
@@ -182,9 +196,6 @@ pub struct DrawingPrefs {
 /// The Selection-card settings that live on `UserSettings` rather than on the
 /// model-space theme.
 ///
-/// Gathered into one value instead of four more positional parameters: the
-/// function already takes seventeen, and `pick_add` / `pick_drag_rect` are two
-/// adjacent `bool`s that would swap silently at the call site.
 #[derive(Clone, Copy)]
 pub struct SelectionPrefs {
     /// PICKBOX, 0..=50.
@@ -193,8 +204,9 @@ pub struct SelectionPrefs {
     pub aperture: i32,
     /// PICKADD: true = a click adds to the selection.
     pub pick_add: bool,
-    /// PICKDRAG: true = press-drag draws a rectangle instead of a lasso.
-    pub pick_drag_rect: bool,
+    pub pick_drag_mode: u8,
+    pub pick_auto: u8,
+    pub pick_first: bool,
     /// GRIPOBJLIMIT, 0..=32767; 0 = no limit.
     pub grip_object_limit: i32,
     /// Selection cycling: a click where objects overlap opens a picker.
@@ -270,6 +282,7 @@ pub fn view_window<'a>(
     command_text_color: Option<[u8; 3]>,
     command_text_color_input: &'a str,
     lineweight_display_scale: i32,
+    lineweight_display: bool,
     model_space: &'a crate::app::config::ModelSpaceThemeConfig,
     model_bg_input: &'a str,
     paper_bg_input: &'a str,
@@ -726,6 +739,37 @@ pub fn view_window<'a>(
             label: format!("ACI {}", model_space.grip_hover),
         });
 
+    // Window Elements: the same choices as Interface Settings.
+    use crate::ui::menu_bar::MenuBarPosition;
+    use crate::ui::ribbon::QatPosition;
+    let menu_bar_positions: Vec<Labelled<MenuBarPosition>> =
+        [MenuBarPosition::TitleBar, MenuBarPosition::OwnRow]
+            .into_iter()
+            .map(|value| Labelled {
+                value,
+                label: crate::ui::interface_settings::menu_bar_position_label(value),
+            })
+            .collect();
+    let selected_menu_bar_position = menu_bar_positions
+        .iter()
+        .find(|choice| choice.value == prefs.menu_bar_position)
+        .cloned();
+    let qat_positions: Vec<Labelled<QatPosition>> = [
+        QatPosition::TitleBar,
+        QatPosition::BeforeTabs,
+        QatPosition::BelowRibbon,
+    ]
+    .into_iter()
+    .map(|value| Labelled {
+        value,
+        label: crate::ui::interface_settings::qat_position_label(value),
+    })
+    .collect();
+    let selected_qat_position = qat_positions
+        .iter()
+        .find(|choice| choice.value == prefs.qat_position)
+        .cloned();
+
     let mut display = column![
         text(crate::tr!("options", "theme-section")).size(15),
         Space::new().height(10),
@@ -937,6 +981,17 @@ pub fn view_window<'a>(
         .push(Space::new().height(10))
         .push(
             row![
+                iced::widget::checkbox(lineweight_display)
+                    .on_toggle(|_| Message::ToggleLineweightDisplay)
+                    .size(15),
+                text(crate::t!("Show Lineweight")).size(12),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .push(Space::new().height(10))
+        .push(
+            row![
                 text(crate::t!("Model display scale")).size(12).width(140),
                 slider(
                     25..=200,
@@ -985,10 +1040,77 @@ pub fn view_window<'a>(
         .push(Space::new().height(8))
         .push(
             row![
+                text(crate::tr!("interface-settings", "menu-bar-position-label"))
+                    .size(12)
+                    .width(150),
+                crate::ui::dropdown_list::pick_list(
+                    selected_menu_bar_position,
+                    menu_bar_positions,
+                    |choice| choice.label.clone(),
+                )
+                .on_select(|choice| Message::MenuBarPositionChanged(choice.value))
+                .width(sizing.width),
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
+        )
+        .push(Space::new().height(8))
+        .push(
+            row![
                 iced::widget::checkbox(prefs.show_ribbon)
                     .on_toggle(Message::RibbonVisibleChanged)
                     .size(15),
                 text(crate::t!("Show the ribbon (RIBBON / RIBBONCLOSE)")).size(12),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .push(Space::new().height(8))
+        .push(
+            row![
+                text(crate::tr!("interface-settings", "qat-position-label"))
+                    .size(12)
+                    .width(150),
+                crate::ui::dropdown_list::pick_list(
+                    selected_qat_position,
+                    qat_positions,
+                    |choice| choice.label.clone(),
+                )
+                .on_select(|choice| Message::QatPositionChanged(choice.value))
+                .width(sizing.width),
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
+        )
+        .push(Space::new().height(8))
+        .push(
+            row![
+                iced::widget::checkbox(prefs.show_status_bar)
+                    .on_toggle(Message::StatusBarChanged)
+                    .size(15),
+                text(crate::tr!("interface-settings", "show-status-bar")).size(12),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .push(Space::new().height(8))
+        .push(
+            row![
+                iced::widget::checkbox(prefs.ribbon_centered)
+                    .on_toggle(Message::RibbonCenteredChanged)
+                    .size(15),
+                text(crate::tr!("ribbon-menu", "center-ribbon")).size(12),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .push(Space::new().height(8))
+        .push(
+            row![
+                iced::widget::checkbox(prefs.ribbon_wheel_tabs)
+                    .on_toggle(Message::RibbonWheelTabsChanged)
+                    .size(15),
+                text(crate::tr!("ribbon-menu", "wheel-switches-tabs")).size(12),
             ]
             .spacing(8)
             .align_y(iced::Center),
@@ -1156,13 +1278,54 @@ pub fn view_window<'a>(
         .align_y(iced::Center),
         Space::new().height(10),
         row![
-            iced::widget::checkbox(selection.pick_drag_rect)
-                .on_toggle(Message::PickDragRectToggled)
+            iced::widget::checkbox(selection.pick_first)
+                .on_toggle(Message::PickFirstToggled)
                 .size(15),
-            text(crate::t!(
-                "Press and drag draws a rectangle instead of a lasso (PICKDRAG)"
-            ))
-            .size(12),
+            text(crate::t!("Noun/Verb Selection (PICKFIRST)")).size(12),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+        Space::new().height(10),
+        row![
+            iced::widget::checkbox(selection.pick_auto & 1 != 0)
+                .on_toggle(|checked| Message::PickAutoBitToggled(1, checked))
+                .size(15),
+            text(crate::t!("Implied Windowing (PICKAUTO)")).size(12),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+        Space::new().height(10),
+        row![
+            iced::widget::checkbox(selection.pick_auto & 2 != 0)
+                .on_toggle(|checked| Message::PickAutoBitToggled(2, checked))
+                .size(15),
+            text(crate::t!("Allow Press and Drag on Object")).size(12),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+        Space::new().height(10),
+        row![
+            iced::widget::checkbox(selection.pick_auto & 4 != 0)
+                .on_toggle(|checked| Message::PickAutoBitToggled(4, checked))
+                .size(15),
+            text(crate::t!("Allow Press and Drag for Lasso")).size(12),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+        Space::new().height(10),
+        row![
+            text(crate::t!("Window Selection Method (PICKDRAG)")).size(12),
+            crate::ui::dropdown_list::pick_list(
+                Some(selection.pick_drag_mode),
+                vec![0_u8, 1, 2],
+                |mode| match mode {
+                    0 => crate::t!("Two clicks").into_owned(),
+                    1 => crate::t!("Press and drag").into_owned(),
+                    _ => crate::t!("Two clicks or drag").into_owned(),
+                },
+            )
+            .on_select(Message::PickDragModeChanged)
+            .width(Fill),
         ]
         .spacing(8)
         .align_y(iced::Center),
@@ -1171,7 +1334,7 @@ pub fn view_window<'a>(
             iced::widget::checkbox(selection.selection_cycling)
                 .on_toggle(Message::SelectionCyclingChanged)
                 .size(15),
-            text(crate::t!("Clicking overlapping objects opens a picker")).size(12),
+            text(crate::t!("Selection Cycling")).size(12),
         ]
         .spacing(8)
         .align_y(iced::Center),
@@ -1479,6 +1642,18 @@ pub fn view_window<'a>(
                 .on_toggle(Message::TouchpadPanChanged)
                 .size(15),
             text(crate::t!("Touchpad: scroll pans, Ctrl+scroll or pinch zooms")).size(12),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+        Space::new().height(8),
+        row![
+            iced::widget::checkbox(prefs.keypad_decimal_point)
+                .on_toggle(Message::KeypadDecimalPointChanged)
+                .size(15),
+            text(crate::t!(
+                "Numeric keypad: the decimal key always types a point (off: the layout's character, so a comma separates coordinates)"
+            ))
+            .size(12),
         ]
         .spacing(8)
         .align_y(iced::Center),
@@ -1862,6 +2037,21 @@ pub fn view_window<'a>(
         ]
         .spacing(10)
         .align_y(iced::Center),
+        Space::new().height(14),
+        row![
+            iced::widget::checkbox(prefs.autosnap_magnet)
+                .on_toggle(Message::AutoSnapMagnetChanged)
+                .size(15),
+            text(crate::t!("Magnet")).size(12),
+        ]
+        .spacing(8)
+        .align_y(iced::Center),
+        Space::new().height(6),
+        text(crate::t!(
+            "The crosshairs lock onto the object snap point while its marker shows (AUTOSNAP)."
+        ))
+        .size(11)
+        .width(sizing.width),
         Space::new().height(24),
         text(crate::t!("Snap and Grid")).size(15),
         Space::new().height(10),

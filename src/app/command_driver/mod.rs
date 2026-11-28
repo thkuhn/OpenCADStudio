@@ -85,6 +85,8 @@ pub(super) mod clipboard;
 mod constraint;
 mod dim_edit;
 mod entity_commit;
+#[cfg(test)]
+mod fence_prompt_tests;
 mod modify;
 #[cfg(test)]
 mod mtext_preview_tests;
@@ -98,8 +100,8 @@ mod utilities;
 mod viewport;
 
 pub(crate) use clipboard::{
-    copy_to_clipboard_kernel, define_block_raw_doc, paste_entities_kernel,
-    remap_ext_subtree_reference, remap_object, PasteSpace,
+    copy_to_clipboard_kernel, paste_entities_kernel, remap_ext_subtree_reference, remap_object,
+    PasteSpace,
 };
 
 impl OpenCADStudio {
@@ -117,12 +119,20 @@ impl OpenCADStudio {
         let task = self.apply_cmd_result_outer(result);
         if self.result_depth == 0 {
             self.ask_annotation_scale_after_first_point();
+            self.open_surface_list_if_asked();
         }
         task
     }
 
     fn apply_cmd_result_outer(&mut self, mut result: CmdResult) -> Task<Message> {
         let i = self.active_tab;
+        // Text a plugin command printed while the host served its step comes
+        // before whatever the step's result adds to the command line.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut host = crate::app::plugin_host::HostSession::new(self, i);
+            crate::plugin::external::with_manager(|mgr| mgr.replay_held_messages(&mut host));
+        }
         // A constraint addition records the geometry its solve moved outside
         // the command's own list. Only the outermost result owns the record:
         // a handler that applies a follow-up result must not wipe it.
@@ -243,6 +253,9 @@ impl OpenCADStudio {
             CmdResult::Relaunch(..)
                 | CmdResult::Dispatch(..)
                 | CmdResult::Script(..)
+                // A picked path hands its set on through the selection step
+                // it completes, which decides what stays selected.
+                | CmdResult::SelectByPath { .. }
                 | CmdResult::QSelectSample { .. }
                 | CmdResult::FilterSample { .. }
                 | CmdResult::SolidEdgeBlend { .. }
@@ -271,6 +284,23 @@ impl OpenCADStudio {
         // A transparent zoom that just finished hands control back to the
         // command it interrupted before the "command ended" bookkeeping below.
         self.resume_transparent_parent(i);
+        // A path's preview highlights go with the path (Enter, Esc, the
+        // command ending); a box still being drawn keeps its own.
+        if self.tabs[i]
+            .active_cmd
+            .as_ref()
+            .and_then(|command| command.selection_path())
+            .is_none()
+            && self.tabs[i]
+                .scene
+                .selection
+                .borrow()
+                .gesture
+                .box_anchor
+                .is_none()
+        {
+            self.tabs[i].scene.set_box_hover_highlights(&[]);
+        }
         if self.table_cell_editor.is_some()
             && self.field_dialog.is_some()
             && self.tabs[i].active_cmd.is_none()
@@ -488,11 +518,49 @@ impl OpenCADStudio {
         self.refresh_active_cmd_preview(i);
     }
 
+    pub(in crate::app) fn start_point_filter_modifier(
+        &mut self,
+        i: usize,
+        filter: crate::command::PointFilter,
+    ) {
+        if self.tabs[i].suspended_cmd.is_some() {
+            return;
+        }
+        let parent = self.tabs[i].active_cmd.take();
+        self.tabs[i].suspended_cmd = parent;
+        self.tabs[i].scene.clear_preview_wire();
+        let cmd = crate::command::PointFilterCommand::new(filter, self.last_point);
+        let prompt = crate::command::CadCommand::prompt(&cmd);
+        self.tabs[i].active_cmd = Some(Box::new(cmd));
+        self.push_ucs_to_cmd(i);
+        self.command_line.push_info(&prompt);
+        self.command_line.set_step_options(Vec::new());
+        self.sync_dyn_fields();
+        self.refresh_active_cmd_preview(i);
+    }
+
+    pub(in crate::app) fn start_tracking_modifier(&mut self, i: usize) {
+        if self.tabs[i].suspended_cmd.is_some() {
+            return;
+        }
+        let parent = self.tabs[i].active_cmd.take();
+        self.tabs[i].suspended_cmd = parent;
+        self.tabs[i].scene.clear_preview_wire();
+        let cmd = crate::command::TrackingCommand::new(self.last_point);
+        let prompt = crate::command::CadCommand::prompt(&cmd);
+        self.tabs[i].active_cmd = Some(Box::new(cmd));
+        self.push_ucs_to_cmd(i);
+        self.command_line.push_info(&prompt);
+        self.command_line.set_step_options(Vec::new());
+        self.sync_dyn_fields();
+        self.refresh_active_cmd_preview(i);
+    }
+
     pub(in crate::app) fn relative_input_base(&self, i: usize) -> Option<glam::DVec3> {
         self.tabs[i]
             .active_cmd
             .as_ref()
-            .filter(|c| c.name() == "FROM")
+            .filter(|c| matches!(c.name(), "FROM" | "TRACKING"))
             .and_then(|c| c.resolved_anchor())
             .or(self.last_point)
     }
@@ -578,6 +646,9 @@ impl OpenCADStudio {
         // Task produced by a command the arm dispatches; it must reach the
         // runtime or messages such as a chosen render mode are dropped.
         let mut dispatched = Task::none();
+        // SELECT, or a path picked from a clicked box, leaves a plain
+        // selection behind.
+        let mut selection_left = false;
         match result {
             CmdResult::QSelectSample {
                 state,
@@ -691,6 +762,17 @@ impl OpenCADStudio {
                 self.refresh_properties();
             }
             CmdResult::CopySelected(handles, transform) => {
+                // Every further copy is placed from the base point, so ortho,
+                // polar and a typed distance measure from it, not from the
+                // copy just made (#3519).
+                let i = self.active_tab;
+                if let Some(base) = self.tabs[i]
+                    .active_cmd
+                    .as_ref()
+                    .and_then(|c| c.resolved_anchor())
+                {
+                    self.last_point = Some(base);
+                }
                 if let Some(task) = self.handle_copy_selected(handles, transform) {
                     return task;
                 }
@@ -919,10 +1001,31 @@ impl OpenCADStudio {
                 self.tabs[i].scene.clear_preview_wire();
                 self.tabs[i].active_cmd = None;
                 self.tabs[i].snap_result = None;
-                self.run_pdf_import(
+                return self.run_pdf_import(
                     i,
                     crate::app::commands::pdf_import::PdfImportSource::File(import),
                 );
+            }
+            CmdResult::ReadPdfForImport(path) => {
+                let read = self.read_pdf_for_import_prompt(i, path);
+                return match self.handle_need_point() {
+                    Some(task) => Task::batch([read, task]),
+                    None => read,
+                };
+            }
+            CmdResult::ReadDgnForImport(path) => {
+                let read = self.read_dgn_for_import_prompt(i, path);
+                return match self.handle_need_point() {
+                    Some(task) => Task::batch([read, task]),
+                    None => read,
+                };
+            }
+            CmdResult::ReadPointCloud(path) => {
+                let read = self.read_point_cloud_for_prompt(i, path);
+                return match self.handle_need_point() {
+                    Some(task) => Task::batch([read, task]),
+                    None => read,
+                };
             }
             CmdResult::AttachPointCloud { placement, message } => {
                 let label = self.history_label_from_active_cmd(i, "POINTCLOUDATTACH");
@@ -930,8 +1033,8 @@ impl OpenCADStudio {
                 self.tabs[i].active_cmd = None;
                 self.tabs[i].snap_result = None;
                 self.command_line.push_output(&message);
-                self.attach_point_cloud(i, label, placement);
                 self.restore_pre_cmd_tangent();
+                return self.attach_point_cloud(i, label, placement);
             }
             CmdResult::AttachPdfPages {
                 kind,
@@ -943,14 +1046,15 @@ impl OpenCADStudio {
                 self.tabs[i].scene.clear_preview_wire();
                 self.tabs[i].active_cmd = None;
                 self.tabs[i].snap_result = None;
-                self.attach_pdf_pages(i, label, kind, &path, pages, auto_place);
+                let placed = self.attach_pdf_pages(i, label, kind, &path, pages, auto_place);
                 self.restore_pre_cmd_tangent();
+                return placed;
             }
             CmdResult::PdfImport(request) => {
                 self.tabs[i].scene.clear_preview_wire();
                 self.tabs[i].active_cmd = None;
                 self.tabs[i].snap_result = None;
-                self.run_pdf_import(
+                return self.run_pdf_import(
                     i,
                     crate::app::commands::pdf_import::PdfImportSource::Underlay(request),
                 );
@@ -1174,6 +1278,38 @@ impl OpenCADStudio {
             CmdResult::Done => {
                 self.handle_done();
             }
+            CmdResult::AddCogoPoint { position, description, elevation, echo, then } => {
+                self.add_created_cogo_point(position, description, elevation, echo);
+                if let Some(line) = then {
+                    self.command_line.push_output(&line);
+                }
+                let _ = self.handle_need_point();
+            }
+            CmdResult::ConvertCadPoint { handle, at, description, more } => {
+                self.add_created_cogo_point(at, description, Some(at.z), false);
+                self.tabs[i].scene.erase_entities(&[handle]);
+                if more {
+                    let _ = self.handle_need_point();
+                } else {
+                    use crate::command::CadCommand;
+                    let next = crate::modules::civil::point_convert::selection();
+                    self.command_line.push_info(&next.prompt());
+                    self.tabs[i].active_cmd = Some(Box::new(next));
+                }
+            }
+            CmdResult::AddCogoPoints { points, lines, done } => {
+                for line in &lines {
+                    self.command_line.push_output(line);
+                }
+                for (position, description, elevation) in points {
+                    self.add_created_cogo_point(position, description, elevation, false);
+                }
+                if done {
+                    self.handle_done();
+                } else {
+                    let _ = self.handle_need_point();
+                }
+            }
             cancel @ (CmdResult::Cancel | CmdResult::CancelForSpaceChange) => {
                 self.handle_cancel(cancel);
             }
@@ -1183,6 +1319,8 @@ impl OpenCADStudio {
                 crossing,
             } => return self.handle_select_by_path(path, closed, crossing),
             CmdResult::Relaunch(cmd, handles) => {
+                selection_left =
+                    cmd == "_SELECT_DONE" || cmd == crate::modules::draw::select::IMPLIED_PATH_DONE;
                 dispatched = self.handle_relaunch(cmd, handles);
             }
             CmdResult::Dispatch(cmd) => {
@@ -1371,6 +1509,11 @@ impl OpenCADStudio {
                 }
             }
 
+            // Carried out at once; the command then ends as any other does.
+            CmdResult::Surfacing(request) => {
+                let _ = self.handle_surfacing(*request);
+            }
+
             CmdResult::ThickenEntities { handles, distance } => {
                 if let Some(task) = self.handle_thicken_entities(handles, distance) {
                     return task;
@@ -1491,7 +1634,10 @@ impl OpenCADStudio {
         // The rich text canvas owns keyboard editing itself. Leaving the
         // hidden command input focused would make it consume Left/Right before
         // the editor can handle them.
-        let focus = if self.mtext_editor.is_some() {
+        // A selection left for the next shortcut is in the same case: a
+        // focused command field would take Ctrl+C for itself, as it does
+        // after SELECTALL.
+        let focus = if self.mtext_editor.is_some() || selection_left {
             self.unfocus_widgets()
         } else if self.text_inline.is_some() {
             // The in-place TEXT editor needs keyboard focus on its own field.
@@ -1799,16 +1945,16 @@ impl OpenCADStudio {
         self.feed_command(StepInput::SelectionComplete(selected))
     }
 
-    fn handle_select_by_path(
+    /// What a Fence / WPolygon / CPolygon catches. The hit test lives here,
+    /// where the camera and the drawing's geometry are; everything after it
+    /// matches what a lasso does, Remove included.
+    fn path_pick_handles(
         &mut self,
-        path: Vec<[f64; 2]>,
+        i: usize,
+        path: &[[f64; 2]],
         closed: bool,
         crossing: bool,
-    ) -> Task<Message> {
-        let i = self.active_tab;
-        // The command picked the path; the hit test lives here, where
-        // the camera and the drawing's geometry are. Everything after
-        // matches what a lasso does, Remove included.
+    ) -> Vec<Handle> {
         let canvas = self.tabs[i].scene.selection.borrow().view.vp_size;
         let bounds = iced::Rectangle {
             x: 0.0,
@@ -1832,7 +1978,7 @@ impl OpenCADStudio {
                 )
             })
             .collect();
-        let handles = self.tabs[i].scene.path_hit_handles(
+        self.tabs[i].scene.path_hit_handles(
             &screen,
             crossing,
             !closed,
@@ -1841,7 +1987,50 @@ impl OpenCADStudio {
             eye,
             bounds,
             |point| self.cursor_model_point(i, &edit_cam, point, bounds),
+        )
+    }
+
+    /// SELECTIONPREVIEW while a path is picked: highlight what it would
+    /// catch with the cursor as its next vertex, as a box does while drawn.
+    pub(in crate::app) fn refresh_path_selection_preview(&mut self, i: usize, cursor: glam::DVec3) {
+        let Some(path) = self.tabs[i]
+            .active_cmd
+            .as_ref()
+            .and_then(|command| command.selection_path())
+        else {
+            return;
+        };
+        let bit = if path.implied { 1 } else { 2 };
+        let navigating =
+            self.tabs[i].orbit_mode || self.tabs[i].pan_mode || self.tabs[i].zoom_dynamic_mode;
+        let mut points = path.points;
+        points.push([cursor.x, cursor.y]);
+        let enough = if path.closed { 3 } else { 2 };
+        if self.model_space.selection_preview & bit == 0 || navigating || points.len() < enough {
+            self.tabs[i].scene.set_box_hover_highlights(&[]);
+            return;
+        }
+        if path.closed {
+            points.push(points[0]);
+        }
+        let mut handles = self.path_pick_handles(i, &points, path.closed, path.crossing);
+        handles.retain(|&h| self.tabs[i].scene.passes_selection_filter(h));
+        self.filter_handles_reject_locked(i, &mut handles);
+        self.tabs[i].scene.set_box_hover_highlights_limited(
+            &handles,
+            self.model_space.selection_preview_limit as usize,
         );
+    }
+
+    fn handle_select_by_path(
+        &mut self,
+        path: Vec<[f64; 2]>,
+        closed: bool,
+        crossing: bool,
+    ) -> Task<Message> {
+        let i = self.active_tab;
+        self.tabs[i].scene.set_box_hover_highlights(&[]);
+        let handles = self.path_pick_handles(i, &path, closed, crossing);
         self.last_pick = Some((handles.clone(), self.select_remove_mode));
         if self.select_remove_mode {
             for h in &handles {
@@ -1974,29 +2163,55 @@ impl OpenCADStudio {
         task
     }
 
-    fn handle_script(&mut self, script: String) -> Task<Message> {
+    pub(in crate::app) fn is_valid_py_resume_script(script: &str) -> bool {
+        let mut lines = script.lines().map(str::trim).filter(|line| !line.is_empty());
+        let Some(line) = lines.next() else {
+            return false;
+        };
+        if lines.next().is_some() {
+            return false;
+        }
+        let Some(rest) = line.strip_prefix("PY_RESUME ") else {
+            return false;
+        };
+        let Some((token, path)) = rest.trim().split_once(char::is_whitespace) else {
+            return false;
+        };
+        token.parse::<u64>().is_ok() && !path.trim().is_empty()
+    }
+
+    pub(in crate::app) fn handle_script(&mut self, script: String) -> Task<Message> {
         let i = self.active_tab;
         // A plugin command's script starts from an empty selection.
-        if self.tabs[i]
+        let from_plugin = self.tabs[i]
             .active_cmd
             .as_ref()
-            .is_some_and(|c| c.name() == "PLUGIN")
-        {
+            .is_some_and(|c| c.name() == "PLUGIN");
+        if from_plugin {
             self.tabs[i].scene.deselect_all();
         }
         self.tabs[i].active_cmd = None;
         self.tabs[i].snap_result = None;
         self.tabs[i].scene.clear_preview_wire();
         self.restore_pre_cmd_tangent();
-        // Each line answers the prompts the previous one left open.
-        for line in script.lines() {
-            let line = line.trim();
-            if !line.is_empty() {
-                let task = self.run_command_line_streaming(line, true);
-                let _ = self.drive_headless_task(task);
+        let restricted = from_plugin && !Self::is_valid_py_resume_script(&script);
+        if restricted {
+            if !self.script_commands {
+                self.command_line.push_error(
+                    "running commands from a script is turned off (SCRIPTCOMMANDS = 0); turn it on at the command line with SCRIPTCOMMANDS 1",
+                );
+                return Task::none();
+            }
+            for line in script.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                if let Err(err) = self.check_script_command_allowed(line) {
+                    self.command_line.push_error(&err);
+                    return Task::none();
+                }
             }
         }
-        Task::none()
+        // Each line answers the prompts the previous one left open; a line
+        // that starts a plugin command first lets the window draw (#3650).
+        self.run_script_lines(script.lines().map(str::to_string).collect(), restricted)
     }
 
     fn handle_measurement(&mut self, msg: String) {
@@ -2159,7 +2374,7 @@ impl OpenCADStudio {
         self.tabs[i].scene.clear_preview_wire();
         self.restore_pre_cmd_tangent();
 
-        if handle == document::Handle::NULL && self.selection_cycling {
+        if handle == document::Handle::NULL && self.selection_cycling == 2 {
             let mut candidates = Vec::new();
             for entity in self.tabs[i].scene.document.entities() {
                 if let document::EntityType::Table(table) = entity {
@@ -2181,7 +2396,12 @@ impl OpenCADStudio {
                 }
             }
             if candidates.len() >= 2 {
-                self.cycle_candidates = Some((self.quick_properties_anchor, candidates));
+                self.cycle_candidates = Some(crate::app::SelectionCycle {
+                    tab_id: self.tabs[i].id,
+                    point: self.quick_properties_anchor,
+                    handles: candidates,
+                    modifiers: None,
+                });
                 return Some(Task::none());
             }
         }
@@ -2345,20 +2565,29 @@ fn entity_at_typed_point(
     document: &document::Document,
     owner: Handle,
     point: glam::DVec3,
+    keep: Option<fn(&document::EntityType) -> bool>,
+    tolerance: Option<f64>,
 ) -> Option<Handle> {
     let mut extent = 0.0f64;
     let mut nearest: Option<(f64, Handle)> = None;
     for entity in document.entities() {
         let common = entity.common();
-        if common.owner_handle != owner {
+        // Only the kinds of object the prompt takes: a point on an
+        // alignment drawn over its source polyline finds the alignment.
+        if common.owner_handle != owner || keep.is_some_and(|keep| !keep(entity)) {
             continue;
         }
         let bounds = entity.as_entity().bounding_box();
         extent = extent
             .max((bounds.max.x - bounds.min.x).abs())
             .max((bounds.max.y - bounds.min.y).abs());
+        // An alignment answers by its plan geometry.
+        // So do lot lines and feature lines, by their edges in their site.
+        let alignment = crate::modules::civil::point_intersect::alignment_curve(entity)
+            .or_else(|| crate::modules::civil::point_intersect::site_line_curve(document, entity))
+            .map(|curve| ocs_geom::geom2d::closest_point(&curve, [point.x, point.y]).distance);
         let distance =
-            match crate::scene::viewport_dimension_pick::planar_pick_distance(entity, point) {
+            match alignment.or_else(|| crate::scene::viewport_dimension_pick::planar_pick_distance(entity, point)) {
                 Some(distance) => distance,
                 // A multileader answers by its leader lines and landings.
                 None if matches!(entity, document::EntityType::MultiLeader(_)) => match entity {
@@ -2406,13 +2635,42 @@ fn entity_at_typed_point(
                         .max(0.0);
                     dx.hypot(dy)
                 }
-                None => continue,
+                // A COGO point answers by its location.
+                None if crate::entities::civil::cogo_point_position(entity, document).is_some() => {
+                    let p = crate::entities::civil::cogo_point_position(entity, document).unwrap_or_default();
+                    p.truncate().distance(point.truncate())
+                }
+                // A 3D polyline answers by its edges in plan.
+                None => match entity {
+                    document::EntityType::Polyline3D(p) => {
+                        let mut v: Vec<glam::DVec2> = p.vertices.iter().map(|v| glam::DVec2::new(v.position.x, v.position.y)).collect();
+                        if p.is_closed() && v.len() > 2 {
+                            v.push(v[0]);
+                        }
+                        let q = point.truncate();
+                        let Some(d) = v
+                            .windows(2)
+                            .map(|w| {
+                                let ab = w[1] - w[0];
+                                let t = ((q - w[0]).dot(ab) / ab.length_squared().max(1e-24)).clamp(0.0, 1.0);
+                                (w[0] + ab * t).distance(q)
+                            })
+                            .reduce(f64::min)
+                        else {
+                            continue;
+                        };
+                        d
+                    }
+                    _ => continue,
+                },
             };
-        if nearest.is_none_or(|(best, _)| distance < best) {
+        // Of objects equally near, the one drawn last (on top) is found:
+        // an alignment over its source polyline, a line over an alignment.
+        if nearest.is_none_or(|(best, _)| distance <= best) {
             nearest = Some((distance, common.handle));
         }
     }
-    let tolerance = (extent * 0.002).max(1.0e-9);
+    let tolerance = tolerance.unwrap_or((extent * 0.002).max(1.0e-9));
     nearest
         .filter(|(distance, _)| *distance <= tolerance)
         .map(|(_, handle)| handle)

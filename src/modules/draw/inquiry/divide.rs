@@ -4,7 +4,7 @@ use document::entities::{Insert, Point as PointEnt};
 use document::types::Vector3;
 use document::{Entity, EntityType, Handle};
 use glam::DVec3;
-use kernel::space::PlanarCurve;
+use ocs_geom::space::PlanarCurve;
 
 use crate::command::{CadCommand, CmdOption, CmdResult, CurveMarker, WorkingPlane};
 use crate::entities::curve::{entity_curve, entity_spatial_measurement};
@@ -209,7 +209,7 @@ impl<const MEASURE: bool> CadCommand for CurveMarkerCommand<MEASURE> {
         }
         let origin = self.value_origin?;
         let distance =
-            kernel::space::Vec3::from(cursor.to_array()).distance(origin.to_array().into());
+            ocs_geom::space::Vec3::from(cursor.to_array()).distance(origin.to_array().into());
         (distance.is_finite() && distance > 0.0).then_some(distance)
     }
 
@@ -318,7 +318,7 @@ fn make_marker(
 
 enum MeasuredCurve {
     Planar(PlanarCurve),
-    Spatial(kernel::space::ArcLengthCurve3),
+    Spatial(ocs_geom::space::ArcLengthCurve3),
 }
 
 impl MeasuredCurve {
@@ -349,6 +349,15 @@ impl MeasuredCurve {
             Self::Spatial(curve) => curve.tangent_at(parameter),
         }
     }
+}
+
+/// `n` equal-length steps along the curve `entity`: its n + 1 points (the last the first
+/// again on a closed curve), and whether it is closed.
+pub fn points_along(entity: &EntityType, n: usize) -> Option<(Vec<[f64; 3]>, bool)> {
+    let (curve, total) = measurable(entity)?;
+    let n = n.max(1);
+    let points = (0..=n).map(|k| curve.point_at_distance(total * k as f64 / n as f64)).collect();
+    Some((points, curve.is_closed()))
 }
 
 fn measurable(entity: &EntityType) -> Option<(MeasuredCurve, f64)> {

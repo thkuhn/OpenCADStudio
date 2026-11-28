@@ -58,7 +58,7 @@ fn rendered_wire_bounds_memo(
         let hw = wire.world_width as f64 * 0.5;
 
         for (index, &[x, y, z]) in wire.points.iter().enumerate() {
-            let low = wire.points_low.get(index).copied().unwrap_or([0.0; 3]);
+            let low = wire.points_low.get(index).unwrap_or([0.0; 3]);
             let p = glam::DVec3::new(
                 x as f64 + low[0] as f64,
                 y as f64 + low[1] as f64,
@@ -90,9 +90,14 @@ fn rendered_wire_bounds_memo(
             }
             has_precise_position = true;
         }
-        for &(point, _) in &wire.snap_pts {
-            include_bound!(point);
-            has_precise_position = true;
+        // Snap points are not drawn geometry: an arc's centre or a text's
+        // alignment point can sit far outside what the entity draws (#3205).
+        // They only stand in for a wire that has no drawn points at all.
+        if !has_precise_position {
+            for &(point, _) in &wire.snap_pts {
+                include_bound!(point);
+                has_precise_position = true;
+            }
         }
 
         if !has_precise_position {
@@ -1117,6 +1122,7 @@ impl Scene {
             // the eye direction once the view is orbited.
             model_bounds: None,
             stale_bounds: None,
+            clip_depth: (None, None),
         })
     }
 
@@ -1782,7 +1788,7 @@ impl Scene {
                     }
                 } else {
                     for (index, &[x, y, z]) in wire.points.iter().enumerate() {
-                        let low = wire.points_low.get(index).copied().unwrap_or([0.0; 3]);
+                        let low = wire.points_low.get(index).unwrap_or([0.0; 3]);
                         include(
                             x as f64 + low[0] as f64,
                             y as f64 + low[1] as f64,

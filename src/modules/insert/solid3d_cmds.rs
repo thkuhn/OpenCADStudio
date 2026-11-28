@@ -12,6 +12,7 @@ use crate::command::{
 use crate::scene::model::presspull_model::{self, PresspullTarget, PresspullTargetKind};
 use crate::scene::WireModel;
 use crate::t;
+pub(crate) use crate::scene::model::sweep_model::{empty_extruded_surface, empty_revolved_surface};
 
 // ── EXTRUDE command ────────────────────────────────────────────────────────
 
@@ -188,40 +189,14 @@ impl ExtrudeCommand {
 }
 
 fn preview_body_wires(
-    body: &kernel::brep::Body,
+    body: &ocs_solid::model::Brep,
     color: [f32; 4],
     isolines: usize,
 ) -> Vec<WireModel> {
-    // This overlay only consumes curves. Do not triangulate the body's faces
-    // on every cursor event just to discard the resulting surface mesh.
-    let wireframe = kernel::brep::mesh::tessellate_wireframe(
-        body,
-        kernel::brep::mesh::TessellationTolerance::new(kernel::tessellation::DEFAULT_ANGLE, 1e-9)
-            .with_solid_isolines(isolines),
-    );
-    let mut wires = wireframe
-        .edges
+    crate::scene::model::solid_model::preview_curves(body, isolines)
         .into_iter()
-        .filter(|edge| edge.positions.len() >= 2)
-        .map(|edge| {
-            WireModel::solid_f64("EXTRUDE-PREVIEW".to_owned(), edge.positions, color, false)
-        })
-        .collect::<Vec<_>>();
-    wires.extend(
-        wireframe
-            .isolines
-            .into_iter()
-            .filter(|line| line.positions.len() >= 2)
-            .map(|line| {
-                WireModel::solid_f64(
-                    "REVOLVE-PREVIEW-ISOLINE".to_owned(),
-                    line.positions,
-                    color,
-                    false,
-                )
-            }),
-    );
-    wires
+        .map(|points| WireModel::solid_f64("EXTRUDE-PREVIEW".to_owned(), points, color, false))
+        .collect()
 }
 
 impl CadCommand for ExtrudeCommand {
@@ -1008,7 +983,7 @@ impl CadCommand for PresspullCommand {
                     .map(|(plane, loops, _)| (plane, loops))
             }
             PresspullTargetKind::Face { body, face, .. } => {
-                kernel::brep::planar_face_profile(&body, face)
+                ocs_solid::model::planar_face_profile(&body, face)
                     .map(|profile| (profile.plane, profile.loops))
             }
         };
@@ -1018,7 +993,7 @@ impl CadCommand for PresspullCommand {
                 .flatten()
                 .filter_map(|curve| {
                     let points = curve
-                        .tessellate_angle(kernel::tessellation::DEFAULT_ANGLE)
+                        .tessellate_angle(ocs_geom::tessellation::DEFAULT_ANGLE)
                         .into_iter()
                         .map(|point| plane.point_at(point))
                         .collect::<Vec<_>>();
@@ -3150,65 +3125,6 @@ impl CadCommand for LoftCommand {
 
 pub fn empty_solid3d() -> EntityType {
     EntityType::Solid3D(Solid3D::new())
-}
-
-pub fn empty_extruded_surface(direction: DVec3, taper_angle: f64) -> EntityType {
-    use document::entities::{Surface, SurfaceData, SurfaceKind};
-    use document::types::Vector3;
-
-    let mut surface = Surface::new(SurfaceKind::Extruded);
-    surface.u_isolines = 6;
-    surface.v_isolines = 6;
-    if let SurfaceData::Extruded {
-        options,
-        sweep_vector,
-        ..
-    } = &mut surface.surface_data
-    {
-        options.draft_angle = taper_angle;
-        options.is_solid = false;
-        *sweep_vector = Vector3::new(direction.x, direction.y, direction.z);
-    }
-    EntityType::Surface(Box::new(surface))
-}
-
-pub fn empty_revolved_surface(
-    profile: &EntityType,
-    axis_start: DVec3,
-    axis_end: DVec3,
-    angle: f64,
-    start_angle: f64,
-) -> EntityType {
-    use document::entities::{Surface, SurfaceData, SurfaceKind};
-    use document::types::Vector3;
-
-    let mut surface = Surface::new(SurfaceKind::Revolved);
-    let axis = (axis_end - axis_start).normalize_or(DVec3::Z);
-    surface.point_of_reference = Vector3::new(axis_start.x, axis_start.y, axis_start.z);
-    if let SurfaceData::Revolved {
-        revolve_entity,
-        axis_point,
-        axis_vector,
-        revolve_angle,
-        start_angle: stored_start,
-        entity_transform,
-        solid,
-        ..
-    } = &mut surface.surface_data
-    {
-        if let Some((embedded, transform)) =
-            crate::scene::model::sweep_model::embedded_revolve_profile(profile)
-        {
-            *revolve_entity = Some(embedded);
-            *entity_transform = transform;
-        }
-        *axis_point = Vector3::new(axis_start.x, axis_start.y, axis_start.z);
-        *axis_vector = Vector3::new(axis.x, axis.y, axis.z);
-        *revolve_angle = angle;
-        *stored_start = start_angle;
-        *solid = false;
-    }
-    EntityType::Surface(Box::new(surface))
 }
 
 // ── Autocomplete registry ─────────────────────────────────

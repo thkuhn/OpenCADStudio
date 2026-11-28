@@ -1,15 +1,15 @@
 // Exact profile sweeps stored as kernel B-reps and ACIS.
 
-use document::entities::{EmbeddedEntity, LwPolyline, LwVertex, Spline};
+use document::entities::{EmbeddedEntity, LwPolyline, LwVertex};
 use document::objects::{
     SolidHistoryLoft, SolidHistoryNodeBase, SolidHistoryOperation, SolidHistoryRevolve,
     SolidHistorySweep,
 };
 use document::types::{Vector2, Vector3};
 use document::EntityType;
-use kernel::brep::{self, Body};
-use kernel::geom2d::{Arc, Curve, EllipseArc, Line};
-use kernel::space::{PlanarCurve, Plane, Vec3};
+use ocs_solid::model::Brep;
+use ocs_geom::geom2d::{Curve, Line};
+use ocs_geom::space::{Plane, Vec3};
 
 pub use super::sweep_command_model::{
     assoc_edge_curve, assoc_source_supported, is_sweep_path, is_sweep_profile,
@@ -20,13 +20,14 @@ pub use super::sweep_command_model::{
     swept_with_options, AssocCurve, SWEEP_SOURCES_APP,
 };
 use crate::entities::curve::entity_curve;
-
-/// A drawn profile, as the kernel wants it: the plane it lies in and the
-/// chain of pieces closing a loop in that plane.
-pub struct Profile {
-    pub plane: Plane,
-    pub pieces: Vec<Curve>,
-}
+use glam::DVec3;
+pub use crate::entities::profile::{
+    embedded_path, embedded_revolve_profile, extrusion_profile_of, region_boundary_entity, Profile,
+};
+pub(crate) use crate::entities::profile::{
+    embedded_planar_entity, planar_polygon_entity, profile_pieces, quarters, region_loop,
+    region_profiles, region_with_holes,
+};
 
 /// The closed profile an entity describes, or `None` when it does not
 /// describe one.
@@ -51,24 +52,6 @@ pub fn profile_of(entity: &EntityType) -> Option<Profile> {
     })
 }
 
-/// An entity-level planar curve suitable for either a solid profile or an
-/// open surface profile.
-pub fn extrusion_profile_of(entity: &EntityType) -> Option<(Profile, bool)> {
-    if let Some(profile) = region_loop(entity) {
-        return Some((profile, true));
-    }
-    let planar = entity_curve(entity).or_else(|| planar_polygon_entity(entity))?;
-    let closed = planar.curve.is_closed();
-    let pieces = profile_pieces(&planar.curve, closed)?;
-    (!pieces.is_empty()).then_some((
-        Profile {
-            plane: planar.plane,
-            pieces,
-        },
-        closed,
-    ))
-}
-
 /// The axis a height extrudes `entity` along: its profile plane's normal,
 /// except that a line holds no plane of its own, so one lying in the UCS XY
 /// plane goes along the UCS Z axis, the plane it was drawn in.
@@ -90,243 +73,11 @@ pub fn extrusion_axis(entity: &EntityType, ucs_z: [f64; 3]) -> Option<[f64; 3]> 
         .or_else(|| extrusion_profile_of(entity)?.0.plane.normal())
 }
 
-/// A region of one boundary loop as that loop, read from the region's exact
-/// edges (its display wires hold one wire per edge), a lone closed edge split
-/// as a closed curve is.
-fn region_loop(entity: &EntityType) -> Option<Profile> {
-    let EntityType::Region(region) = entity else {
-        return None;
-    };
-    if !region.acis_data.has_data() {
-        return None;
-    }
-    let (plane, loops, _) = super::presspull_model::profile_geometry(entity)?;
-    let [boundary] = loops.as_slice() else {
-        return None;
-    };
-    let single = boundary.len() == 1;
-    let pieces = boundary
-        .iter()
-        .map(|piece| profile_pieces(piece, single))
-        .collect::<Option<Vec<_>>>()?
-        .concat();
-    Some(Profile { plane, pieces })
-}
-
-/// Whether a region has more than one boundary loop.
-fn region_with_holes(entity: &EntityType) -> bool {
-    matches!(entity, EntityType::Region(_))
-        && region_profiles(entity).is_some_and(|(_, loops)| loops.len() > 1)
-}
-
-fn profile_pieces(curve: &Curve, closed: bool) -> Option<Vec<Curve>> {
-    let pieces = match curve {
-        Curve::Polyline(_) => curve.segments(),
-        Curve::Circle(circle) => quarters(circle.centre, circle.radius),
-        Curve::Arc(arc) if closed => split_arc(*arc),
-        Curve::Arc(arc) => vec![Curve::Arc(*arc)],
-        Curve::Ellipse(arc) if closed => split_ellipse(*arc),
-        Curve::Ellipse(arc) => vec![Curve::Ellipse(*arc)],
-        Curve::Line(line) => vec![Curve::Line(*line)],
-        Curve::Nurbs(nurbs) if closed => (0..4)
-            .map(|part| {
-                nurbs
-                    .trimmed(part as f64 / 4.0, (part + 1) as f64 / 4.0)
-                    .map(Curve::Nurbs)
-            })
-            .collect::<Option<Vec<_>>>()?,
-        Curve::Nurbs(nurbs) => vec![Curve::Nurbs(nurbs.clone())],
-        _ => return None,
-    };
-    Some(pieces)
-}
-
-fn planar_polygon_entity(entity: &EntityType) -> Option<PlanarCurve> {
-    let (points, closed) = match entity {
-        EntityType::Polyline3D(value) => (
-            value
-                .vertices
-                .iter()
-                .map(|vertex| [vertex.position.x, vertex.position.y, vertex.position.z])
-                .collect::<Vec<_>>(),
-            value.is_closed(),
-        ),
-        EntityType::Face3D(value) => (
-            value
-                .corners()
-                .into_iter()
-                .map(|point| [point.x, point.y, point.z])
-                .collect::<Vec<_>>(),
-            true,
-        ),
-        EntityType::Solid(value) => (
-            value
-                .boundary_corners()
-                .into_iter()
-                .map(|point| [point.x, point.y, point.z])
-                .collect::<Vec<_>>(),
-            true,
-        ),
-        EntityType::Region(value) => (
-            value
-                .wires
-                .first()?
-                .points
-                .iter()
-                .map(|point| [point.x, point.y, point.z])
-                .collect::<Vec<_>>(),
-            true,
-        ),
-        _ => return None,
-    };
-    let mut points = points;
-    if closed && points.len() > 2 && points.first() == points.last() {
-        points.pop();
-    }
-    if points.len() < if closed { 3 } else { 2 } {
-        return None;
-    }
-    let origin = Vec3::from(points[0]);
-    let first = Vec3::from(points[1]) - origin;
-    let normal = points[2..]
-        .iter()
-        .find_map(|point| first.cross(Vec3::from(*point) - origin).normalize())
-        .or_else(|| (!closed).then(|| first.cross(Vec3::Z).normalize().unwrap_or(Vec3::Y)))?;
-    let plane = Plane::orthonormal(points[0], first.to_array(), normal.to_array())?;
-    let scale = points
-        .iter()
-        .flatten()
-        .map(|value| value.abs())
-        .fold(1.0_f64, f64::max);
-    if points
-        .iter()
-        .any(|point| !plane.contains(*point, scale * 1e-9))
-    {
-        return None;
-    }
-    let vertices = points
-        .iter()
-        .map(|point| {
-            plane
-                .project(*point)
-                .map(|position| kernel::geom2d::PolylineVertex {
-                    position,
-                    bulge: 0.0,
-                })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(PlanarCurve::new(
-        plane,
-        Curve::Polyline(kernel::geom2d::Polyline { vertices, closed }),
-    ))
-}
-
-/// A region's boundary loops: from its modeler edges when it has them (its
-/// display wires then hold one wire per edge), else from its wires.
-fn region_profiles(entity: &EntityType) -> Option<(Plane, Vec<Vec<Curve>>)> {
-    let EntityType::Region(region) = entity else {
-        return None;
-    };
-    if region.acis_data.has_data() {
-        let (plane, loops, _) = super::presspull_model::profile_geometry(entity)?;
-        return (!loops.is_empty()).then_some((plane, loops));
-    }
-    let plane = planar_polygon_entity(entity)?.plane;
-    let mut profiles = Vec::with_capacity(region.wires.len());
-    for wire in &region.wires {
-        let mut points = wire
-            .points
-            .iter()
-            .map(|point| [point.x, point.y, point.z])
-            .collect::<Vec<_>>();
-        if points.len() > 2 && points.first() == points.last() {
-            points.pop();
-        }
-        if points.len() < 3 {
-            return None;
-        }
-        let scale = points
-            .iter()
-            .flatten()
-            .map(|value| value.abs())
-            .fold(1.0_f64, f64::max);
-        if points
-            .iter()
-            .any(|point| !plane.contains(*point, scale * 1e-9))
-        {
-            return None;
-        }
-        let vertices = points
-            .iter()
-            .map(|point| {
-                plane
-                    .project(*point)
-                    .map(|position| kernel::geom2d::PolylineVertex {
-                        position,
-                        bulge: 0.0,
-                    })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        profiles.push(
-            Curve::Polyline(kernel::geom2d::Polyline {
-                vertices,
-                closed: true,
-            })
-            .segments(),
-        );
-    }
-    (!profiles.is_empty()).then_some((plane, profiles))
-}
-
-/// A circle as four arcs.
-fn quarters(centre: [f64; 2], radius: f64) -> Vec<Curve> {
-    use std::f64::consts::FRAC_PI_2;
-    (0..4)
-        .map(|quarter| {
-            let start = FRAC_PI_2 * quarter as f64;
-            Curve::Arc(Arc {
-                centre,
-                radius,
-                start_angle: start,
-                end_angle: start + FRAC_PI_2,
-            })
-        })
-        .collect()
-}
-
-fn split_arc(arc: Arc) -> Vec<Curve> {
-    let start = arc.start_angle;
-    let step = arc.sweep() / 4.0;
-    (0..4)
-        .map(|part| {
-            Curve::Arc(Arc {
-                start_angle: start + step * part as f64,
-                end_angle: start + step * (part + 1) as f64,
-                ..arc
-            })
-        })
-        .collect()
-}
-
-fn split_ellipse(arc: EllipseArc) -> Vec<Curve> {
-    let start = arc.start_parameter;
-    let step = arc.sweep() / 4.0;
-    (0..4)
-        .map(|part| {
-            Curve::Ellipse(EllipseArc {
-                ellipse: arc.ellipse,
-                start_parameter: start + step * part as f64,
-                end_parameter: start + step * (part + 1) as f64,
-            })
-        })
-        .collect()
-}
-
 /// EXTRUDE: drag the profile `height` along its own plane's normal.
 ///
 /// `None` for a profile that does not close, encloses nothing, or holds a
 /// piece with no analytic side wall.
-pub fn extruded(entity: &EntityType, height: f64) -> Option<Body> {
+pub fn extruded(entity: &EntityType, height: f64) -> Option<Brep> {
     let profile = profile_of(entity)?;
     let normal = profile.plane.normal()?;
     extruded_direction(
@@ -340,36 +91,36 @@ pub fn extruded_direction(
     entity: &EntityType,
     direction: [f64; 3],
     taper_angle: f64,
-) -> Option<Body> {
+) -> Option<Brep> {
     if let Some((plane, profiles)) =
         region_profiles(entity).filter(|(_, profiles)| profiles.len() > 1)
     {
         if taper_angle.abs() > 1e-12 {
             return None;
         }
-        return brep::extrude_region(plane, &profiles, direction);
+        return ocs_solid::extrude_region(&plane, &profiles, direction, 0.0, false).ok();
     }
     let profile = profile_of(entity)?;
-    brep::extrude_tapered(profile.plane, &profile.pieces, direction, taper_angle)
+    ocs_solid::extrude_region(&profile.plane, &[profile.pieces], direction, taper_angle, false).ok()
 }
 
 pub fn extruded_surface(
     entity: &EntityType,
     direction: [f64; 3],
     taper_angle: f64,
-) -> Option<Body> {
+) -> Option<Brep> {
     if region_with_holes(entity) {
         return None;
     }
     let (profile, _) = extrusion_profile_of(entity)?;
-    brep::extrude_surface_tapered(profile.plane, &profile.pieces, direction, taper_angle)
+    ocs_solid::extrude_region(&profile.plane, &[profile.pieces], direction, taper_angle, true).ok()
 }
 
 pub fn extruded_along_path(
     entity: &EntityType,
     path: &EntityType,
     taper_angle: f64,
-) -> Option<Body> {
+) -> Option<Brep> {
     if region_with_holes(entity) {
         if taper_angle.abs() > 1e-12 {
             return None;
@@ -387,14 +138,25 @@ pub fn extruded_along_path(
             if points.len() != 2 {
                 return None;
             }
-            return brep::extrude_tapered(
-                profile.plane,
-                &profile.pieces,
+            return ocs_solid::extrude_region(
+                &profile.plane,
+                &[profile.pieces],
                 (Vec3::from(points[1]) - Vec3::from(points[0])).to_array(),
                 taper_angle,
-            );
+                false,
+            )
+            .ok();
         }
-        return brep::sweep_along_polyline3d(profile.plane, &profile.pieces, &points);
+        // The path moves to the profile, which keeps its own orientation.
+        let shift = profile_center(&profile)? - Vec3::from(*points.first()?);
+        let points = points.iter().map(|point| (Vec3::from(*point) + shift).to_array()).collect::<Vec<_>>();
+        return ocs_solid::sweep::sweep_path(
+            profile.plane,
+            &[profile.pieces],
+            ocs_solid::sweep::SweepPath::Polyline3d { points: &points, closed: false },
+            ocs_solid::sweep::SweepOptions { align: false, base_point: Some(points[0]), ..Default::default() },
+        )
+        .ok();
     }
     if taper_angle.abs() <= 1e-12 {
         return swept(entity, path);
@@ -405,12 +167,7 @@ pub fn extruded_along_path(
     };
     let direction =
         Vec3::from(curve.plane.point_at(line.end)) - Vec3::from(curve.plane.point_at(line.start));
-    brep::extrude_tapered(
-        profile.plane,
-        &profile.pieces,
-        direction.to_array(),
-        taper_angle,
-    )
+    ocs_solid::extrude_region(&profile.plane, &[profile.pieces], direction.to_array(), taper_angle, false).ok()
 }
 
 pub fn straight_path_direction(path: &EntityType) -> Option<[f64; 3]> {
@@ -451,15 +208,17 @@ pub fn revolved(
     to: [f64; 3],
     angle: f64,
     start_angle: f64,
-) -> Option<Body> {
+) -> Option<Brep> {
     let axis = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let body = if let Some((plane, profiles)) =
         region_profiles(entity).filter(|(_, profiles)| profiles.len() > 1)
     {
-        brep::revolve_region(plane, &profiles, from, axis, angle)?
+        axis_in_plane(&plane, from, axis).then_some(())?;
+        revolve_region(plane, &profiles, from, axis, angle, true)?
     } else {
         let profile = profile_of(entity)?;
-        brep::revolve(profile.plane, &profile.pieces, from, axis, angle)?
+        axis_in_plane(&profile.plane, from, axis).then_some(())?;
+        ocs_solid::revolve(&profile.plane, &profile.pieces, from, axis, angle, true).ok()?
     };
     turn_revolved_body(body, from, axis, start_angle)
 }
@@ -471,20 +230,51 @@ pub fn revolved_surface(
     to: [f64; 3],
     angle: f64,
     start_angle: f64,
-) -> Option<Body> {
+) -> Option<Brep> {
     let axis = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let body = if let Some((plane, profiles)) =
         region_profiles(entity).filter(|(_, profiles)| profiles.len() > 1)
     {
-        brep::revolve_surface_region(plane, &profiles, from, axis, angle)?
+        revolve_region(plane, &profiles, from, axis, angle, false)?
     } else {
         let (profile, _) = extrusion_profile_of(entity)?;
-        brep::revolve_surface(profile.plane, &profile.pieces, from, axis, angle)?
+        ocs_solid::revolve(&profile.plane, &profile.pieces, from, axis, angle, false).ok()?
     };
     turn_revolved_body(body, from, axis, start_angle)
 }
 
-fn turn_revolved_body(body: Body, pivot: [f64; 3], axis: [f64; 3], angle: f64) -> Option<Body> {
+/// Whether the axis through `origin` along `axis` lies in `plane`: one off it sweeps the
+/// profile into surfaces with no closed form, which are refused rather than approximated.
+fn axis_in_plane(plane: &Plane, origin: [f64; 3], axis: [f64; 3]) -> bool {
+    let (Some(normal), Some(axis)) = (plane.normal(), Vec3::from(axis).normalize()) else {
+        return false;
+    };
+    let size = Vec3::from(origin).length().max(1.0);
+    axis.dot(Vec3::from(normal)).abs() <= 1e-9 && plane.distance_to(origin).is_some_and(|gap| gap.abs() <= 1e-9 * size)
+}
+
+/// A region's outer loop revolved less its revolved holes (`solid`), or each loop's
+/// revolved sheet.
+fn revolve_region(
+    plane: Plane,
+    loops: &[Vec<Curve>],
+    origin: [f64; 3],
+    axis: [f64; 3],
+    angle: f64,
+    solid: bool,
+) -> Option<Brep> {
+    let bodies = loops
+        .iter()
+        .map(|ring| ocs_solid::revolve(&plane, ring, origin, axis, angle, solid).ok())
+        .collect::<Option<Vec<_>>>()?;
+    if solid {
+        ocs_solid::model::subtract_all(bodies.first()?, &bodies[1..]).ok()?
+    } else {
+        ocs_solid::model::sewn(&bodies.iter().collect::<Vec<_>>(), 1e-9).ok()
+    }
+}
+
+fn turn_revolved_body(body: Brep, pivot: [f64; 3], axis: [f64; 3], angle: f64) -> Option<Brep> {
     if !angle.is_finite() {
         return None;
     }
@@ -497,13 +287,13 @@ fn turn_revolved_body(body: Body, pivot: [f64; 3], axis: [f64; 3], angle: f64) -
         vector * cos + axis.cross(vector) * sin + axis * axis.dot(vector) * (1.0 - cos)
     };
     let pivot = Vec3::from(pivot);
-    let placement = brep::Placement {
+    let placement = ocs_solid::model::Placement {
         x_axis: rotate(Vec3::X).to_array(),
         y_axis: rotate(Vec3::Y).to_array(),
         z_axis: rotate(Vec3::Z).to_array(),
         origin: (pivot - rotate(pivot)).to_array(),
     };
-    brep::transform(&body, &placement)
+    ocs_solid::model::placed(&body, &placement).ok()
 }
 
 fn profile_center(profile: &Profile) -> Option<Vec3> {
@@ -562,7 +352,7 @@ pub fn revolve_history(
 }
 
 /// SWEEP as an exact B-rep along straight and circular path pieces.
-pub fn swept(profile: &EntityType, path: &EntityType) -> Option<Body> {
+pub fn swept(profile: &EntityType, path: &EntityType) -> Option<Brep> {
     let profile = profile_of(profile)?;
     let mut path = entity_curve(path)?;
     let pieces = match &path.curve {
@@ -600,11 +390,19 @@ pub fn swept(profile: &EntityType, path: &EntityType) -> Option<Body> {
         / profile.pieces.len() as f64;
     let path_start = Vec3::from(path.plane.point_at(path.curve.point_at(0.0)));
     path.plane.origin = (Vec3::from(path.plane.origin) + profile_center - path_start).to_array();
-    brep::sweep_along(profile.plane, &profile.pieces, path.plane, &pieces)
+    let path = ocs_solid::sweep::SweepPath::Planar { plane: path.plane, curves: &pieces };
+    let start = ocs_solid::sweep::sweep_path_start(path)?;
+    ocs_solid::sweep::sweep_path(
+        profile.plane,
+        &[profile.pieces],
+        path,
+        ocs_solid::sweep::SweepOptions { align: false, base_point: Some(start), ..Default::default() },
+    )
+    .ok()
 }
 
 /// LOFT as an exact B-rep through compatible closed sections.
-pub fn lofted(profiles: &[EntityType]) -> Option<Body> {
+pub fn lofted(profiles: &[EntityType]) -> Option<Brep> {
     if let Some(body) = circular_loft(profiles) {
         return Some(body);
     }
@@ -612,10 +410,14 @@ pub fn lofted(profiles: &[EntityType]) -> Option<Body> {
         .iter()
         .map(|entity| {
             let profile = profile_of(entity)?;
-            Some((profile.plane, profile.pieces))
+            Some(ocs_solid::LoftSection::Profile {
+                plane: profile.plane,
+                wires: vec![profile.pieces],
+                closed: true,
+            })
         })
         .collect::<Option<Vec<_>>>()?;
-    brep::loft(&sections)
+    ocs_solid::loft_sections(&sections, &[], false, false, false).ok()
 }
 
 /// Stores the source sections required to rebuild and edit a loft.
@@ -643,227 +445,6 @@ pub enum PolysolidJustification {
     Left,
     Center,
     Right,
-}
-
-pub fn embedded_path(entity: &EntityType) -> Option<EmbeddedEntity> {
-    match entity {
-        EntityType::Line(value) => Some(EmbeddedEntity::Line(value.clone())),
-        EntityType::Arc(value) => Some(EmbeddedEntity::Arc(value.clone())),
-        EntityType::Circle(value) => Some(EmbeddedEntity::Circle(value.clone())),
-        EntityType::Ellipse(value) => Some(EmbeddedEntity::Ellipse(value.clone())),
-        EntityType::LwPolyline(value) => Some(EmbeddedEntity::LwPolyline(value.clone())),
-        EntityType::Polyline2D(value) => {
-            let mut polyline = LwPolyline::new();
-            polyline.elevation = value.elevation;
-            polyline.normal = value.normal;
-            polyline.is_closed = value.is_closed();
-            polyline.vertices = value
-                .vertices
-                .iter()
-                .map(|vertex| {
-                    let mut converted =
-                        LwVertex::new(Vector2::new(vertex.location.x, vertex.location.y));
-                    converted.bulge = vertex.bulge;
-                    converted
-                })
-                .collect();
-            Some(EmbeddedEntity::LwPolyline(polyline))
-        }
-        EntityType::Spline(value) => Some(EmbeddedEntity::Spline(value.clone())),
-        EntityType::Helix(value) => Some(EmbeddedEntity::Spline(value.spline.clone())),
-        EntityType::Polyline3D(value) if value.vertices.len() >= 2 => {
-            let mut points = value
-                .vertices
-                .iter()
-                .map(|vertex| vertex.position)
-                .collect::<Vec<_>>();
-            if value.is_closed() && points.first() != points.last() {
-                points.push(*points.first()?);
-            }
-            let mut spline = Spline::from_control_points(1, points);
-            spline.flags.linear = true;
-            spline.flags.planar = false;
-            spline.flags.closed = value.is_closed();
-            Some(EmbeddedEntity::Spline(spline))
-        }
-        _ => None,
-    }
-}
-
-/// A region of one boundary loop as the curve the reference records for it
-/// as a profile: a circle (one edge, or arcs of one circle making a whole
-/// turn) or whole ellipse as itself, a loop of lines and arcs as a closed
-/// polyline in its own coordinate system about the region's normal, read
-/// from the region's modeler edges.
-pub fn region_boundary_entity(entity: &EntityType) -> Option<(EmbeddedEntity, [f64; 16])> {
-    let EntityType::Region(region) = entity else {
-        return None;
-    };
-    if !region.acis_data.has_data() {
-        return None;
-    }
-    let (plane, loops, _) = super::presspull_model::profile_geometry(entity)?;
-    let [boundary] = loops.as_slice() else {
-        return None;
-    };
-    let world = |v: [f64; 3]| Vector3::new(v[0], v[1], v[2]);
-    let normal = world(plane.normal()?);
-    let identity = glam::DMat4::IDENTITY.to_cols_array();
-    match boundary.as_slice() {
-        [Curve::Circle(circle)] => {
-            let mut value = document::entities::Circle::new();
-            value.center = world(plane.point_at(circle.centre));
-            value.radius = circle.radius;
-            value.normal = normal;
-            return Some((EmbeddedEntity::Circle(value), identity));
-        }
-        [Curve::Arc(first), rest @ ..]
-            if rest.iter().all(|piece| matches!(piece, Curve::Arc(arc)
-                if (arc.centre[0] - first.centre[0]).hypot(arc.centre[1] - first.centre[1]) <= 1e-9 * (1.0 + first.radius)
-                    && (arc.radius - first.radius).abs() <= 1e-9 * (1.0 + first.radius)))
-                && (boundary.iter().map(|piece| match piece { Curve::Arc(arc) => arc.sweep(), _ => 0.0 }).sum::<f64>()
-                    - std::f64::consts::TAU).abs() <= 1e-9 =>
-        {
-            let mut value = document::entities::Circle::new();
-            value.center = world(plane.point_at(first.centre));
-            value.radius = first.radius;
-            value.normal = normal;
-            return Some((EmbeddedEntity::Circle(value), identity));
-        }
-        [Curve::Ellipse(arc)] if (arc.sweep() - std::f64::consts::TAU).abs() <= 1e-9 => {
-            let ellipse = arc.ellipse;
-            let centre = Vec3::from(plane.point_at(ellipse.centre));
-            let tip = Vec3::from(plane.point_at([
-                ellipse.centre[0] + ellipse.major_axis[0] * ellipse.major_radius,
-                ellipse.centre[1] + ellipse.major_axis[1] * ellipse.major_radius,
-            ]));
-            let mut value = document::entities::Ellipse::new();
-            value.center = world(centre.to_array());
-            value.major_axis = world((tip - centre).to_array());
-            value.minor_axis_ratio = ellipse.minor_radius / ellipse.major_radius;
-            value.start_parameter = arc.start_parameter;
-            value.end_parameter = arc.start_parameter + std::f64::consts::TAU;
-            value.normal = normal;
-            return Some((EmbeddedEntity::Ellipse(value), identity));
-        }
-        _ => {}
-    }
-    // Walk the loop head to tail; an arc run against its direction turns
-    // clockwise (negative bulge).
-    let close = |a: [f64; 2], b: [f64; 2]| {
-        (a[0] - b[0]).hypot(a[1] - b[1]) <= 1e-9 * (1.0 + a[0].abs().max(a[1].abs()))
-    };
-    let ends = |piece: &Curve| match piece {
-        Curve::Line(line) => Some((line.start, line.end, 0.0)),
-        Curve::Arc(arc) => {
-            let at = |angle: f64| {
-                [
-                    arc.centre[0] + arc.radius * angle.cos(),
-                    arc.centre[1] + arc.radius * angle.sin(),
-                ]
-            };
-            Some((
-                at(arc.start_angle),
-                at(arc.end_angle),
-                (arc.sweep() / 4.0).tan(),
-            ))
-        }
-        _ => None,
-    };
-    let (first_start, first_end, _) = ends(boundary.first()?)?;
-    let second = boundary.get(1).and_then(ends);
-    let mut at = if second
-        .is_some_and(|(start, end, _)| close(first_start, start) || close(first_start, end))
-    {
-        first_end
-    } else {
-        first_start
-    };
-    // The polyline in its object coordinates: the arbitrary axes of the normal.
-    let axis_normal = glam::DVec3::new(normal.x, normal.y, normal.z);
-    let axis_x = super::sweep_command_model::arbitrary_x(axis_normal);
-    let axis_y = axis_normal.cross(axis_x);
-    let mut polyline = LwPolyline::new();
-    polyline.normal = normal;
-    polyline.elevation = glam::DVec3::from_array(plane.origin).dot(axis_normal);
-    for piece in boundary {
-        let (start, end, bulge) = ends(piece)?;
-        let (from, to, bulge) = if close(start, at) {
-            (start, end, bulge)
-        } else if close(end, at) {
-            (end, start, -bulge)
-        } else {
-            return None;
-        };
-        let point = glam::DVec3::from_array(plane.point_at(from));
-        let mut vertex = LwVertex::new(Vector2::new(point.dot(axis_x), point.dot(axis_y)));
-        vertex.bulge = bulge;
-        polyline.vertices.push(vertex);
-        at = to;
-    }
-    polyline.is_closed = true;
-    Some((EmbeddedEntity::LwPolyline(polyline), identity))
-}
-
-fn embedded_planar_entity(entity: &EntityType) -> Option<(EmbeddedEntity, [f64; 16])> {
-    if region_with_holes(entity) {
-        return None;
-    }
-    if let Some(found) = region_boundary_entity(entity) {
-        return Some(found);
-    }
-    if !matches!(entity, EntityType::Polyline3D(_)) {
-        if let Some(embedded) = embedded_path(entity) {
-            return Some((embedded, glam::DMat4::IDENTITY.to_cols_array()));
-        }
-    }
-    let (profile, closed) = extrusion_profile_of(entity)?;
-    let mut polyline = LwPolyline::new();
-    for piece in &profile.pieces {
-        let Curve::Line(line) = piece else {
-            return None;
-        };
-        polyline
-            .vertices
-            .push(LwVertex::new(Vector2::new(line.start[0], line.start[1])));
-    }
-    if !closed {
-        let Curve::Line(last) = profile.pieces.last()? else {
-            return None;
-        };
-        polyline
-            .vertices
-            .push(LwVertex::new(Vector2::new(last.end[0], last.end[1])));
-    }
-    polyline.is_closed = closed;
-    let normal = profile.plane.normal()?;
-    let transform = glam::DMat4::from_cols(
-        glam::DVec4::new(
-            profile.plane.x_axis[0],
-            profile.plane.x_axis[1],
-            profile.plane.x_axis[2],
-            0.0,
-        ),
-        glam::DVec4::new(
-            profile.plane.y_axis[0],
-            profile.plane.y_axis[1],
-            profile.plane.y_axis[2],
-            0.0,
-        ),
-        glam::DVec4::new(normal[0], normal[1], normal[2], 0.0),
-        glam::DVec4::new(
-            profile.plane.origin[0],
-            profile.plane.origin[1],
-            profile.plane.origin[2],
-            1.0,
-        ),
-    )
-    .to_cols_array();
-    Some((EmbeddedEntity::LwPolyline(polyline), transform))
-}
-
-pub fn embedded_revolve_profile(entity: &EntityType) -> Option<(EmbeddedEntity, [f64; 16])> {
-    embedded_planar_entity(entity)
 }
 
 /// Extrusion records set group 295 (see `extrusion_history`): their embedded
@@ -962,7 +543,7 @@ pub fn polysolid(
     width: f64,
     height: f64,
     justification: PolysolidJustification,
-) -> Option<(Body, SolidHistoryOperation)> {
+) -> Option<(Brep, SolidHistoryOperation)> {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height.abs() <= 1e-12 {
         return None;
     }
@@ -1016,11 +597,11 @@ pub fn polysolid(
         reference_point: Vector3::new(start.x, start.y, start.z),
         ..SolidHistorySweep::default()
     });
-    let body = ocs_acis::rebuild_body(&operation).ok()?;
+    let body = ocs_solid::rebuild_body(&operation).ok()?;
     Some((body, operation))
 }
 
-fn circular_loft(profiles: &[EntityType]) -> Option<Body> {
+fn circular_loft(profiles: &[EntityType]) -> Option<Brep> {
     if profiles.len() < 2 {
         return None;
     }
@@ -1084,13 +665,107 @@ fn circular_loft(profiles: &[EntityType]) -> Option<Body> {
             })
         })
         .collect::<Vec<_>>();
-    brep::revolve(
-        profile_plane,
+    ocs_solid::revolve(
+        &profile_plane,
         &profile,
         first.0.to_array(),
         direction.to_array(),
         std::f64::consts::TAU,
+        true,
     )
+    .ok()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtrudeMode {
+    Solid,
+    Surface,
+}
+
+/// Construction options shared by SWEEP creation and its live preview.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SweepOptions {
+    pub align: bool,
+    pub bank: bool,
+    pub base_point: Option<glam::DVec3>,
+    pub scale: f64,
+    /// Total twist along the path, in radians.
+    pub twist_angle: f64,
+    /// Where the path was picked: an open path is swept from its end nearest
+    /// this point (seen from above), as the reference does.
+    pub path_pick: Option<glam::DVec3>,
+}
+
+impl Default for SweepOptions {
+    fn default() -> Self {
+        Self {
+            align: true,
+            bank: false,
+            base_point: None,
+            scale: 1.0,
+            twist_angle: 0.0,
+            path_pick: None,
+        }
+    }
+}
+
+pub fn empty_extruded_surface(direction: DVec3, taper_angle: f64) -> EntityType {
+    use document::entities::{Surface, SurfaceData, SurfaceKind};
+    use document::types::Vector3;
+
+    let mut surface = Surface::new(SurfaceKind::Extruded);
+    surface.u_isolines = 6;
+    surface.v_isolines = 6;
+    if let SurfaceData::Extruded {
+        options,
+        sweep_vector,
+        ..
+    } = &mut surface.surface_data
+    {
+        options.draft_angle = taper_angle;
+        options.is_solid = false;
+        *sweep_vector = Vector3::new(direction.x, direction.y, direction.z);
+    }
+    EntityType::Surface(Box::new(surface))
+}
+
+pub fn empty_revolved_surface(
+    profile: &EntityType,
+    axis_start: DVec3,
+    axis_end: DVec3,
+    angle: f64,
+    start_angle: f64,
+) -> EntityType {
+    use document::entities::{Surface, SurfaceData, SurfaceKind};
+    use document::types::Vector3;
+
+    let mut surface = Surface::new(SurfaceKind::Revolved);
+    let axis = (axis_end - axis_start).normalize_or(DVec3::Z);
+    surface.point_of_reference = Vector3::new(axis_start.x, axis_start.y, axis_start.z);
+    if let SurfaceData::Revolved {
+        revolve_entity,
+        axis_point,
+        axis_vector,
+        revolve_angle,
+        start_angle: stored_start,
+        entity_transform,
+        solid,
+        ..
+    } = &mut surface.surface_data
+    {
+        if let Some((embedded, transform)) =
+            embedded_revolve_profile(profile)
+        {
+            *revolve_entity = Some(embedded);
+            *entity_transform = transform;
+        }
+        *axis_point = Vector3::new(axis_start.x, axis_start.y, axis_start.z);
+        *axis_vector = Vector3::new(axis.x, axis.y, axis.z);
+        *revolve_angle = angle;
+        *stored_start = start_angle;
+        *solid = false;
+    }
+    EntityType::Surface(Box::new(surface))
 }
 
 #[cfg(test)]
@@ -1108,7 +783,7 @@ mod tests {
         EntityType::LwPolyline(polyline)
     }
 
-    fn volume(body: &Body) -> f64 {
+    fn volume(body: &Brep) -> f64 {
         crate::scene::model::solid_model::volume(body)
     }
 

@@ -122,6 +122,7 @@ fn block_edits_preserve_cache_coordinates_and_arena_partition() {
 
     let line = WireModel {
         render_instance: None,
+        aabb: [10.0, 0.0, 11.0, 0.0],
         ..first.clone()
     };
     let changed = [second];
@@ -142,7 +143,8 @@ fn block_edits_preserve_cache_coordinates_and_arena_partition() {
             &[(Handle::new(2), crate::scene::ChangeKind::Added)],
             &runs,
             true,
-            &depth
+            &depth,
+            &mut None,
         ));
         assert_eq!(
             arena
@@ -153,6 +155,104 @@ fn block_edits_preserve_cache_coordinates_and_arena_partition() {
             1,
             "the block must not also enter the regular arena"
         );
+
+        let projection = glam::camera::rh::proj::directx::orthographic(-50.0, 50.0, -50.0, 50.0, 0.1, 1000.0);
+        let eye = glam::DVec3::new(0.0, 0.0, 100.0);
+        let view = wire_arena::WireCullView::new(projection, eye, 800, 800);
+        assert_eq!(arena.wire_gpus_visible(projection, eye, 800, 800).len(), 1);
+        for (x, reuse_expected, visible) in [
+            (12.0, true, true),
+            (1000.0, false, false),
+            (1001.0, true, false),
+            (10.0, false, true),
+        ] {
+            let moved = WireModel {
+                aabb: [x, 0.0, x + 1.0, 0.0],
+                geom: std::sync::Arc::new(crate::scene::WireGeom {
+                    points: vec![[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0]],
+                    ..crate::scene::WireGeom::default()
+                }),
+                ..line.clone()
+            };
+            let runs = rustc_hash::FxHashMap::from_iter([(Handle::new(1), vec![&moved])]);
+            let mut reuse = Some(view);
+            assert!(arena.patch(
+                &queue,
+                &[(Handle::new(1), crate::scene::ChangeKind::Modified)],
+                &runs,
+                true,
+                &depth,
+                &mut reuse,
+            ));
+            assert_eq!(reuse.is_some(), reuse_expected);
+            assert_eq!(
+                arena.wire_gpus_visible(projection, eye, 800, 800).len(),
+                usize::from(visible),
+            );
+        }
+    }
+    queue.submit([]);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(
+        block_on(validation.pop()).is_none(),
+        "GPU validation failed"
+    );
+}
+
+/// Slabs rewritten side by side reach the arena as one write. A patch left
+/// with a write per object costs more than building the arena again, and says
+/// so instead of making them.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn a_wire_patch_of_many_scattered_objects_asks_for_the_rebuild() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        .expect("GPU adapter");
+    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits: adapter.limits(),
+        ..Default::default()
+    }))
+    .expect("GPU device");
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let pipeline = Pipeline::new(&device, &queue, wgpu::TextureFormat::Bgra8UnormSrgb);
+
+    const LINES: u64 = 4096;
+    let lines_at = |shift: f32| -> Vec<WireModel> {
+        (1..=LINES)
+            .map(|handle| {
+                let y = handle as f32 + shift;
+                WireModel::solid(
+                    handle.to_string(),
+                    vec![[0.0, y, 0.0], [1.0, y, 0.0]],
+                    [1.0; 4],
+                    false,
+                )
+            })
+            .collect()
+    };
+    let (drawn, moved) = (lines_at(0.0), lines_at(0.5));
+    let drawn: Vec<&WireModel> = drawn.iter().collect();
+    let depth = rustc_hash::FxHashMap::default();
+    for layout in [pipeline.wire_const_bgl.as_ref(), None] {
+        // Move every `step`-th line of a freshly built arena.
+        let patch = |step: usize| {
+            let mut arena = wire_arena::PersistentWireArena::build(
+                &device, &queue, &drawn, &depth, layout, false,
+            )
+            .unwrap();
+            let changes: Vec<_> = (1..=LINES)
+                .step_by(step)
+                .map(|handle| (Handle::new(handle), crate::scene::ChangeKind::Modified))
+                .collect();
+            let runs = changes
+                .iter()
+                .map(|(handle, _)| (*handle, vec![&moved[handle.value() as usize - 1]]))
+                .collect();
+            arena.patch(&queue, &changes, &runs, true, &depth, &mut None)
+        };
+        assert!(patch(1), "every slab, side by side, is one write");
+        assert!(patch(64), "64 writes are not worth a rebuild");
+        assert!(!patch(2), "2,048 writes cost more than these 4,096 lines");
     }
     queue.submit([]);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
@@ -350,6 +450,126 @@ fn bounded_gpu_uploads_preserve_geometry_and_instancing() {
     );
 }
 
+/// Placements of one solid are drawn as instances of its geometry. They take
+/// its display LODs too: all at the level the largest of them needs.
+#[test]
+#[ignore = "requires a GPU adapter"]
+fn instances_of_a_solid_draw_its_coarser_levels_when_they_are_small() {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        .expect("GPU adapter");
+    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        required_limits: adapter.limits(),
+        ..Default::default()
+    }))
+    .expect("GPU device");
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut pipeline = Pipeline::new(&device, &queue, wgpu::TextureFormat::Bgra8UnormSrgb);
+
+    // A sphere of radius 10, placed 400 times on a 20 x 20 grid 30 apart.
+    let body = ocs_solid::model::make_sphere([0.0; 3], 10.0).unwrap();
+    let mesh = crate::scene::model::solid_model::tessellate(
+        &body,
+        crate::scene::model::solid_model::DisplayTolerance::new(0.05),
+    )
+    .unwrap();
+    let mut solid = MeshLodSet::from_single(MeshModel {
+        name: "7".to_owned(),
+        verts: mesh
+            .positions
+            .iter()
+            .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
+            .collect(),
+        verts_low: Vec::new(),
+        normals: mesh
+            .normals
+            .iter()
+            .map(|n| [n[0] as f32, n[1] as f32, n[2] as f32])
+            .collect(),
+        indices: mesh
+            .triangles
+            .iter()
+            .flat_map(|t| t.map(|i| i as u32))
+            .collect(),
+        triangle_material_handles: Vec::new(),
+        triangle_colors: Vec::new(),
+        color: [1.0; 4],
+        selected: false,
+    });
+    solid.build_display_lods();
+    let levels = [1, 2].map(|level| solid.display_lod(level).expect("a level").indices.len());
+    let full = solid.lods[0].indices.len();
+    assert!(
+        levels[1] < levels[0] && levels[0] < full,
+        "{levels:?} of {full}"
+    );
+    solid.prepare_instance_source(Handle::new(7));
+    let placements: Vec<MeshLodSet> = (0..400u32)
+        .map(|index| {
+            let (x, y) = (30.0 * (index % 20) as f32, 30.0 * (index / 20) as f32);
+            let mut placed = solid.clone();
+            placed.lods.clear();
+            placed.display_lods = Default::default();
+            placed.instance_transform = Some(Transform::from_translation(
+                document::types::Vector3::new(x as f64, y as f64, 0.0),
+            ));
+            placed.instance_handle = Some(Handle::new(1000 + index as u64));
+            placed.world_aabb = [x - 10.0, y - 10.0, x + 10.0, y + 10.0];
+            placed.z_aabb = [-10.0, 10.0];
+            placed
+        })
+        .collect();
+
+    let (chunks, total) = mesh_gpu::build_mesh_batch(&device, &queue, &placements);
+    assert_eq!(total, (full / 3 * 400) as u64);
+    assert_eq!(chunks.len(), 1, "one chunk of 400 instances");
+    let chunk = &chunks[0];
+    assert_eq!(chunk.instance_count, 400);
+    assert_eq!(chunk.index_count as usize, full);
+    assert_eq!(chunk.lod_index_buffers.len(), 2, "both coarser levels");
+    assert_eq!(
+        chunk.lod_entries.len(),
+        1,
+        "one entry for all the triangles"
+    );
+    assert_eq!(
+        chunk.lod_entries[0].ranges,
+        [
+            (0, full as u32),
+            (0, levels[0] as u32),
+            (0, levels[1] as u32)
+        ]
+    );
+
+    // An orthographic view straight down, at `scale` pixels to the unit: a
+    // sphere measures about 28 units across its box, whichever one it is.
+    pipeline.gpu_mesh_batch = std::sync::Arc::new(chunks);
+    let mut drawn_at = |scale: f32| {
+        let half = 500.0 / scale;
+        pipeline.mesh_lod_view = Some((
+            glam::camera::rh::proj::directx::orthographic(-half, half, -half, half, -10_000.0, 10_000.0),
+            glam::DVec3::new(285.0, 285.0, 0.0),
+            [1000.0, 1000.0],
+        ));
+        pipeline.select_mesh_lods();
+        pipeline.mesh_lod_draws.get(&0).cloned()
+    };
+    assert_eq!(drawn_at(0.5), Some(vec![(2, 0, levels[1] as u32)]), "14 px");
+    assert_eq!(
+        drawn_at(4.0),
+        Some(vec![(1, 0, levels[0] as u32)]),
+        "113 px"
+    );
+    assert_eq!(drawn_at(20.0), Some(vec![(0, 0, full as u32)]), "566 px");
+
+    queue.submit([]);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(
+        block_on(validation.pop()).is_none(),
+        "GPU validation failed"
+    );
+}
+
 /// The shadow map is 16 MiB and every slot used to hold one whether or not its
 /// visual style enabled shadows. Now it is allocated on the transition, which
 /// means the frame bind group is rebuilt while the device is watching — the one
@@ -492,7 +712,7 @@ fn late_device_errors_invalidate_uploaded_content_and_targets() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn test_selected_circle_arc_ellipse_highlight_overlay() {
+fn selected_circle_arc_ellipse_highlight_overlay() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("GPU adapter");
@@ -617,7 +837,7 @@ fn test_selected_circle_arc_ellipse_highlight_overlay() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn test_thick_and_tapered_arc_gpu_rendering() {
+fn thick_and_tapered_arc_gpu_rendering() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("GPU adapter");
@@ -720,7 +940,7 @@ fn test_thick_and_tapered_arc_gpu_rendering() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn test_tilted_3d_donut_and_thick_arc_gpu_rendering() {
+fn tilted_3d_donut_and_thick_arc_gpu_rendering() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("GPU adapter");
@@ -840,7 +1060,7 @@ fn test_tilted_3d_donut_and_thick_arc_gpu_rendering() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn test_selected_ellipse_overlay() {
+fn selected_ellipse_overlay() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("GPU adapter");
@@ -968,7 +1188,7 @@ fn test_selected_ellipse_overlay() {
 
 #[test]
 #[ignore = "requires a GPU adapter"]
-fn test_pline_arc_switch_preview_and_render() {
+fn pline_arc_switch_preview_and_render() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("GPU adapter");
@@ -1143,6 +1363,9 @@ fn split_highlight_reuses_selection_when_hover_changes() {
             SPLIT_TINT,
             1,
             1,
+            false,
+            true,
+            (hovered, 0),
         )
     };
     upload(&mut p, 2);
@@ -1174,6 +1397,9 @@ fn split_highlight_rebuilds_when_selection_changes() {
             SPLIT_TINT,
             1,
             1,
+            true,
+            true,
+            (0, 0),
         );
     }
     let cache = p.selected_highlight_gpu_cache.as_ref().unwrap();
@@ -1201,6 +1427,9 @@ fn split_highlight_rebuilds_when_depth_changes() {
             SPLIT_TINT,
             1,
             generation,
+            true,
+            false,
+            (0, 0),
         );
     }
     let cache = p.selected_highlight_gpu_cache.as_ref().unwrap();

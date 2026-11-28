@@ -7,6 +7,7 @@ use document::objects::{
 };
 use document::xdata::{ExtendedDataRecord, XDataValue};
 use document::{Document, EntityType, Handle};
+pub(crate) use crate::entities::dictionary_owners::{definition_dictionary, DictionaryOwners};
 
 pub(super) const MAJOR: i32 = 33;
 pub(super) const MINOR: i32 = 329;
@@ -21,77 +22,6 @@ pub(super) struct Slots {
     pub node: i32,
     pub eval: i32,
     pub edge: i32,
-}
-
-type PublishedOwners = Vec<(usize, usize, std::sync::Arc<rustc_hash::FxHashSet<Handle>>)>;
-
-/// Documents whose dictionary owners are published: (address, guards, owners).
-static PUBLISHED: std::sync::RwLock<PublishedOwners> = std::sync::RwLock::new(Vec::new());
-
-/// The owners of every dictionary in a document, published for as long as
-/// this guard borrows it, so nothing can change them meanwhile.
-///
-/// Resolving a block's extension dictionary scans every object when the block
-/// has none (most blocks), and every INSERT placement asks for its block's
-/// base point: a drawing with half a million entities spent minutes there
-/// (#2023). Batch walks publish the owners once; [`definition_dictionary`]
-/// then answers "none" for an unowned block straight away, on any thread.
-pub(crate) struct DictionaryOwners<'a> {
-    address: usize,
-    _document: std::marker::PhantomData<&'a Document>,
-}
-
-impl<'a> DictionaryOwners<'a> {
-    pub(crate) fn publish(document: &'a Document) -> Self {
-        let address = document as *const Document as usize;
-        let mut published = PUBLISHED.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = published.iter_mut().find(|entry| entry.0 == address) {
-            entry.1 += 1;
-        } else {
-            let owners = document
-                .objects
-                .values()
-                .filter_map(|object| match object {
-                    ObjectType::Dictionary(dictionary) => Some(dictionary.owner),
-                    _ => None,
-                })
-                .collect();
-            published.push((address, 1, std::sync::Arc::new(owners)));
-        }
-        Self {
-            address,
-            _document: std::marker::PhantomData,
-        }
-    }
-}
-
-impl Drop for DictionaryOwners<'_> {
-    fn drop(&mut self) {
-        let mut published = PUBLISHED.write().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = published.iter().position(|entry| entry.0 == self.address) {
-            published[at].1 -= 1;
-            if published[at].1 == 0 {
-                published.swap_remove(at);
-            }
-        }
-    }
-}
-
-/// A block definition's extension dictionary. Skips the whole-document scan
-/// [`Document::extension_dictionary_handle`] falls back to when the
-/// document's dictionary owners are published and none is `definition`.
-pub(crate) fn definition_dictionary(document: &Document, definition: Handle) -> Option<Handle> {
-    let address = document as *const Document as usize;
-    let unowned = PUBLISHED
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .find(|entry| entry.0 == address)
-        .is_some_and(|entry| !entry.2.contains(&definition));
-    if unowned {
-        return None;
-    }
-    document.extension_dictionary_handle(definition)
 }
 
 /// The definition's graph as a list needs it: the authoring object its own
@@ -150,14 +80,16 @@ pub(super) fn graph(
         return Err("The block authoring graph has an invalid owner.");
     }
     let nodes: rustc_hash::FxHashSet<_> = graph.nodes.iter().map(|node| node.id).collect();
-    let edges: rustc_hash::FxHashSet<_> = graph.edges.iter().map(|edge| edge.id).collect();
+    // An erased edge keeps its slot with id -1; it links nothing.
+    let live = || graph.edges.iter().filter(|edge| edge.id != -1);
+    let edges: rustc_hash::FxHashSet<_> = live().map(|edge| edge.id).collect();
     if nodes.len() != graph.nodes.len()
-        || edges.len() != graph.edges.len()
+        || edges.len() != live().count()
         || graph
             .nodes
             .iter()
             .any(|node| node.id < 0 || document.objects.get(&node.expression).is_none())
-        || graph.edges.iter().any(|edge| {
+        || live().any(|edge| {
             edge.id < 0
                 || !nodes.contains(&edge.source_node)
                 || !nodes.contains(&edge.destination_node)

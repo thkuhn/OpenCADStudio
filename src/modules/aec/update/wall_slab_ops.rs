@@ -85,6 +85,7 @@ impl OpenCADStudio {
                 if let Some(op_h) = op_h {
                     if let Some(ent) = self.tabs[tab].scene.document.get_entity(op_h) {
                         if let Some(mut opening) = crate::modules::aec::engine::opening_xdata::opening_from_entity(ent, op_h) {
+                            self.push_undo_snapshot(tab, "OPENING");
                             opening.flip_hinge();
                             let rec = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
                             crate::modules::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.document, op_h, rec);
@@ -111,6 +112,7 @@ impl OpenCADStudio {
                 if let Some(op_h) = op_h {
                     if let Some(ent) = self.tabs[tab].scene.document.get_entity(op_h) {
                         if let Some(mut opening) = crate::modules::aec::engine::opening_xdata::opening_from_entity(ent, op_h) {
+                            self.push_undo_snapshot(tab, "OPENING");
                             opening.flip_swing();
                             let rec = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
                             crate::modules::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.document, op_h, rec);
@@ -137,6 +139,7 @@ impl OpenCADStudio {
                 if let Some(op_h) = op_h {
                     if let Some(ent) = self.tabs[tab].scene.document.get_entity(op_h) {
                         if let Some(mut opening) = crate::modules::aec::engine::opening_xdata::opening_from_entity(ent, op_h) {
+                            self.push_undo_snapshot(tab, "OPENING");
                             opening.style_id = if style_id.is_empty() { None } else { Some(style_id) };
                             let rec = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
                             crate::modules::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.document, op_h, rec);
@@ -163,6 +166,7 @@ impl OpenCADStudio {
                 if let Some(op_h) = op_h {
                     if let Some(ent) = self.tabs[tab].scene.document.get_entity(op_h) {
                         if let Some(mut opening) = crate::modules::aec::engine::opening_xdata::opening_from_entity(ent, op_h) {
+                            self.push_undo_snapshot(tab, "OPENING");
                             opening.sill_height = sill_val;
                             let rec = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
                             crate::modules::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.document, op_h, rec);
@@ -268,6 +272,7 @@ impl OpenCADStudio {
                 if let Some(wall_h) = wall_h {
                     if let Some(ent) = self.tabs[tab].scene.document.get_entity(wall_h) {
                         if let Some(mut wall) = crate::modules::aec::engine::xdata::wall_from_entity(ent) {
+                            self.push_undo_snapshot(tab, "OPENING");
                             let old_z = wall.base_origin[2];
                             let delta_z = elevation - old_z;
                             wall.base_origin[2] = elevation;
@@ -325,6 +330,7 @@ impl OpenCADStudio {
                 if let Some(wall_h) = wall_h {
                     if let Some(ent) = self.tabs[tab].scene.document.get_entity(wall_h) {
                         if let Some(mut wall) = crate::modules::aec::engine::xdata::wall_from_entity(ent) {
+                            self.push_undo_snapshot(tab, "OPENING");
                             wall.style_id = style_id;
                             let mut rec = acadrust::xdata::ExtendedDataRecord::new(crate::modules::aec::engine::xdata::AEC_APPID);
                             rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
@@ -438,6 +444,7 @@ impl OpenCADStudio {
                 if let Some(slab_h) = slab_h {
                     if let Some(ent) = self.tabs[tab].scene.document.get_entity(slab_h) {
                         if let Some(mut slab) = crate::modules::aec::engine::slab_xdata::slab_from_entity(ent) {
+                            self.push_undo_snapshot(tab, "OPENING");
                             let delta_z = elevation - slab.base_origin[2];
                             slab.base_origin[2] = elevation;
                             slab.top_origin[2] += delta_z;
@@ -471,6 +478,7 @@ impl OpenCADStudio {
                 if let Some(slab_h) = slab_h {
                     if let Some(ent) = self.tabs[tab].scene.document.get_entity(slab_h) {
                         if let Some(mut slab) = crate::modules::aec::engine::slab_xdata::slab_from_entity(ent) {
+                            self.push_undo_snapshot(tab, "OPENING");
                             slab.style_id = style_id;
                             crate::modules::aec::engine::slab_xdata::write_slab_record(&mut self.tabs[tab].scene.document, slab_h, &slab);
                             let _ = self.regenerate_slab_respecting_active_display_config(tab, slab_h);

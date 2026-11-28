@@ -404,7 +404,7 @@ pub fn piece_z_base_top_at_xy(
 /// Constructs a 3D solid for a wall layer piece with sloped or horizontal base and top.
 ///
 /// Computes per-vertex `(z_base, z_top)` heights across the layer footprint polygon and builds
-/// a closed 2-manifold B-Rep via `cadkernel::brep::make::faceted_solid`.
+/// a closed 2-manifold B-Rep via `ocs_solid::model::faceted_solid`.
 pub fn build_sloped_layer_solid_3d(
     footprint: &[(f64, f64)],
     footprint_bulges: &[f64],
@@ -412,7 +412,7 @@ pub fn build_sloped_layer_solid_3d(
     layer: Option<&WallLayer>,
     _fallback_base_z: f64,
     _fallback_height: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     let n = footprint.len();
     if n < 3 {
         return None;
@@ -478,7 +478,7 @@ pub fn build_sloped_layer_solid_3d(
         faces.push(vec![i, next, next + m, i + m]);
     }
 
-    cadkernel::brep::make::faceted_solid(&vertices, &faces)
+    ocs_solid::model::faceted_solid(&vertices, &faces)
 }
 
 pub fn filter_facet_partition_edges(

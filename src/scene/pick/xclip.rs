@@ -14,7 +14,7 @@ use document::entities::Insert;
 use document::objects::{ObjectType, SpatialFilter};
 use document::types::{Handle, Transform, Vector3};
 use document::Document;
-use kernel::geom2d::{contains, Curve, Line, Tolerance};
+use ocs_geom::geom2d::{contains, Curve, Line, Tolerance};
 
 use crate::scene::model::wire_model::{
     decode_pattern_station_map, encode_pattern_stations, pattern_station_values, WireModel,
@@ -491,7 +491,7 @@ pub fn clip_wires(wires: &mut Vec<WireModel>, poly: &[[f64; 2]]) {
                     if !hi[0].is_finite() || !hi[1].is_finite() {
                         return NAN3;
                     }
-                    let lo = w.points_low.get(i).copied().unwrap_or([0.0; 3]);
+                    let lo = w.points_low.get(i).unwrap_or([0.0; 3]);
                     let a = abs(hi, lo);
                     [(a[0] - rx) as f32, (a[1] - ry) as f32, a[2] as f32]
                 })
@@ -523,7 +523,7 @@ pub fn clip_wires(wires: &mut Vec<WireModel>, poly: &[[f64; 2]]) {
                 lo.push([lx, ly, lz]);
             }
             w.points = hi;
-            w.points_low = lo;
+            w.points_low = lo.into();
             w.dash_closure = Default::default();
             if let Some(source_length) = source_length {
                 w.pattern_stations = encode_pattern_stations(
@@ -661,16 +661,12 @@ pub fn frame_wire(
         geom: std::sync::Arc::new(crate::scene::WireGeom {
             taper_widths: Vec::new(),
             pattern_stations: Vec::new(),
-            pick_tris: Vec::new(),
-            pick_tris_low: Vec::new(),
             text_verts: Vec::new(),
             points: hi,
-            points_low: lo,
+            points_low: lo.into(),
             snap_pts: vec![],
             tangent_geoms: vec![],
             key_vertices: vec![],
-            fill_tris: vec![],
-            fill_tris_low: Vec::new(),
             ..crate::scene::WireGeom::default()
         }),
         ..Default::default()
@@ -701,8 +697,7 @@ pub fn clip_hatch_boundary(
         .iter()
         .map(|p| [(p[0] - world_origin[0]) as f32, (p[1] - world_origin[1]) as f32])
         .collect();
-    let pieces = convex_pieces(&local);
-    let mut out: Vec<[f32; 2]> = Vec::new();
+    let mut loops: Vec<&[[f32; 2]]> = Vec::new();
     let mut i = 0;
     while i < boundary.len() {
         if !boundary[i][0].is_finite() || !boundary[i][1].is_finite() {
@@ -713,10 +708,14 @@ pub fn clip_hatch_boundary(
         while i < boundary.len() && boundary[i][0].is_finite() && boundary[i][1].is_finite() {
             i += 1;
         }
-        // A concave clip is cut into convex pieces with disjoint interiors, so
-        // the even-odd count of every point still comes from one piece.
-        for piece in &pieces {
-            let clipped = clip_polygon_2d(&boundary[start..i], piece);
+        if i - start >= 3 {
+            loops.push(&boundary[start..i]);
+        }
+    }
+    let mut out: Vec<[f32; 2]> = Vec::new();
+    if is_convex_2d(&local) {
+        for ring in loops {
+            let clipped = clip_polygon_2d(ring, &local);
             if clipped.len() >= 3 {
                 if !out.is_empty() {
                     out.push([f32::NAN, f32::NAN]);
@@ -724,8 +723,33 @@ pub fn clip_hatch_boundary(
                 out.extend(clipped);
             }
         }
+    } else {
+        for clipped in ocs_geom::geom2d::intersect_rings_even_odd_f32(&loops, &local) {
+            if !out.is_empty() {
+                out.push([f32::NAN, f32::NAN]);
+            }
+            out.extend(clipped);
+        }
     }
     out
+}
+
+fn is_convex_2d(poly: &[[f32; 2]]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let area2: f32 = (0..n)
+        .map(|i| {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    let sign = if area2 >= 0.0 { 1.0 } else { -1.0 };
+    (0..n).all(|i| sign * cross(poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]) >= 0.0)
 }
 
 /// Split a closed ring into convex pieces with disjoint interiors: the ring

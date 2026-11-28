@@ -58,9 +58,26 @@ pub struct SelectionGesture {
     pub poly_active: bool,
     pub poly_points: Vec<Point>,
     pub poly_crossing: bool,
+    pub poly_fence: bool,
 }
 
 impl SelectionGesture {
+    pub fn lasso_path(&self, cursor: Point) -> Vec<Point> {
+        let mut points = self.poly_points.clone();
+        if points.last() != Some(&cursor) {
+            points.push(cursor);
+        }
+        points
+    }
+
+    pub fn cycle_lasso(&mut self) {
+        (self.poly_crossing, self.poly_fence) = match (self.poly_crossing, self.poly_fence) {
+            (_, true) => (true, false),
+            (true, false) => (false, false),
+            (false, false) => (false, true),
+        };
+    }
+
     /// End the in-progress box/lasso gesture (left-button release path).
     pub fn clear_left(&mut self) {
         self.box_anchor = None;
@@ -71,6 +88,7 @@ impl SelectionGesture {
         self.poly_active = false;
         self.poly_points.clear();
         self.poly_crossing = false;
+        self.poly_fence = false;
     }
 }
 
@@ -86,6 +104,7 @@ pub struct SelectionInput {
     pub left_press_pos: Option<Point>,
     pub left_press_time: Option<Instant>,
     pub left_dragging: bool,
+    pub area_drag_blocked: bool,
     pub right_down: bool,
     pub right_press_pos: Option<Point>,
     pub right_press_time: Option<Instant>,
@@ -116,6 +135,7 @@ impl SelectionInput {
         self.left_press_pos = None;
         self.left_press_time = None;
         self.left_dragging = false;
+        self.area_drag_blocked = false;
     }
 }
 
@@ -133,7 +153,7 @@ pub struct SelectionMenu {
     /// `Option` mirrors `open_at`'s discipline: the transient popup state
     /// belongs to the selection boundary, and [`SelectionMenu::open`] /
     /// [`SelectionMenu::close`] reset it exactly like the context-menu state.
-    pub quad: Option<crate::ui::popup::quad_menu::QuadUi>,
+    pub quad: Option<QuadUi>,
     /// The open menu is POPMENU's: only the user's own commands.
     pub user: bool,
 }
@@ -173,7 +193,7 @@ pub struct SelectionOrbit {
 #[derive(Clone, Default)]
 pub struct ContextMenuUi {
     /// The accordion submenu currently expanded (at most one).
-    pub open_submenu: Option<crate::ui::popup::context_menu::SubmenuId>,
+    pub open_submenu: Option<SubmenuId>,
     /// Keyboard highlight as an index into `ContextMenu::selectable()`.
     /// `None` until an arrow key / mnemonic is pressed, so a mouse user is
     /// never shown a highlighted row that is not under the pointer.
@@ -184,8 +204,20 @@ impl SelectionState {
     /// End every left-button selection gesture without disturbing the previous
     /// completed-window record or command-owned preview marquee. Grip editing
     /// owns the left button while engaged and calls this before/after placement
-    /// so a small pointer move cannot also arm a box or lasso selection.
+    /// so a small pointer move cannot also arm a box or lasso selection. A
+    /// PERF trace names the caller that ended a drag the user did not end
+    /// themselves (#3339).
+    #[track_caller]
     pub fn clear_left_selection_gesture(&mut self) {
+        if crate::perf::enabled() && self.gesture.box_anchor.is_some() {
+            crate::perf_record_diagnostic!(
+                "[perf] gesture-clear {} anchor={:?} left_down={} pointer_away={}",
+                std::panic::Location::caller(),
+                self.gesture.box_anchor,
+                self.input.left_down,
+                self.input.pointer_away,
+            );
+        }
         self.input.clear_left_buttons();
         self.gesture.clear_left();
     }
@@ -194,4 +226,52 @@ impl SelectionState {
     pub fn open_context_menu(&mut self, at: Point) {
         self.menu.open(at);
     }
+}
+
+/// Transient quad window state next to the context-menu state in
+/// `SelectionMenu` (the "selection boundary owns transient popup state"
+/// convention).
+#[derive(Debug, Clone)]
+pub struct QuadUi {
+    /// Screen position the quad is anchored at (cursor position).
+    pub anchor: Point,
+    pub mode: QuadMode,
+    /// Collapsed = single default icon; expanded = the panel grid with tabs.
+    pub expanded: bool,
+    /// Index into the open quad's panel list — over ALL panels, primary =
+    /// `0` (tabs carry their real panel index); a collapsed quad keeps `0`.
+    pub active_tab: usize,
+}
+
+/// Which cursor situation the quad was opened for (docs/quad-menu.md §1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuadMode {
+    /// Dwell on a hovered entity (quad-on-hover flag).
+    Hover,
+    /// A selection set exists (quad-on-select flag).
+    Selection,
+    /// Nothing under the cursor: creation / recent quad.
+    NoSelection,
+}
+
+/// Identifies an inline-expanding (accordion) submenu. Only one is open at a
+/// time; the open one is tracked in `SelectionMenu::ui`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubmenuId {
+    RecentInput,
+    Clipboard,
+    DrawOrder,
+    Isolate,
+    SnapOverrides,
+    WallJustification,
+    WallJunction,
+    AecOpeningStyle,
+    AecOpeningSill,
+    AecWallStyle,
+    AecWallPlane,
+    AecSlabStyle,
+    AecSlabPlane,
+    SavedFilters,
+    /// A submenu of a menu-bar menu opened from the keyboard.
+    MenuBar(u16),
 }

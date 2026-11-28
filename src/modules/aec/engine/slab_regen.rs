@@ -105,14 +105,14 @@ fn find_vertex_index(points: &[[f64; 2]], x: f64, y: f64) -> Option<usize> {
 
 /// Builds a 2-manifold faceted 3D B-Rep solid for a slab layer with optional opening cutouts.
 ///
-/// Uses `cadkernel::geom2d::triangulate_rings` to triangulate the 2D polygon with holes,
+/// Uses `ocs_geom::geom2d::triangulate_rings` to triangulate the 2D polygon with holes,
 /// extrudes vertices with sloped or horizontal top and bottom Z elevations, and constructs
 /// top faces, bottom faces, outer side quads, and inner opening side quads.
 pub fn build_faceted_slab_solid(
     outer_boundary: &[(f64, f64)],
     hole_boundaries: &[Vec<(f64, f64)>],
     z_eval: impl Fn(f64, f64) -> (f64, f64), // returns (z_base, z_top) at (x, y)
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     if outer_boundary.len() < 3 {
         return None;
     }
@@ -145,7 +145,7 @@ pub fn build_faceted_slab_solid(
         valid_holes.push(h_cw);
     }
 
-    let (points, triangles) = cadkernel::geom2d::triangulate_rings(&rings);
+    let (points, triangles) = ocs_geom::geom2d::triangulate_rings(&rings);
     if points.is_empty() || triangles.is_empty() {
         return None;
     }
@@ -203,7 +203,7 @@ pub fn build_faceted_slab_solid(
         }
     }
 
-    cadkernel::brep::make::faceted_solid(&vertices, &faces)
+    ocs_solid::model::faceted_solid(&vertices, &faces)
 }
 
 /// Regenerates the 2D outlines, 2D hatches, and 3D solid representations for a single `Slab`.
@@ -864,7 +864,7 @@ mod tests {
         let mut rh: Vec<[f64; 2]> = h_cw.iter().map(|&(x, y)| [x, y]).collect();
         rh.push(rh[0]);
 
-        let (points, triangles) = cadkernel::geom2d::triangulate_rings(&[r0, rh]);
+        let (points, triangles) = ocs_geom::geom2d::triangulate_rings(&[r0, rh]);
         println!("points: {:?}", points);
         println!("triangles: {:?}", triangles);
 
@@ -1116,14 +1116,14 @@ mod tests {
         assert_eq!(concrete_lower.faces.len(), 8, "Concrete lower 15cm is preserved uncut under recess (8 faces)");
 
         // Verify Z extents of preserved lower concrete solid
-        let z_min = concrete_lower.vertices.iter().map(|(_, v)| v.point[2]).fold(f64::INFINITY, f64::min);
-        let z_max = concrete_lower.vertices.iter().map(|(_, v)| v.point[2]).fold(f64::NEG_INFINITY, f64::max);
+        let z_min = concrete_lower.vertices.iter().map(|v| v.point[2]).fold(f64::INFINITY, f64::min);
+        let z_max = concrete_lower.vertices.iter().map(|v| v.point[2]).fold(f64::NEG_INFINITY, f64::max);
         assert!((z_min - (-0.25)).abs() < 1e-4, "Concrete lower bottom Z is -0.25");
         assert!((z_max - (-0.10)).abs() < 1e-4, "Concrete lower top Z is -0.10");
 
         // Verify Z extents of cut upper concrete solid
-        let z_up_min = concrete_upper.vertices.iter().map(|(_, v)| v.point[2]).fold(f64::INFINITY, f64::min);
-        let z_up_max = concrete_upper.vertices.iter().map(|(_, v)| v.point[2]).fold(f64::NEG_INFINITY, f64::max);
+        let z_up_min = concrete_upper.vertices.iter().map(|v| v.point[2]).fold(f64::INFINITY, f64::min);
+        let z_up_max = concrete_upper.vertices.iter().map(|v| v.point[2]).fold(f64::NEG_INFINITY, f64::max);
         assert!((z_up_min - (-0.10)).abs() < 1e-4, "Concrete upper bottom Z is -0.10");
         assert!((z_up_max - (-0.05)).abs() < 1e-4, "Concrete upper top Z is -0.05");
     }
@@ -1272,12 +1272,12 @@ mod tests {
         let solid = scene.solid_models.values().next().unwrap();
         // Check that vertex Z coordinates vary with Y (sloped)
         let z_at_y0 = solid.vertices.iter()
-            .find(|(_, v)| v.point[1].abs() < 1e-4 && v.point[2] > 2.0)
-            .map(|(_, v)| v.point[2])
+            .find(|v| v.point[1].abs() < 1e-4 && v.point[2] > 2.0)
+            .map(|v| v.point[2])
             .unwrap();
         let z_at_y10 = solid.vertices.iter()
-            .find(|(_, v)| (v.point[1] - 10.0).abs() < 1e-4 && v.point[2] > 2.0)
-            .map(|(_, v)| v.point[2])
+            .find(|v| (v.point[1] - 10.0).abs() < 1e-4 && v.point[2] > 2.0)
+            .map(|v| v.point[2])
             .unwrap();
 
         assert!((z_at_y10 - z_at_y0).abs() > 1.0, "Top Z should slope upwards significantly along Y");

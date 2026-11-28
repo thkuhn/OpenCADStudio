@@ -27,12 +27,27 @@ pub(crate) fn linetype_library_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 mod revcloud_vars;
+pub(crate) use layer_variable::command_layer_variable;
 pub(crate) use purge::purge_pass;
 mod block_editor_vars;
+mod bricscad_visibility;
 mod bvisibility;
 mod count;
+#[cfg(test)]
+mod cutbase_tests;
 mod dash;
 mod dgn_import;
+mod geometry_cleanup;
+#[cfg(test)]
+mod geometry_cleanup_tests;
+mod ifc_plan;
+#[cfg(test)]
+mod layer_variable_tests;
+mod named_selections;
+#[cfg(test)]
+mod named_selections_tests;
+pub(in crate::app) use dgn_import::read_reference_drawings;
+pub(in crate::app) use named_selections::NamedSelectionSaveError;
 mod dim;
 mod dim_cmd;
 mod dim_inspect;
@@ -45,6 +60,8 @@ mod fileops;
 mod group_display;
 mod hatch_dialogs;
 mod hatch_vars;
+mod modemacro;
+pub(in crate::app) use modemacro::diesel;
 mod layer_variable;
 mod log_file;
 mod mleader_layer;
@@ -53,11 +70,14 @@ pub(crate) use log_file::{
     log_file_folder_setting, log_file_mode, set_log_file_folder, set_log_file_mode,
 };
 mod anno_scale_prompt;
+mod surface_list;
+pub(super) mod point_tools;
 mod hyperlink;
 pub(crate) use group_display::{group_display_mode, set_group_display_mode};
 pub(crate) use anno_scale_prompt::{annotation_scale_prompt, set_annotation_scale_prompt};
 pub(crate) use hyperlink::{hyperlink_options, set_hyperlink_options};
 mod inquiry;
+pub(crate) mod layer_file_reads;
 mod layerprops;
 mod layers;
 mod model_import;
@@ -99,6 +119,16 @@ mod xref_attach;
 // path (`commands::DrawOrderRefCommand`) from `update.rs`, so re-export it at
 // the module root to keep that path valid.
 pub(crate) use view::DrawOrderCommand;
+
+/// A point modifier a toolbar button sends (`_ENDP`, `_FROM`, ...): only
+/// these macro words, so a button running INSERT or INTERSECT stays a command.
+pub(in crate::app) fn is_point_modifier_token(cmd: &str) -> bool {
+    const WORDS: [&str; 17] = [
+        "_ENDP", "_MID", "_INT", "_APPINT", "_EXT", "_CEN", "_GCEN", "_QUA", "_TAN", "_PER",
+        "_PAR", "_INS", "_NOD", "_NEA", "_NON", "_FROM", "_M2P",
+    ];
+    WORDS.iter().any(|word| cmd.trim().eq_ignore_ascii_case(word))
+}
 
 impl OpenCADStudio {
     /// First `"{prefix}{n}"` (n ≥ 1) not already used by a block record in the
@@ -146,6 +176,7 @@ impl OpenCADStudio {
         // accepted snaps must not leak into it.
         self.clear_accepted_snaps();
         self.snapper.clear_override();
+        self.snapper.end_cycle();
         // Starting a command restarts the right-click cycle, so its first
         // right-click acts as Enter rather than opening the context menu.
         self.tabs[i]
@@ -161,7 +192,8 @@ impl OpenCADStudio {
         // default (LIMITS then compares an unintended lower-left point with
         // the displayed default upper-right).
         self.dyn_user_reshaped = false;
-        self.dyn_coord_absolute = false;
+        self.dyn_coord_absolute = self.dyn_pointer_absolute;
+        self.dyn_coord_wcs = false;
         self.tabs[i].dyn_fields.clear();
         self.tabs[i].dyn_active = 0;
     }
@@ -208,7 +240,22 @@ impl OpenCADStudio {
         if self.mtext_editor.is_some() {
             self.mtext_cancel();
         }
+        // `$M=` macro: the DIESEL string's value is the macro that runs.
+        if let Some(expr) = cmd.trim_start().strip_prefix("$M=") {
+            let i = self.active_tab;
+            let expanded = diesel(&self.tabs[i].scene.document, expr);
+            return self.dispatch_ribbon_command(&expanded);
+        }
         if !cmd.contains(';') {
+            // An object snap button (`_ENDP`, `_FROM`, ...) answers the
+            // running point prompt; with none it does nothing.
+            if is_point_modifier_token(cmd) {
+                return if self.point_modifier_step(self.active_tab) {
+                    self.feed_active_cmd(cmd.trim())
+                } else {
+                    Task::none()
+                };
+            }
             return self.dispatch_command(cmd);
         }
         let i = self.active_tab;
@@ -352,6 +399,10 @@ impl OpenCADStudio {
         cmd: &str,
         allow_suggest: bool,
     ) -> Option<Task<Message>> {
+        // A plugin command runs beside the window: nothing new until it ends.
+        if self.plugin_run_refuses(cmd) {
+            return Some(Task::none());
+        }
         if self.table_cell_editor.is_some()
             && self.field_dialog.is_none()
             && !self.commit_table_cell_editor()
@@ -602,6 +653,7 @@ impl OpenCADStudio {
         // Remove or a fixed Window sense must not quietly still be in force
         // when the next command asks for objects. (#596)
         self.select_remove_mode = false;
+        self.selection_named_set_pending = false;
         crate::modules::draw::select::set_remove_mode(false);
         {
             let mut selection = self.tabs[i].scene.selection.borrow_mut();
@@ -656,6 +708,21 @@ impl OpenCADStudio {
         self.ribbon
             .show_command(strip_command_prefixes(cmd).unwrap_or(cmd));
 
+        // A plugin command draws one frame first, naming it, then runs beside
+        // the window where it can (#3650).
+        let frame_drawn = self.plugin_frame_drawn;
+        if !self.suppress_plugin_dispatch {
+            if let Some(task) = self.defer_plugin_line(cmd, || {
+                super::plugin_frame::Resume::Command(cmd.to_string())
+            }) {
+                return Some(task);
+            }
+            if let Some(task) = self.begin_plugin_run(i, cmd, frame_drawn) {
+                self.tabs[i].last_cmd = Some(cmd.to_string());
+                self.command_line.record_recent(cmd);
+                return Some(task);
+            }
+        }
         if !self.suppress_plugin_dispatch && crate::plugin::try_dispatch(self, i, cmd) {
             // try_dispatch returns true for both finished commands and interactive
             // commands that it just installed. If no command is now active, the
@@ -780,6 +847,9 @@ impl OpenCADStudio {
         if let Some(t) = self.dispatch_hatch_var(cmd) {
             return Some(t);
         }
+        if let Some(t) = self.dispatch_modemacro_var(cmd) {
+            return Some(t);
+        }
         if let Some(t) = self.dispatch_layer_variable(cmd, i) {
             return Some(t);
         }
@@ -801,6 +871,9 @@ impl OpenCADStudio {
         if let Some(t) = self.dispatch_fileops(cmd, i) {
             return Some(t);
         }
+        if let Some(t) = self.dispatch_named_selections(cmd, i) {
+            return Some(t);
+        }
         if let Some(t) = self.dispatch_layers(cmd, i) {
             return Some(t);
         }
@@ -811,6 +884,12 @@ impl OpenCADStudio {
             return Some(t);
         }
         if let Some(t) = self.dispatch_model_import(cmd, i) {
+            return Some(t);
+        }
+        if let Some(t) = self.dispatch_bricscad_visibility(cmd, i) {
+            return Some(t);
+        }
+        if let Some(t) = self.dispatch_files_palette(cmd) {
             return Some(t);
         }
         if let Some(t) = self.dispatch_bvisibility(cmd, i) {
@@ -843,6 +922,12 @@ impl OpenCADStudio {
         if let Some(t) = self.dispatch_ole(cmd, i) {
             return Some(t);
         }
+        if let Some(t) = self.dispatch_mesh(cmd, i) {
+            return Some(t);
+        }
+        if let Some(t) = self.dispatch_surface(cmd, i) {
+            return Some(t);
+        }
         if let Some(t) = self.dispatch_mtext_toolbar(cmd) {
             return Some(t);
         }
@@ -862,6 +947,9 @@ impl OpenCADStudio {
             return Some(t);
         }
         if let Some(t) = self.dispatch_count(cmd, i) {
+            return Some(t);
+        }
+        if let Some(t) = self.dispatch_geometry_cleanup(cmd, i) {
             return Some(t);
         }
         if let Some(t) = self.dispatch_attout(cmd, i) {
@@ -996,7 +1084,17 @@ pub fn start_allowed(cmd: &str) -> bool {
     // opens the drawings it works on by path, and EXIT answers its save
     // questions from any tab.
     let verb = cmd.split_whitespace().next().unwrap_or("");
+    // A sheet list PUBLISH opens the drawings it names; PUBLISHNEXT is its
+    // step between two of them.
+    let sheet_list = verb == "PUBLISHNEXT"
+        || matches!(verb, "PUBLISH" | "-PUBLISH")
+            && cmd
+                .trim_end()
+                .trim_end_matches('"')
+                .to_ascii_lowercase()
+                .ends_with(".dsd");
     is_spacemouse_command(cmd)
+        || sheet_list
         || matches!(verb, "OPEN" | "SCRIPT" | "SCR" | "FILEDIA" | "SDI" | "EXIT")
         || matches!(
             cmd,
@@ -1023,6 +1121,9 @@ pub fn start_allowed(cmd: &str) -> bool {
             // command that opens the same dialog belongs here too.
             | "OPTIONS"
             | "OP"
+            // The popover is reachable from the title bar on the Start tab
+            // too.
+            | "INTERFACESETTINGS"
         )
 }
 
@@ -1041,6 +1142,7 @@ inventory::submit!(crate::command::CommandRegistration {
         // Dispatched commands that the alias file names (#2452).
         "CTABLESTYLE",
         "HPNAME",
+        "MODEMACRO",
         "SELHANDLES",
         "SELH",
         // Implemented command-line block forms must also validate in ALIASEDIT.
@@ -1062,6 +1164,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "-RENAME",
         "-DIMSTYLE",
         "-LAYOUT",
+        "LAYOUT",
         "-PLOT",
         "CLEANSCREEN",
         "CUI",
@@ -1092,6 +1195,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "BMAKE",
         "EXPORTPDF",
         "EXPORTSVG",
+        "EXPORTDWF",
         "PRINTALL",
         "PUBLISH",
         "DDIM",
@@ -1116,7 +1220,9 @@ inventory::submit!(crate::command::CommandRegistration {
         "MULTIPLE",
         // Plan (top) view.
         "PICKADD",
+        "PICKAUTO",
         "PICKDRAG",
+        "PICKFIRST",
         "PLAN",
         // Current object colour (CECOLOR).
         "COLOR",
@@ -1357,6 +1463,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "SURFACEASSOCIATIVITY",
         "DGNIMPORTMODE",
         "LAYOUTCREATEVIEWPORT",
+        "PICKLOCKED",
         "TXT2MTXTCOMBINEMTEXT",
         "TXT2MTXTTEXTORDER",
         "TXT2MTXTWORDWRAP",
@@ -1371,6 +1478,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "PDFSHXBESTFONT",
         "PDFSHXTEXTSETTINGS",
         "XDWGFADECTL",
+        "LAYLOCKFADECTL",
         "POINTCLOUDCLIPFRAME",
         "POINTCLOUDDENSITY",
         "POINTCLOUDPOINTSIZE",
@@ -1408,6 +1516,8 @@ inventory::submit!(crate::command::CommandRegistration {
         "COMMANDLINEOPACITY",
         "NAVVCUBEOPACITY",
         "MENUBAR",
+        "STATUSBAR",
+        "INTERFACESETTINGS",
         "RIBBON",
         "RIBBONCLOSE",
         "TOOLBAR",
@@ -1425,6 +1535,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "SELECTIONEFFECTCOLOR",
         "VSEDGECOLOR",
         "VSEDGESMOOTH",
+        "VSOCCLUDEDEDGES",
         "COMPARECOLORADDED",
         "COMPARECOLORREMOVED",
         "COMPARECOLORMODIFIED",
@@ -1550,6 +1661,7 @@ inventory::submit!(crate::command::CommandRegistration {
         "NEW",
         "QNEW",
         "OBJIMPORT",
+        "IFC2PLAN",
         "IMPORT",
         "ACISIN",
         "WMFIN",

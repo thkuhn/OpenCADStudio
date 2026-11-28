@@ -114,6 +114,24 @@ impl Ribbon {
         self.layout.minimize
     }
 
+    /// Interface Settings' Minimize to: what the minimize button does from
+    /// now on, and the ribbon goes to that state at once (Cycle through
+    /// all leaves it as it is). Unlike the button it keeps an open dropdown
+    /// open: the popover it is picked from is one.
+    pub fn set_minimize_to(&mut self, pref: MinimizePref) {
+        self.layout.minimize_pref = pref;
+        let state = match pref {
+            MinimizePref::Cycle => return,
+            MinimizePref::Tabs => RibbonMinimize::Tabs,
+            MinimizePref::PanelTitles => RibbonMinimize::PanelTitles,
+            MinimizePref::PanelButtons => RibbonMinimize::PanelButtons,
+        };
+        if self.layout.minimize != state {
+            self.close_popup();
+            self.layout.minimize = state;
+        }
+    }
+
     fn set_minimize(&mut self, minimize: RibbonMinimize) {
         self.close_popup();
         self.close_dropdown();
@@ -121,7 +139,7 @@ impl Ribbon {
     }
 
     /// Whether a popup of the minimized ribbon shows.
-    fn popup_open(&self) -> bool {
+    pub(super) fn popup_open(&self) -> bool {
         match self.layout.minimize {
             RibbonMinimize::Tabs => self.min.tool_area,
             RibbonMinimize::Off | RibbonMinimize::PanelTitles | RibbonMinimize::PanelButtons => {
@@ -165,7 +183,7 @@ impl Ribbon {
             || self.search_flashing()
     }
 
-    fn open_popup(&mut self, opener: Opener) {
+    pub(super) fn open_popup(&mut self, opener: Opener) {
         self.min.opening = None;
         self.min.closing = None;
         match opener {
@@ -376,8 +394,8 @@ impl Ribbon {
                 bottom: metrics::MINIMIZE_BOTTOM,
                 ..Padding::ZERO
             })
-            .height(metrics::TAB_ROW_H)
-            .align_bottom(metrics::TAB_ROW_H)
+            .height(self.tab_row_h())
+            .align_bottom(self.tab_row_h())
             .into()
     }
 
@@ -499,7 +517,12 @@ impl Ribbon {
                 })
                 .padding([0, 2])
                 .height(height + 1.0)
-                .width(Fill),
+                .width(Fill)
+                .align_x(if self.layout.centered {
+                    iced::Alignment::Center
+                } else {
+                    iced::Alignment::Start
+                }),
             line,
         ]
         .into()

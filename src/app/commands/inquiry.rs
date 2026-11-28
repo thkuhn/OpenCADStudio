@@ -5,7 +5,7 @@ impl OpenCADStudio {
     fn align_selected_bounds(&mut self, i: usize, command: &str) {
         use crate::command::EntityTransform;
         use glam::DVec3;
-        use kernel::space::BoundsAlignment;
+        use ocs_geom::space::BoundsAlignment;
 
         let (alignment, label) = match command {
             "ALIGNLEFT" => (BoundsAlignment::Left, "Align Left"),
@@ -66,7 +66,7 @@ impl OpenCADStudio {
         }
 
         let extents: Vec<_> = bounds.iter().map(|(_, bounds)| *bounds).collect();
-        let offsets = kernel::space::align_aabbs_2d(&extents, alignment)
+        let offsets = ocs_geom::space::align_aabbs_2d(&extents, alignment)
             .expect("validated at least two finite bounds");
         let pending = self.begin_undo(i, label, handles.len(), true);
         for ((unit, _), [dx, dy]) in bounds.iter().zip(offsets) {
@@ -169,7 +169,7 @@ impl OpenCADStudio {
             }
 
             // CAL <expression> — evaluate an expression on the
-            //   shared calculator engine (`app::calc`): arithmetic, points,
+            //   shared calculator engine (`calc`): arithmetic, points,
             //   functions, unit suffixes, variables and `ans`. Free text, so
             //   spaces inside the expression don't end the input.
             // QUICKCALC / QC show or hide the QuickCalc pallet.
@@ -207,7 +207,7 @@ impl OpenCADStudio {
                 } else {
                     self.cal_context.base_unit = crate::app::quick_calc::base_unit(&self.tabs[i]);
                     self.cal_context.sysvars = Some(crate::app::quick_calc::sysvars(&self.tabs[i]));
-                    match crate::app::calc::evaluate(expr, &mut self.cal_context) {
+                    match crate::calc::evaluate(expr, &mut self.cal_context) {
                         Ok(v) => {
                             let v = v.display();
                             self.command_line.push_output(crate::tf!("= {v}").as_ref())
@@ -221,22 +221,29 @@ impl OpenCADStudio {
 
             // ── SELECT — a selection set for the next command ─────────────
             // Objects already selected are taken as they are; otherwise the
-            // prompt gathers them. Either way they stay selected and become
-            // the Previous set.
-            "SELECT" | "PSELECT" => {
-                let found = self.tabs[i].scene.selected.len();
-                if found == 0 {
-                    use crate::modules::draw::select::SelectObjectsCommand;
-                    let cmd = SelectObjectsCommand::routed("SELECT", "_SELECT_DONE");
-                    self.command_line.push_info(&cmd.prompt());
-                    self.tabs[i].active_cmd = Some(Box::new(cmd));
-                    return Some(Task::none());
+            // prompt gathers them. PICKADD=2 also leaves them selected.
+            "SELECT" | "PSELECT" | "_SELECT_DONE" => {
+                if cmd != "_SELECT_DONE" {
+                    let found = self.tabs[i].scene.selected.len();
+                    if found == 0 {
+                        use crate::modules::draw::select::SelectObjectsCommand;
+                        let cmd = SelectObjectsCommand::routed("SELECT", "_SELECT_DONE");
+                        self.command_line.push_info(&cmd.prompt());
+                        self.tabs[i].active_cmd = Some(Box::new(cmd));
+                        return Some(Task::none());
+                    }
+                    self.command_line
+                        .push_output(crate::tf!("{found} found").as_ref());
                 }
-                self.command_line
-                    .push_output(crate::tf!("{found} found").as_ref());
-                self.tabs[i].prev_selection = self.tabs[i].scene.selected.iter().copied().collect();
+                let tab = &mut self.tabs[i];
+                tab.scene.remember_selection_set();
+                tab.prev_selection = tab.scene.selected.iter().copied().collect();
+                if !self.pick_add_retains {
+                    tab.scene.deselect_all();
+                    self.queue_properties_refresh(i);
+                }
             }
-            "_SELECT_DONE" => {
+            crate::modules::draw::select::IMPLIED_PATH_DONE => {
                 self.tabs[i].prev_selection = self.tabs[i].scene.selected.iter().copied().collect();
             }
 
@@ -847,8 +854,9 @@ impl OpenCADStudio {
                             };
                             if let Some(acis) = acis {
                                 let properties =
-                                    crate::scene::convert::solid3d_tess::kernel_acis_body(acis)
-                                        .and_then(|body| kernel::brep::mass_properties(&body));
+                                    crate::scene::convert::solid3d_tess::acis_record(acis)
+                                        .and_then(|body| ocs_solid::model::mass_properties(&body).ok())
+                                        .map(|estimate| crate::scene::model::mass::MassProperties::from_estimate(&estimate));
                                 let Some(p) = properties else {
                                     self.command_line.push_error(
                                         crate::tf!(
@@ -1805,14 +1813,30 @@ mod find_replace_command_tests {
     /// taken from a case-mapped copy.
     #[test]
     fn find_replace_accepts_search_text_whose_case_mapping_changes_length() {
-        for cmd in [
-            "FIND ı REPLACE x",
-            "FINDALL ﬁ REPLACE fi",
-            "FIND ŉ replace n",
+        use crate::entities::traits::EntityTypeOps;
+        for (cmd, search, replacement) in [
+            ("FIND ı REPLACE x", "ı", "x"),
+            ("FINDALL ﬁ REPLACE fi", "ﬁ", "fi"),
+            ("FIND ŉ replace n", "ŉ", "n"),
         ] {
             let mut app = OpenCADStudio::new_for_test();
             let i = app.active_tab;
+            let mut text = document::entities::Text::new();
+            text.value = search.into();
+            let handle = app.tabs[i]
+                .scene
+                .add_entity(document::EntityType::Text(text));
             let _ = app.dispatch_inquiry(cmd, i);
+            let entity = app.tabs[i]
+                .scene
+                .document
+                .get_entity(handle)
+                .expect("the text is still there");
+            assert_eq!(
+                entity.text_content().as_deref(),
+                Some(replacement),
+                "{cmd}"
+            );
         }
     }
 

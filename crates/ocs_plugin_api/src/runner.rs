@@ -25,7 +25,7 @@ use std::rc::Rc;
 use crate::host::{BuiltinPlugin, CommandStep, HostNotification, InteractiveCommand};
 use crate::ipc::client::{InteractiveRegistry, IpcClient, PluginHostApi};
 use crate::ipc::protocol::{
-    HostRequest, HostResponse, HostToPlugin, InteractiveEvent, PluginToHost, PLUGIN_TOKEN_ENV,
+    HostRequest, HostResponse, HostToPlugin, InteractiveEvent, PLUGIN_TOKEN_ENV, PluginToHost,
 };
 use crate::ipc::transport::{recv, send};
 use crate::ipc::v4::client::{RunnerFrame, V4Client};
@@ -46,8 +46,8 @@ const MAX_PANEL_ACTION_TARGETS: usize = 16;
 
 /// Entry point for the plugin runner child process.
 ///
-/// Connects back to the host on `socket_name`, loads the cdylib at
-/// `cdylib_path`, and runs the request loop until the host sends `Shutdown`.
+/// Connects back to the host on `socket_name`, hands control to the v14+
+/// cdylib's self-hosted `ocs_plugin_run` entry point, and exits with its code.
 /// This function never returns normally; it exits the process on shutdown or
 /// fatal error so the child does not fall through to the host's GUI main.
 pub fn run(socket_name: &str, cdylib_path: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -56,11 +56,8 @@ pub fn run(socket_name: &str, cdylib_path: &Path) -> Result<(), Box<dyn std::err
     // workspaces (e.g., as a Python extension). This is set only in the child
     // runner process, so it does not leak into the host environment.
     std::env::set_var("OCS_PLUGIN_CDYLIB_PATH", cdylib_path.as_os_str());
-    if let Some(code) = unsafe { run_self_hosted(socket_name, cdylib_path)? } {
-        std::process::exit(code);
-    }
-    let (version, plugin) = unsafe { load_plugin(cdylib_path)? };
-    run_with_plugin(socket_name, version, plugin)
+    let code = unsafe { run_self_hosted(socket_name, cdylib_path)? };
+    std::process::exit(code);
 }
 
 /// The runner loop for `plugin`. A plugin of API v14 and later calls it from
@@ -71,7 +68,7 @@ pub fn run_with_plugin(
     version: u32,
     mut plugin: Box<dyn BuiltinPlugin>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    use crate::version_info::{wire_schema, SELF_HOSTED_API_VERSION, WIRE_SCHEMA_ENV};
+    use crate::version_info::{SELF_HOSTED_API_VERSION, WIRE_SCHEMA_ENV, wire_schema};
     if version >= SELF_HOSTED_API_VERSION {
         if let Ok(host) = std::env::var(WIRE_SCHEMA_ENV) {
             if host != wire_schema() {
@@ -353,6 +350,8 @@ fn notification_api_version(notification: &crate::host::HostNotification) -> u32
         N::QuadAction { .. } => 15,
         N::SelectionChangedDigest { .. } => 22,
         N::DocumentChangedRegions { .. } => 13,
+        N::DocumentChangedDelta { .. } => 27,
+        N::PanelSurfaceEvent { .. } => 29,
         N::DocumentOpened { .. } => 9,
         N::CommandStateChanged { .. } | N::DrawingChanged { .. } => 7,
         N::DocumentChangedV4 { .. }
@@ -363,12 +362,16 @@ fn notification_api_version(notification: &crate::host::HostNotification) -> u32
 }
 
 /// `on_dialog_action` of the interactive command `command_id`; `None` when the
-/// command is gone or panics.
+/// plugin predates API v17, the command is gone, or it panics.
 fn run_dialog_action(
     interactive: &InteractiveRegistry,
     command_id: u64,
     event: crate::dialog::DialogEvent,
+    api_version: u32,
 ) -> crate::dialog::DialogActionResponse {
+    if api_version < 17 {
+        return crate::dialog::DialogActionResponse::None;
+    }
     let mut registry = interactive.borrow_mut();
     registry
         .get_mut(&command_id)
@@ -471,6 +474,7 @@ fn handle_host_request(
                     }
                     InteractiveEvent::Cancel => CommandStep::Cancel,
                     InteractiveEvent::DialogResponse(res) => cmd_ref.on_dialog_response(res),
+                    InteractiveEvent::TextInput(_) => CommandStep::NeedPoint,
                 }));
                 match res {
                     Ok(s) => {
@@ -603,14 +607,18 @@ fn handle_host_request(
             };
             HostResponse::ModalDialog(result)
         }
-        HostRequest::DialogAction { command_id, event } => {
-            HostResponse::DialogAction(run_dialog_action(interactive, command_id, event))
+        HostRequest::DialogAction { .. } => {
+            HostResponse::DialogAction(crate::dialog::DialogActionResponse::None)
         }
         // The V3 path serves plugins far older than v24.
         HostRequest::UndoStep { .. } => HostResponse::UndoStep(None),
         HostRequest::ListTools => HostResponse::Tools(Vec::new()),
+        HostRequest::GetRibbonTabs => HostResponse::RibbonTabs(Vec::new()),
         HostRequest::CallTool { .. } => {
             HostResponse::Error("AI tools require the V4 protocol".to_string())
+        }
+        HostRequest::GetInputKind { .. } => {
+            HostResponse::InputKind(crate::host::InteractiveInputKind::Point)
         }
         HostRequest::ExecuteCode { .. } => {
             HostResponse::Error("ExecuteCode requires V4 protocol".to_string())
@@ -658,7 +666,7 @@ fn handle_host_request_v4(
                             Err(_) => {
                                 return Some(HostResponse::Error(
                                     "plugin entity_classes() panicked".to_string(),
-                                ))
+                                ));
                             }
                         };
                     }
@@ -715,6 +723,13 @@ fn handle_host_request_v4(
                     }
                     InteractiveEvent::Cancel => CommandStep::Cancel,
                     InteractiveEvent::DialogResponse(res) => cmd_ref.on_dialog_response(res),
+                    InteractiveEvent::TextInput(text) => {
+                        if api_version >= 28 {
+                            cmd_ref.on_text_input(&text)
+                        } else {
+                            CommandStep::NeedPoint
+                        }
+                    }
                 }));
                 match res {
                     Ok(s) => {
@@ -862,13 +877,27 @@ fn handle_host_request_v4(
             Some(HostResponse::ModalDialog(result))
         }
         HostRequest::DialogAction { command_id, event } => Some(HostResponse::DialogAction(
-            run_dialog_action(interactive, command_id, event),
+            run_dialog_action(interactive, command_id, event, api_version),
         )),
         HostRequest::UndoStep { command_id } => Some(HostResponse::UndoStep(run_undo_step(
             interactive,
             command_id,
             api_version,
         ))),
+        // API v31 gate: an older cdylib's vtable has no `ribbon_tabs` slot.
+        HostRequest::GetRibbonTabs => {
+            if api_version < 31 {
+                return Some(HostResponse::RibbonTabs(Vec::new()));
+            }
+            Some(
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    plugin.ribbon_tabs()
+                })) {
+                    Ok(tabs) => HostResponse::RibbonTabs(tabs.iter().map(Into::into).collect()),
+                    Err(_) => HostResponse::Error("plugin ribbon_tabs() panicked".to_string()),
+                },
+            )
+        }
         // API v25 gate: an older cdylib's vtable has neither slot.
         HostRequest::ListTools => {
             if api_version < 25 {
@@ -898,6 +927,26 @@ fn handle_host_request_v4(
             Some(HostResponse::ToolResult(result.unwrap_or_else(|_| {
                 Err(format!("plugin tool '{name}' panicked"))
             })))
+        }
+        HostRequest::GetInputKind { command_id } => {
+            if api_version < 28 {
+                return Some(HostResponse::InputKind(
+                    crate::host::InteractiveInputKind::Point,
+                ));
+            }
+            let result = {
+                let registry = interactive.borrow();
+                registry.get(&command_id).map(|cmd| {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cmd.input_kind()))
+                })
+            };
+            match result {
+                Some(Ok(kind)) => Some(HostResponse::InputKind(kind)),
+                Some(Err(_)) => Some(HostResponse::Error("input_kind() panicked".to_string())),
+                None => Some(HostResponse::Error(format!(
+                    "unknown interactive command {command_id}"
+                ))),
+            }
         }
         HostRequest::ExecuteCode {
             command_id,
@@ -960,18 +1009,24 @@ fn handle_host_request_v4(
 }
 
 /// Hands a v14+ plugin the whole runner through its C entry point and returns
-/// its exit code, or `None` for an older plugin the runner drives itself.
+/// its exit code. Pre-v14 plugins are rejected before reading any Rust trait
+/// objects across cdylib boundaries.
 unsafe fn run_self_hosted(
     socket_name: &str,
     path: &Path,
-) -> Result<Option<i32>, Box<dyn std::error::Error>> {
+) -> Result<i32, Box<dyn std::error::Error>> {
     let lib = libloading::Library::new(path)?;
     let version: libloading::Symbol<extern "C" fn() -> u32> = lib
         .get(b"ocs_plugin_api_version")
         .map_err(|_| "missing ocs_plugin_api_version symbol")?;
     let v = version();
     if v < crate::version_info::SELF_HOSTED_API_VERSION {
-        return Ok(None);
+        return Err(format!(
+            "the library was built with API version {v}, older than the self-hosted runner \
+             (v{}); rebuild the plugin against the current ocs_plugin_api",
+            crate::version_info::SELF_HOSTED_API_VERSION
+        )
+        .into());
     }
     if !crate::host_accepts_plugin_version(v) {
         return Err(format!(
@@ -988,41 +1043,7 @@ unsafe fn run_self_hosted(
     let code = run(socket.as_ptr());
     // The plugin's code may still run on its threads until the process exits.
     let _ = std::mem::ManuallyDrop::new(lib);
-    Ok(Some(code))
-}
-
-unsafe fn load_plugin(
-    path: &Path,
-) -> Result<(u32, Box<dyn BuiltinPlugin>), Box<dyn std::error::Error>> {
-    let lib = libloading::Library::new(path)?;
-
-    let version: libloading::Symbol<extern "C" fn() -> u32> = lib
-        .get(b"ocs_plugin_api_version")
-        .map_err(|_| "missing ocs_plugin_api_version symbol")?;
-    let v = version();
-    if !crate::host_accepts_plugin_version(v) {
-        return Err(format!(
-            "API version {v} is incompatible (host supports {}-{})",
-            crate::API_VERSION_MIN_SUPPORTED,
-            crate::effective_max_api_version()
-        )
-        .into());
-    }
-
-    let register: libloading::Symbol<extern "C" fn() -> *mut Box<dyn BuiltinPlugin>> = lib
-        .get(b"ocs_plugin_register")
-        .map_err(|_| "missing ocs_plugin_register symbol")?;
-    let raw = register();
-    if raw.is_null() {
-        return Err("ocs_plugin_register returned null".into());
-    }
-    let plugin = *Box::from_raw(raw);
-
-    // Intentionally leak the library so its vtables remain valid for the
-    // lifetime of the process. The runner exits when the host disconnects.
-    let _ = std::mem::ManuallyDrop::new(lib);
-
-    Ok((v, plugin))
+    Ok(code)
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -1034,8 +1055,8 @@ mod tests {
     use std::thread;
 
     use interprocess::local_socket::{
-        traits::{Listener, Stream as StreamTrait},
         GenericNamespaced, ListenerOptions, Stream, ToNsName,
+        traits::{Listener, Stream as StreamTrait},
     };
 
     use super::*;
@@ -1199,6 +1220,39 @@ mod tests {
             ))
         ));
         assert_eq!(*seen.lock().expect("seen"), ["next"]);
+        drop(host_stream);
+    }
+
+    #[test]
+    fn dialog_action_is_gated_below_api_v17() {
+        let (host_stream, runner_stream) = connect_pair();
+        let client = V4Client::from_stream_for_test(runner_stream);
+        let interactive: InteractiveRegistry = Rc::new(RefCell::new(HashMap::new()));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        interactive.borrow_mut().insert(
+            7,
+            Box::new(DialogActionCommand { seen: seen.clone() }) as Box<dyn InteractiveCommand>,
+        );
+        let mut plugin = UnsupportedReplPlugin;
+        let req = HostRequest::DialogAction {
+            command_id: 7,
+            event: crate::dialog::DialogEvent {
+                control_id: "next".to_string(),
+                action: "click".to_string(),
+                value: None,
+                current_values: HashMap::new(),
+            },
+        };
+        assert!(matches!(
+            handle_host_request_v4(&mut plugin, &interactive, &client, 1, 16, req),
+            Some(HostResponse::DialogAction(
+                crate::dialog::DialogActionResponse::None
+            ))
+        ));
+        assert!(
+            seen.lock().expect("seen").is_empty(),
+            "v16 runner must not invoke on_dialog_action vtable slot"
+        );
         drop(host_stream);
     }
 
@@ -1474,5 +1528,272 @@ mod tests {
             }
             other => panic!("expected error response, got {other:?}"),
         }
+    }
+
+    /// Records every notification the runner gate hands it (the v27 delta
+    /// routing harness). The gate reads the API version NUMERICALLY, so the
+    /// manifest (v4) is irrelevant here and both sides reuse `TEST_MANIFEST`.
+    struct NotifPlugin {
+        delivered: std::sync::Arc<std::sync::Mutex<Vec<HostNotification>>>,
+    }
+
+    impl BuiltinPlugin for NotifPlugin {
+        fn manifest(&self) -> &'static PluginManifest {
+            &TEST_MANIFEST
+        }
+        fn ribbon(&self) -> Box<dyn CadModule> {
+            Box::new(EmptyModule)
+        }
+        fn dispatch(&self, _host: &mut dyn HostApi, _cmd: &str) -> bool {
+            false
+        }
+        fn on_notification(&mut self, _command_id: Option<u64>, notification: HostNotification) {
+            self.delivered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(notification);
+        }
+    }
+
+    /// Deliver the v13 Regions + v27 delta boundary pair at `socket`, then end
+    /// the connection after the frames are certainly queued so `run_v4`
+    /// drains them and sees the disconnect.
+    fn send_boundary_pair(
+        socket: Stream,
+        regions: HostNotification,
+        delta: HostNotification,
+    ) -> thread::JoinHandle<()> {
+        use crate::ipc::transport::send;
+        use crate::ipc::v4::protocol::{HostToPluginV4, NotificationEnvelope};
+
+        thread::spawn(move || {
+            let mut socket = socket;
+            for notification in [regions, delta] {
+                send(
+                    &mut socket,
+                    &HostToPluginV4::Notification(NotificationEnvelope {
+                        command_id: None,
+                        payload: notification,
+                    }),
+                )
+                .expect("send boundary notification");
+            }
+            // Let the client's reader thread pick both frames up before the
+            // socket ends; run_v4's drain hands them to the plugin on the
+            // next pass and disconnects out of the loop hereafter.
+            thread::sleep(std::time::Duration::from_millis(400));
+        })
+    }
+
+    fn drain_boundary_pair_through_run_v4(api_version: u32) -> Vec<HostNotification> {
+        let (host_stream, runner_stream) = connect_pair();
+        let client = V4Client::from_stream_for_test(runner_stream);
+        let interactive: InteractiveRegistry = Rc::new(RefCell::new(HashMap::new()));
+        let delivered = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        // The boundary pair of one real change boundary: the legacy v13
+        // Regions stream, and the v27 categorized delta the host routes
+        // INSTEAD OF it to API v27+ endpoints.
+        let regions = HostNotification::DocumentChangedRegions {
+            tab_id: 7,
+            version: 41,
+            entities: Vec::new(),
+            records: Vec::new(),
+        };
+        let delta = HostNotification::DocumentChangedDelta {
+            tab_id: 7,
+            version: 41,
+            added: vec![document::Handle::from(5)],
+            modified: vec![document::Handle::from(9)],
+            deleted: vec![document::Handle::from(11)],
+            records: Vec::new(),
+            snapshot: Some(crate::host::DocumentDeltaSnapshot {
+                version: 41,
+                generation: 2,
+            }),
+            full_refresh_required: true,
+        };
+
+        let sender = send_boundary_pair(host_stream, regions, delta);
+
+        let mut plugin = NotifPlugin {
+            delivered: std::sync::Arc::clone(&delivered),
+        };
+        run_v4(&mut plugin, &interactive, client, api_version).expect("run_v4 drains and exits");
+        sender.join().expect("boundary sender thread");
+        let got = delivered.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        got
+    }
+
+    #[test]
+    fn notification_api_version_pins_document_changed_delta_at_27() {
+        // The v27 delta routes (via the runner gate) to plugins whose
+        // exported `ocs_plugin_api_version` reports 27+: the gate maps the
+        // variant to exactly 27, keeping the v13 Regions stream it replaces
+        // at its legacy 13.
+        assert_eq!(
+            notification_api_version(&HostNotification::DocumentChangedDelta {
+                tab_id: 0,
+                version: 0,
+                added: Vec::new(),
+                modified: Vec::new(),
+                deleted: Vec::new(),
+                records: Vec::new(),
+                snapshot: None,
+                full_refresh_required: false,
+            }),
+            27
+        );
+        assert_eq!(
+            notification_api_version(&HostNotification::DocumentChangedRegions {
+                tab_id: 0,
+                version: 0,
+                entities: Vec::new(),
+                records: Vec::new(),
+            }),
+            13
+        );
+    }
+
+    #[test]
+    fn run_v4_drops_document_changed_delta_from_pre_v27_plugin() {
+        // API v26 runner: the delta is newer than the plugin's ABI — the
+        // runner gate drops it (UB guard) and the legacy Regions stream is
+        // the exact, sole delivery.
+        let from_v26 = drain_boundary_pair_through_run_v4(26);
+        assert_eq!(
+            from_v26.len(),
+            1,
+            "a pre-v27 runner delivers exactly the legacy Regions stream: {from_v26:?}"
+        );
+        assert!(
+            matches!(
+                from_v26.first(),
+                Some(HostNotification::DocumentChangedRegions { .. })
+            ),
+            "the legacy stream is what a v26 plugin sees: {from_v26:?}"
+        );
+        assert!(
+            !from_v26
+                .iter()
+                .any(|n| matches!(n, HostNotification::DocumentChangedDelta { .. })),
+            "a pre-v27 plugin must never see the delta (UB guard)"
+        );
+    }
+
+    #[test]
+    fn run_v4_delivers_document_changed_delta_to_v27_plugin() {
+        // API v27 runner: the categorized delta rides the state-only
+        // on_notification callback exactly like the legacy Regions stream
+        // next to it.
+        let from_v27 = drain_boundary_pair_through_run_v4(27);
+        assert!(
+            matches!(
+                from_v27.first(),
+                Some(HostNotification::DocumentChangedRegions { .. })
+            ),
+            "the legacy Regions stream still arrives: {from_v27:?}"
+        );
+        assert!(
+            from_v27
+                .iter()
+                .any(|n| matches!(n, HostNotification::DocumentChangedDelta { .. })),
+            "a v27 plugin receives the categorized delta: {from_v27:?}"
+        );
+        assert_eq!(
+            from_v27.len(),
+            2,
+            "both boundary notifications arrive once each: {from_v27:?}"
+        );
+    }
+
+    #[test]
+    fn text_input_and_input_kind_are_gated_by_api_version() {
+        struct TextPromptCommand {
+            seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        }
+        impl InteractiveCommand for TextPromptCommand {
+            fn prompt(&self) -> String {
+                "Enter label:".into()
+            }
+            fn on_point(&mut self, _pt: [f64; 3]) -> CommandStep {
+                CommandStep::NeedPoint
+            }
+            fn input_kind(&self) -> crate::host::InteractiveInputKind {
+                crate::host::InteractiveInputKind::FreeText
+            }
+            fn on_text_input(&mut self, text: &str) -> CommandStep {
+                self.seen.lock().expect("seen").push(text.to_string());
+                CommandStep::Done
+            }
+        }
+
+        let (host_stream, runner_stream) = connect_pair();
+        let client = V4Client::from_stream_for_test(runner_stream);
+        let interactive: InteractiveRegistry = Rc::new(RefCell::new(HashMap::new()));
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        interactive.borrow_mut().insert(
+            9,
+            Box::new(TextPromptCommand { seen: seen.clone() }) as Box<dyn InteractiveCommand>,
+        );
+        let mut plugin = UnsupportedReplPlugin;
+
+        assert!(matches!(
+            handle_host_request_v4(
+                &mut plugin,
+                &interactive,
+                &client,
+                1,
+                27,
+                HostRequest::GetInputKind { command_id: 9 },
+            ),
+            Some(HostResponse::InputKind(
+                crate::host::InteractiveInputKind::Point
+            ))
+        ));
+        assert!(matches!(
+            handle_host_request_v4(
+                &mut plugin,
+                &interactive,
+                &client,
+                2,
+                27,
+                HostRequest::InteractiveEvent {
+                    command_id: 9,
+                    event: InteractiveEvent::TextInput("ignored".into()),
+                },
+            ),
+            Some(HostResponse::CommandStep(step)) if matches!(*step, CommandStep::NeedPoint)
+        ));
+
+        assert!(matches!(
+            handle_host_request_v4(
+                &mut plugin,
+                &interactive,
+                &client,
+                3,
+                28,
+                HostRequest::GetInputKind { command_id: 9 },
+            ),
+            Some(HostResponse::InputKind(
+                crate::host::InteractiveInputKind::FreeText
+            ))
+        ));
+        assert!(matches!(
+            handle_host_request_v4(
+                &mut plugin,
+                &interactive,
+                &client,
+                4,
+                28,
+                HostRequest::InteractiveEvent {
+                    command_id: 9,
+                    event: InteractiveEvent::TextInput("Hello World".into()),
+                },
+            ),
+            Some(HostResponse::CommandStep(step)) if matches!(*step, CommandStep::Done)
+        ));
+        assert_eq!(*seen.lock().expect("seen"), ["Hello World"]);
+        drop(host_stream);
     }
 }

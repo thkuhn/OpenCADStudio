@@ -96,6 +96,19 @@ impl MTextEditorState {
             .count()
     }
 
+    /// The editor frame's width: the defined box width, widened to the laid-out
+    /// text when an unbreakable word runs past it.
+    pub(in crate::app) fn frame_width(&self) -> f64 {
+        let (lo, hi) = self
+            .glyph_boxes
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), b| {
+                (lo.min(b.local[0]), hi.max(b.local[2]))
+            });
+        let measured = if hi >= lo { f64::from(hi - lo) } else { 0.0 };
+        self.rect_width.max(measured)
+    }
+
     /// Which way the box grows from its attachment point: 1 rightwards,
     /// 2 both ways (centred), -1 leftwards.
     pub(in crate::app) fn box_growth(&self) -> f32 {
@@ -464,6 +477,7 @@ impl crate::app::OpenCADStudio {
                 if let Some(ed) = self.mtext_editor.as_mut() {
                     ed.hidden_source_tab = Some(self.tabs[i].id);
                 }
+                self.refresh_selected_grips();
             }
         } else {
             self.close_mtext_editor();
@@ -586,6 +600,21 @@ mod tests {
         assert!(!app.mtext_commit());
         assert!(app.mtext_editor.is_none());
         assert_eq!(mtexts(&app), 0);
+    }
+
+    #[test]
+    fn a_new_text_takes_typing_after_its_height_is_changed() {
+        let mut app = app();
+        app.open_mtext_editor(DVec3::ZERO, None, "", 2.5, None);
+        let _ = app.update(Message::MTextHeight("5".into()));
+        let _ = app.update(Message::MTextHeight("50".into()));
+        // A click right of an empty text's phantom glyph.
+        let _ = app.update(Message::MTextSelStart(1));
+        app.mtext_type("a");
+        app.mtext_type("b");
+        let ed = app.mtext_editor.as_ref().unwrap();
+        assert_eq!(ed.content.text(), "ab");
+        assert_eq!(ed.height, "50");
     }
 
     #[test]

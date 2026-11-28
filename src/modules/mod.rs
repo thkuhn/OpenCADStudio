@@ -31,7 +31,10 @@ pub mod draw;
 pub mod insert;
 pub mod layout;
 pub mod manage;
+pub mod mesh;
 pub mod model;
+pub mod civil;
+pub mod surface;
 pub mod parametric;
 pub mod table_cell;
 pub mod text_editor;
@@ -39,4 +42,5 @@ pub mod view;
 
 // ── Core module registry ─────────────────────────────────────────────────
 // Hand-written `all_modules()` listing the built-in ribbon tabs.
+pub(crate) mod panel_extras;
 pub mod registry;

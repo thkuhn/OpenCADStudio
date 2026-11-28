@@ -13,13 +13,16 @@
 // Entities not handled by acad_to_render (Viewport, Insert, Hatch, Ole2Frame)
 // are tessellated by the FallbackTess fallback_geometry() path.
 
-use crate::entities::leader::LeaderTess;
+use crate::scene::convert::leader_tess::LeaderTess;
 use document::types::Color as AcadColor;
 use document::{Document, EntityType, Handle};
 use glam::Vec3;
 
 use crate::scene::convert::acad_to_render::{convert, RenderObject};
 use crate::scene::model::wire_model::{DashClosure, SnapHint, TangentGeom, WireModel};
+pub(crate) use crate::display::dim_geom::{
+    append_arrow, arrow_from_block_name, builtin_arrow_from_block_name, ArrowKind, DimGeom,
+};
 
 /// Split an f64 offset-relative coordinate into the double-single (high, low)
 /// f32 pair the renderer consumes. `high + low ≈ value` to ~f64 precision; the
@@ -350,9 +353,10 @@ fn geometric_center(entity: &EntityType) -> Option<glam::DVec3> {
     Some(glam::DVec3::from_array(planar.plane.point_at(center)))
 }
 
-pub(crate) fn points_to_ds(
-    src: impl IntoIterator<Item = [f64; 3]>,
-) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+/// doc(hidden) public only so `benches/wires_rebuild_stages.rs` can time the
+/// production double-single split stage in isolation.
+#[doc(hidden)]
+pub fn points_to_ds(src: impl IntoIterator<Item = [f64; 3]>) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let it = src.into_iter();
     let (lo, hi) = it.size_hint();
     let cap = hi.unwrap_or(lo);
@@ -608,16 +612,18 @@ fn split_mixed_polyline(
                 geom: std::sync::Arc::new(crate::scene::WireGeom {
                     taper_widths,
                     pattern_stations: Vec::new(),
-                    pick_tris: arc_pt,
-                    pick_tris_low: arc_ptl,
                     text_verts: Vec::new(),
                     points,
-                    points_low,
+                    points_low: points_low.into(),
                     snap_pts: Vec::new(),
                     tangent_geoms: vec![tg.clone()],
                     key_vertices: Vec::new(),
-                    fill_tris: vec![],
-                    fill_tris_low: Vec::new(),
+                    surfaces: crate::scene::model::wire_model::WireSurfaces {
+                        pick_tris: arc_pt,
+                        pick_tris_low: arc_ptl,
+                        ..Default::default()
+                    }
+                    .into_optional(),
                     ..crate::scene::WireGeom::default()
                 }),
                 ..Default::default()
@@ -752,16 +758,18 @@ fn split_mixed_polyline(
             geom: std::sync::Arc::new(crate::scene::WireGeom {
                 taper_widths,
                 pattern_stations: Vec::new(),
-                pick_tris: pt,
-                pick_tris_low: ptl,
                 text_verts: Vec::new(),
                 points: line_pts,
-                points_low: line_pts_low,
+                points_low: line_pts_low.into(),
                 snap_pts,
                 tangent_geoms: straight_tangents,
                 key_vertices: key_vertices.to_vec(),
-                fill_tris: vec![],
-                fill_tris_low: Vec::new(),
+                surfaces: crate::scene::model::wire_model::WireSurfaces {
+                    pick_tris: pt,
+                    pick_tris_low: ptl,
+                    ..Default::default()
+                }
+                .into_optional(),
                 ..crate::scene::WireGeom::default()
             }),
             ..Default::default()
@@ -790,8 +798,12 @@ fn split_mixed_polyline(
                 display_visible: true,
                 plot_visible: true,
                 geom: std::sync::Arc::new(crate::scene::WireGeom {
-                    fill_tris,
-                    fill_tris_low,
+                    surfaces: crate::scene::model::wire_model::WireSurfaces {
+                        fill_tris,
+                        fill_tris_low,
+                        ..Default::default()
+                    }
+                    .into_optional(),
                     ..crate::scene::WireGeom::default()
                 }),
                 ..Default::default()
@@ -956,16 +968,18 @@ fn point_cloud_wires(
         geom: std::sync::Arc::new(crate::scene::WireGeom {
             taper_widths: Vec::new(),
             pattern_stations: Vec::new(),
-            pick_tris,
-            pick_tris_low,
             text_verts: Vec::new(),
             points,
-            points_low,
+            points_low: points_low.into(),
             snap_pts: rendered.snap_pts,
             tangent_geoms: rendered.tangent_geoms,
             key_vertices: rendered.key_vertices,
-            fill_tris: Vec::new(),
-            fill_tris_low: Vec::new(),
+            surfaces: crate::scene::model::wire_model::WireSurfaces {
+                pick_tris,
+                pick_tris_low,
+                ..Default::default()
+            }
+            .into_optional(),
             ..crate::scene::WireGeom::default()
         }),
         ..Default::default()
@@ -974,7 +988,7 @@ fn point_cloud_wires(
     if !frame_points.is_empty() {
         let (points, points_low) = points_to_ds(frame_points);
         let mut frame = WireModel::solid(handle.value().to_string(), points, color, selected);
-        frame.points_low = points_low;
+        frame.points_low = points_low.into();
         frame.line_weight_px = line_weight_px;
         frame.display_visible = mode != 0;
         frame.plot_visible = mode == 1;
@@ -1008,7 +1022,7 @@ pub(crate) fn shift_wire_to_world(w: &mut WireModel, origin: [f64; 3]) {
             lo.push(l);
         }
         w.points = hi;
-        w.points_low = lo;
+        w.points_low = lo.into();
     }
     for tv in &mut w.text_verts {
         let (h, l) = split_ds_xyz(
@@ -1077,7 +1091,7 @@ pub fn tessellate(
     let mut drawn = wires.iter_mut().filter(|wire| !wire.points.is_empty());
     if let (Some(wire), None) = (drawn.next(), drawn.next()) {
         let points = wire.points.iter().enumerate().map(|(index, p)| {
-            let low = wire.points_low.get(index).copied().unwrap_or([0.0; 3]);
+            let low = wire.points_low.get(index).unwrap_or([0.0; 3]);
             [
                 p[0] as f64 + low[0] as f64,
                 p[1] as f64 + low[1] as f64,
@@ -1243,16 +1257,18 @@ fn tessellate_wires(
                     geom: std::sync::Arc::new(crate::scene::WireGeom {
                         taper_widths: Vec::new(),
                         pattern_stations: Vec::new(),
-                        pick_tris: Vec::new(),
-                        pick_tris_low: Vec::new(),
                         text_verts: Vec::new(),
                         points: Vec::new(),
-                        points_low: Vec::new(),
+                        points_low: Default::default(),
                         snap_pts: Vec::new(),
                         tangent_geoms: Vec::new(),
                         key_vertices: Vec::new(),
-                        fill_tris,
-                        fill_tris_low,
+                        surfaces: crate::scene::model::wire_model::WireSurfaces {
+                            fill_tris,
+                            fill_tris_low,
+                            ..Default::default()
+                        }
+                        .into_optional(),
                         ..crate::scene::WireGeom::default()
                     }),
                     ..Default::default()
@@ -1273,7 +1289,7 @@ fn tessellate_wires(
             // The viewport and block context re-resolve both off the wire.
             // Selection forces a plain solid highlight.
             let (element_color, element_pattern_length, element_pattern, aci) =
-                crate::entities::mline::element_style(document, m, l.color, &l.linetype, None);
+                crate::scene::mline_style::element_style(document, m, l.color, &l.linetype, None);
             let wcolor = if selected {
                 WireModel::SELECTED
             } else {
@@ -1315,16 +1331,12 @@ fn tessellate_wires(
                     geom: std::sync::Arc::new(crate::scene::WireGeom {
                         taper_widths: Vec::new(),
                         pattern_stations: Vec::new(),
-                        pick_tris: Vec::new(),
-                        pick_tris_low: Vec::new(),
                         text_verts: Vec::new(),
                         points: pts,
-                        points_low: pts_low,
+                        points_low: pts_low.into(),
                         snap_pts: Vec::new(),
                         tangent_geoms: Vec::new(),
                         key_vertices: Vec::new(),
-                        fill_tris: Vec::new(),
-                        fill_tris_low: Vec::new(),
                         ..crate::scene::WireGeom::default()
                     }),
                     ..Default::default()
@@ -1703,8 +1715,12 @@ fn tessellate_wires(
                             aabb: WireModel::UNBOUNDED_AABB,
                             plinegen: true,
                             geom: std::sync::Arc::new(crate::scene::WireGeom {
-                                fill_tris: ft,
-                                fill_tris_low: ftl,
+                                surfaces: crate::scene::model::wire_model::WireSurfaces {
+                                    fill_tris: ft,
+                                    fill_tris_low: ftl,
+                                    ..Default::default()
+                                }
+                                .into_optional(),
                                 ..crate::scene::WireGeom::default()
                             }),
                             ..Default::default()
@@ -1789,16 +1805,18 @@ fn tessellate_wires(
                                         geom: std::sync::Arc::new(crate::scene::WireGeom {
                                             taper_widths: Vec::new(),
                                             pattern_stations: Vec::new(),
-                                            pick_tris: Vec::new(),
-                                            pick_tris_low: Vec::new(),
                                             text_verts: Vec::new(),
                                             points: vec![],
-                                            points_low: Vec::new(),
+                                            points_low: Default::default(),
                                             snap_pts: vec![],
                                             tangent_geoms: vec![],
                                             key_vertices: vec![],
-                                            fill_tris: ft,
-                                            fill_tris_low: ftl,
+                                            surfaces: crate::scene::model::wire_model::WireSurfaces {
+                                                fill_tris: ft,
+                                                fill_tris_low: ftl,
+                                                ..Default::default()
+                                            }
+                                            .into_optional(),
                                             ..crate::scene::WireGeom::default()
                                         }),
                                         ..Default::default()
@@ -1848,16 +1866,12 @@ fn tessellate_wires(
                                         geom: std::sync::Arc::new(crate::scene::WireGeom {
                                             taper_widths: Vec::new(),
                                             pattern_stations: Vec::new(),
-                                            pick_tris: Vec::new(),
-                                            pick_tris_low: Vec::new(),
                                             text_verts: Vec::new(),
                                             points: fp,
-                                            points_low: fpl,
+                                            points_low: fpl.into(),
                                             snap_pts: vec![],
                                             tangent_geoms: vec![],
                                             key_vertices: vec![],
-                                            fill_tris: vec![],
-                                            fill_tris_low: Vec::new(),
                                             ..crate::scene::WireGeom::default()
                                         }),
                                         ..Default::default()
@@ -1915,16 +1929,12 @@ fn tessellate_wires(
                             geom: std::sync::Arc::new(crate::scene::WireGeom {
                                 taper_widths: Vec::new(),
                                 pattern_stations: Vec::new(),
-                                pick_tris: Vec::new(),
-                                pick_tris_low: Vec::new(),
                                 text_verts: Vec::new(),
                                 points: pts,
-                                points_low: low,
+                                points_low: low.into(),
                                 snap_pts: Vec::new(),
                                 tangent_geoms: Vec::new(),
                                 key_vertices: Vec::new(),
-                                fill_tris: vec![],
-                                fill_tris_low: Vec::new(),
                                 ..crate::scene::WireGeom::default()
                             }),
                             ..Default::default()
@@ -1963,17 +1973,13 @@ fn tessellate_wires(
                         geom: std::sync::Arc::new(crate::scene::WireGeom {
                             taper_widths: Vec::new(),
                             pattern_stations: Vec::new(),
-                            pick_tris: Vec::new(),
-                            pick_tris_low: Vec::new(),
                             text_verts: sdf_verts,
                             searchable_text: searchable,
                             points: Vec::new(),
-                            points_low: Vec::new(),
+                            points_low: Default::default(),
                             snap_pts,
                             tangent_geoms: te.tangent_geoms,
                             key_vertices,
-                            fill_tris: vec![],
-                            fill_tris_low: Vec::new(),
                             ..crate::scene::WireGeom::default()
                         }),
                     });
@@ -2035,16 +2041,12 @@ fn tessellate_wires(
                             geom: std::sync::Arc::new(crate::scene::WireGeom {
                                 taper_widths: Vec::new(),
                                 pattern_stations: Vec::new(),
-                                pick_tris: Vec::new(),
-                                pick_tris_low: Vec::new(),
                                 text_verts: Vec::new(),
                                 points: bin.pts,
-                                points_low: bin.pts_low,
+                                points_low: bin.pts_low.into(),
                                 snap_pts: snap,
                                 tangent_geoms: tangents,
                                 key_vertices: keys,
-                                fill_tris: vec![],
-                                fill_tris_low: Vec::new(),
                                 ..crate::scene::WireGeom::default()
                             }),
                             ..Default::default()
@@ -2087,16 +2089,18 @@ fn tessellate_wires(
                             geom: std::sync::Arc::new(crate::scene::WireGeom {
                                 taper_widths: Vec::new(),
                                 pattern_stations: Vec::new(),
-                                pick_tris: Vec::new(),
-                                pick_tris_low: Vec::new(),
                                 text_verts: Vec::new(),
                                 points: Vec::new(),
-                                points_low: Vec::new(),
+                                points_low: Default::default(),
                                 snap_pts: snap,
                                 tangent_geoms: tangents,
                                 key_vertices: keys,
-                                fill_tris: bin.fill_tris,
-                                fill_tris_low: bin.fill_tris_low,
+                                surfaces: crate::scene::model::wire_model::WireSurfaces {
+                                    fill_tris: bin.fill_tris,
+                                    fill_tris_low: bin.fill_tris_low,
+                                    ..Default::default()
+                                }
+                                .into_optional(),
                                 ..crate::scene::WireGeom::default()
                             }),
                             ..Default::default()
@@ -2144,17 +2148,13 @@ fn tessellate_wires(
                         geom: std::sync::Arc::new(crate::scene::WireGeom {
                             taper_widths: Vec::new(),
                             pattern_stations: Vec::new(),
-                            pick_tris: Vec::new(),
-                            pick_tris_low: Vec::new(),
                             text_verts: sdf_verts,
                             searchable_text: searchable,
                             points: Vec::new(),
-                            points_low: Vec::new(),
+                            points_low: Default::default(),
                             snap_pts: Vec::new(),
                             tangent_geoms: Vec::new(),
                             key_vertices: Vec::new(),
-                            fill_tris: vec![],
-                            fill_tris_low: Vec::new(),
                             ..crate::scene::WireGeom::default()
                         }),
                     });
@@ -2186,16 +2186,12 @@ fn tessellate_wires(
                         geom: std::sync::Arc::new(crate::scene::WireGeom {
                             taper_widths: Vec::new(),
                             pattern_stations: Vec::new(),
-                            pick_tris: Vec::new(),
-                            pick_tris_low: Vec::new(),
                             text_verts: Vec::new(),
                             points: Vec::new(),
-                            points_low: Vec::new(),
+                            points_low: Default::default(),
                             snap_pts,
                             tangent_geoms: te.tangent_geoms,
                             key_vertices,
-                            fill_tris: vec![],
-                            fill_tris_low: Vec::new(),
                             ..crate::scene::WireGeom::default()
                         }),
                         ..Default::default()
@@ -2253,25 +2249,34 @@ fn tessellate_wires(
                             geom: std::sync::Arc::new(crate::scene::WireGeom {
                                 taper_widths: Vec::new(),
                                 pattern_stations: Vec::new(),
-                                pick_tris: Vec::new(),
-                                pick_tris_low: Vec::new(),
                                 text_verts: Vec::new(),
+                                // Two strokes: the break keeps the strip from
+                                // joining the end of one to the start of the
+                                // other, a diagonal that shows on block points,
+                                // which are sized in world units.
                                 points: vec![
                                     [x - s, y, z],
                                     [x + s, y, z],
+                                    [f32::NAN; 3],
                                     [x, y - s, z],
                                     [x, y + s, z],
                                 ],
                                 // All four cross points share the Point's residual
                                 // (the cross arms are tiny, < 0.1 m, so the low
                                 // component of the centre is also the right one
-                                // for the arm tips at f32 precision).
-                                points_low: vec![[xl, yl, zl]; 4],
+                                // for the arm tips at f32 precision); the break
+                                // takes a zero, as in `points_to_ds`.
+                                points_low: vec![
+                                    [xl, yl, zl],
+                                    [xl, yl, zl],
+                                    [0.0; 3],
+                                    [xl, yl, zl],
+                                    [xl, yl, zl],
+                                ]
+                                .into(),
                                 snap_pts,
                                 tangent_geoms: te.tangent_geoms,
                                 key_vertices,
-                                fill_tris: vec![],
-                                fill_tris_low: Vec::new(),
                                 ..crate::scene::WireGeom::default()
                             }),
                             ..Default::default()
@@ -2419,16 +2424,18 @@ fn tessellate_wires(
                             geom: std::sync::Arc::new(crate::scene::WireGeom {
                                 taper_widths: Vec::new(),
                                 pattern_stations: Vec::new(),
-                                pick_tris,
-                                pick_tris_low,
                                 text_verts: Vec::new(),
                                 points: local_pts,
-                                points_low: local_pts_low,
+                                points_low: local_pts_low.into(),
                                 snap_pts: snap,
                                 tangent_geoms: tangents,
                                 key_vertices: keys,
-                                fill_tris: vec![],
-                                fill_tris_low: Vec::new(),
+                                surfaces: crate::scene::model::wire_model::WireSurfaces {
+                                    pick_tris,
+                                    pick_tris_low,
+                                    ..Default::default()
+                                }
+                                .into_optional(),
                                 ..crate::scene::WireGeom::default()
                             }),
                             ..Default::default()
@@ -2478,16 +2485,18 @@ fn tessellate_wires(
                         geom: std::sync::Arc::new(crate::scene::WireGeom {
                             taper_widths: Vec::new(),
                             pattern_stations: Vec::new(),
-                            pick_tris: Vec::new(),
-                            pick_tris_low: Vec::new(),
                             text_verts: Vec::new(),
                             points: Vec::new(),
-                            points_low: Vec::new(),
+                            points_low: Default::default(),
                             snap_pts: snap,
                             tangent_geoms: tangents,
                             key_vertices: keys,
-                            fill_tris,
-                            fill_tris_low,
+                            surfaces: crate::scene::model::wire_model::WireSurfaces {
+                                fill_tris,
+                                fill_tris_low,
+                                ..Default::default()
+                            }
+                            .into_optional(),
                             ..crate::scene::WireGeom::default()
                         }),
                         ..Default::default()
@@ -2520,16 +2529,12 @@ fn tessellate_wires(
                         geom: std::sync::Arc::new(crate::scene::WireGeom {
                             taper_widths: Vec::new(),
                             pattern_stations: Vec::new(),
-                            pick_tris: Vec::new(),
-                            pick_tris_low: Vec::new(),
                             text_verts: Vec::new(),
                             points: Vec::new(),
-                            points_low: Vec::new(),
+                            points_low: Default::default(),
                             snap_pts,
                             tangent_geoms: te.tangent_geoms,
                             key_vertices,
-                            fill_tris: vec![],
-                            fill_tris_low: Vec::new(),
                             ..crate::scene::WireGeom::default()
                         }),
                         ..Default::default()
@@ -2582,16 +2587,12 @@ fn tessellate_wires(
                     geom: std::sync::Arc::new(crate::scene::WireGeom {
                         taper_widths: Vec::new(),
                         pattern_stations: station_data,
-                        pick_tris: Vec::new(),
-                        pick_tris_low: Vec::new(),
                         text_verts: Vec::new(),
                         points: local_pts,
-                        points_low: local_pts_low,
+                        points_low: local_pts_low.into(),
                         snap_pts: te.snap_pts,
                         tangent_geoms: te.tangent_geoms,
                         key_vertices,
-                        fill_tris: Vec::new(),
-                        fill_tris_low: Vec::new(),
                         ..crate::scene::WireGeom::default()
                     }),
                     ..Default::default()
@@ -2610,7 +2611,13 @@ fn tessellate_wires(
                                 plinegen: true,
                                 geom: std::sync::Arc::new(crate::scene::WireGeom {
                                     points: base.points[start..end].to_vec(),
-                                    points_low: base.points_low[start..end].to_vec(),
+                                    points_low: base
+                                        .points_low
+                                        .iter()
+                                        .skip(start)
+                                        .take(end - start)
+                                        .collect::<Vec<_>>()
+                                        .into(),
                                     pattern_stations: Vec::new(),
                                     snap_pts: Vec::new(),
                                     tangent_geoms: Vec::new(),
@@ -2633,7 +2640,7 @@ fn tessellate_wires(
                         pattern: [0.0; 8],
                         geom: std::sync::Arc::new(crate::scene::WireGeom {
                             points: solid_pts,
-                            points_low: solid_pts_low,
+                            points_low: solid_pts_low.into(),
                             pattern_stations: Vec::new(),
                             snap_pts: base.snap_pts.clone(),
                             tangent_geoms: base.tangent_geoms.clone(),
@@ -2735,16 +2742,18 @@ fn tessellate_wires(
                     geom: std::sync::Arc::new(crate::scene::WireGeom {
                         taper_widths: Vec::new(),
                         pattern_stations: Vec::new(),
-                        pick_tris,
-                        pick_tris_low,
                         text_verts: Vec::new(),
                         points: local_pts,
-                        points_low: local_pts_low,
+                        points_low: local_pts_low.into(),
                         snap_pts,
                         tangent_geoms: te.tangent_geoms,
                         key_vertices,
-                        fill_tris: vec![],
-                        fill_tris_low: Vec::new(),
+                        surfaces: crate::scene::model::wire_model::WireSurfaces {
+                            pick_tris,
+                            pick_tris_low,
+                            ..Default::default()
+                        }
+                        .into_optional(),
                         ..crate::scene::WireGeom::default()
                     }),
                     ..Default::default()
@@ -2817,16 +2826,18 @@ fn tessellate_wires(
                     geom: std::sync::Arc::new(crate::scene::WireGeom {
                         taper_widths: widths,
                         pattern_stations: Vec::new(),
-                        pick_tris,
-                        pick_tris_low,
                         text_verts: Vec::new(),
                         points: local_pts,
-                        points_low: local_pts_low,
+                        points_low: local_pts_low.into(),
                         snap_pts,
                         tangent_geoms: te.tangent_geoms,
                         key_vertices,
-                        fill_tris: vec![],
-                        fill_tris_low: Vec::new(),
+                        surfaces: crate::scene::model::wire_model::WireSurfaces {
+                            pick_tris,
+                            pick_tris_low,
+                            ..Default::default()
+                        }
+                        .into_optional(),
                         ..crate::scene::WireGeom::default()
                     }),
                     ..Default::default()
@@ -2925,16 +2936,18 @@ fn tessellate_wires(
         geom: std::sync::Arc::new(crate::scene::WireGeom {
             taper_widths: Vec::new(),
             pattern_stations: Vec::new(),
-            pick_tris,
-            pick_tris_low,
             text_verts: Vec::new(),
             points,
-            points_low,
+            points_low: points_low.into(),
             snap_pts,
             tangent_geoms,
             key_vertices,
-            fill_tris: vec![],
-            fill_tris_low: Vec::new(),
+            surfaces: crate::scene::model::wire_model::WireSurfaces {
+                pick_tris,
+                pick_tris_low,
+                ..Default::default()
+            }
+            .into_optional(),
             ..crate::scene::WireGeom::default()
         }),
         ..Default::default()
@@ -2944,7 +2957,7 @@ fn tessellate_wires(
         // the document stays untouched and every piece retains the REGION's
         // source handle. Separate wires keep holes and disconnected edges from
         // acquiring fictitious joining segments or chord midpoint snaps.
-        for piece in crate::modules::draw::modify::explode::explode_entity(entity, document) {
+        for piece in crate::scene::explode::explode_entity(entity, document) {
             let mut boundary = tessellate(
                 document,
                 handle,
@@ -2973,51 +2986,6 @@ fn tessellate_wires(
         }
     }
     wires
-}
-
-#[derive(Clone)]
-pub(crate) enum ArrowKind {
-    None,
-    Triangle {
-        size: f32,
-        filled: bool,
-        size_mul: f32,
-    },
-    /// `width` is the stroke's full width: 0 draws a hairline (Oblique,
-    /// DIMTSZ), more draws a filled band (Architectural tick).
-    Tick {
-        size: f32,
-        width: f32,
-    },
-    Open {
-        size: f32,
-        half_angle: f32,
-    },
-    Dot {
-        size: f32,
-        filled: bool,
-    },
-    /// "Origin indicator": an open circle of diameter `size` around the tip
-    /// and a stroke from the tip back along the leader. "Origin indicator 2"
-    /// (`inner`) adds a circle half that size, and its stroke starts at the
-    /// outer circle.
-    Origin {
-        size: f32,
-        inner: bool,
-    },
-    Box_ {
-        size: f32,
-        filled: bool,
-    },
-    Datum {
-        size: f32,
-        filled: bool,
-    },
-    Custom {
-        size: f32,
-        lines: Vec<[f32; 3]>,
-        fill: Vec<[f32; 3]>,
-    },
 }
 
 pub(crate) fn arrow_from_block(
@@ -3052,111 +3020,6 @@ pub(crate) fn arrow_from_block_with_deferred_hatch(
         .unwrap_or_else(|| arrow_from_block_name(None, dimasz))
 }
 
-/// Canonical block-name → arrow-kind mapping shared by the renderer and the
-/// dimstyle preview so both agree on what a named arrowhead looks like.
-/// Unknown / empty names fall back to the standard filled triangle.
-pub(crate) fn arrow_from_block_name(name: Option<&str>, dimasz: f32) -> ArrowKind {
-    name.and_then(|name| builtin_arrow_from_block_name(name, dimasz))
-        .unwrap_or(ArrowKind::Triangle {
-            size: dimasz,
-            filled: true,
-            size_mul: 1.0,
-        })
-}
-
-fn builtin_arrow_from_block_name(name: &str, dimasz: f32) -> Option<ArrowKind> {
-    // Built-in arrow block names may carry a leading underscore. Normalize it
-    // before matching the canonical names.
-    let n = name.trim().trim_start_matches('_').to_ascii_uppercase();
-    match n.as_str() {
-        "" | "CLOSEDFILLED" => Some(ArrowKind::Triangle {
-            size: dimasz,
-            filled: true,
-            size_mul: 1.0,
-        }),
-        "CLOSED" | "CLOSEDBLANK" => Some(ArrowKind::Triangle {
-            size: dimasz,
-            filled: false,
-            size_mul: 1.0,
-        }),
-        // `_Small` is the reference's "Dot small blank": a circle half the
-        // arrow size across.
-        "SMALL" => Some(ArrowKind::Dot {
-            size: dimasz * 0.5,
-            filled: false,
-        }),
-        "OPEN" => Some(ArrowKind::Open {
-            size: dimasz,
-            half_angle: 9.5_f32.to_radians(),
-        }),
-        "OPEN30" => Some(ArrowKind::Open {
-            size: dimasz,
-            half_angle: 15.0_f32.to_radians(),
-        }),
-        "OPEN90" => Some(ArrowKind::Open {
-            size: dimasz,
-            half_angle: 45.0_f32.to_radians(),
-        }),
-        "DOT" => Some(ArrowKind::Dot {
-            size: dimasz,
-            filled: true,
-        }),
-        "DOTSMALL" => Some(ArrowKind::Dot {
-            size: dimasz * 0.5,
-            filled: true,
-        }),
-        "DOTBLANK" => Some(ArrowKind::Dot {
-            size: dimasz,
-            filled: false,
-        }),
-        "DOTSMALLBLANK" => Some(ArrowKind::Dot {
-            size: dimasz * 0.5,
-            filled: false,
-        }),
-        "ORIGIN" | "ORIGININDICATOR" => Some(ArrowKind::Origin {
-            size: dimasz,
-            inner: false,
-        }),
-        "ORIGIN2" | "ORIGININDICATOR2" => Some(ArrowKind::Origin {
-            size: dimasz,
-            inner: true,
-        }),
-        // `ArrowKind::Tick` draws the stroke `size` to either side of the tip
-        // (total 2·size — its `size` is a half-length, matching DIMTSZ). The
-        // block's stroke runs (-0.5,-0.5)→(0.5,0.5) scaled by DIMASZ, so its
-        // half-length is DIMASZ/√2, not DIMASZ/2 — halving drew every
-        // oblique stroke √2 short of the file's own. (#898)
-        "OBLIQUE" => Some(ArrowKind::Tick {
-            size: dimasz * std::f32::consts::FRAC_1_SQRT_2,
-            width: 0.0,
-        }),
-        // `_ArchTick` is the same stroke as an LWPOLYLINE of constant width
-        // 0.15 (`_Oblique` is a LINE), so it scales to 0.15·DIMASZ.
-        "ARCHTICK" => Some(ArrowKind::Tick {
-            size: dimasz * std::f32::consts::FRAC_1_SQRT_2,
-            width: dimasz * 0.15,
-        }),
-        "BOXFILLED" => Some(ArrowKind::Box_ {
-            size: dimasz,
-            filled: true,
-        }),
-        "BOXBLANK" | "BOX" => Some(ArrowKind::Box_ {
-            size: dimasz,
-            filled: false,
-        }),
-        "DATUMFILLED" | "DATUMTRIANGLEFILLED" => Some(ArrowKind::Datum {
-            size: dimasz,
-            filled: true,
-        }),
-        "DATUMBLANK" | "DATUMTRIANGLE" => Some(ArrowKind::Datum {
-            size: dimasz,
-            filled: false,
-        }),
-        "NONE" => Some(ArrowKind::None),
-        _ => None,
-    }
-}
-
 fn custom_arrow_from_block(
     doc: &Document,
     record: &document::tables::BlockRecord,
@@ -3168,7 +3031,6 @@ fn custom_arrow_from_block(
         || record.is_paper_space()
         || record.flags.is_xref
         || record.flags.is_xref_overlay
-        || record.flags.is_external
     {
         return None;
     }
@@ -3206,6 +3068,41 @@ fn custom_arrow_from_block(
             lines,
             fill,
         })
+    }
+}
+
+#[cfg(test)]
+mod external_arrow_tests {
+    use super::*;
+    #[test]
+    fn an_external_dependent_ordinary_block_remains_a_custom_arrow() {
+        let mut doc = Document::new();
+        let mut record = document::tables::BlockRecord::new("XREF|ARROW");
+        record.handle = doc.allocate_handle();
+        let handle = record.handle;
+        doc.block_records.add(record).unwrap();
+        let mut line = document::entities::Line::from_coords(-1., 0., 0., 0., 0., 0.);
+        line.common.owner_handle = handle;
+        doc.add_entity(EntityType::Line(line)).unwrap();
+        assert!(custom_arrow_from_block(
+            &doc,
+            doc.block_records.get("XREF|ARROW").unwrap(),
+            1.,
+            false
+        )
+        .is_some());
+        doc.block_records
+            .get_mut("XREF|ARROW")
+            .unwrap()
+            .flags
+            .is_external = true;
+        assert!(custom_arrow_from_block(
+            &doc,
+            doc.block_records.get("XREF|ARROW").unwrap(),
+            1.,
+            false
+        )
+        .is_some());
     }
 }
 
@@ -3352,7 +3249,7 @@ fn append_custom_hatch_geometry(
 fn append_custom_band(wire: &WireModel, fill: &mut Vec<[f32; 3]>) {
     let at = |index: usize| {
         let point = wire.points[index];
-        let low = wire.points_low.get(index).copied().unwrap_or([0.0; 3]);
+        let low = wire.points_low.get(index).unwrap_or([0.0; 3]);
         (!point[0].is_nan()).then(|| {
             [
                 point[0] as f64 + low[0] as f64,
@@ -3399,7 +3296,7 @@ fn append_custom_band(wire: &WireModel, fill: &mut Vec<[f32; 3]>) {
 
 fn append_custom_wire_points(
     points: &[[f32; 3]],
-    points_low: &[[f32; 3]],
+    points_low: &crate::scene::model::point_residuals::PointResiduals,
     base: document::types::Vector3,
     out: &mut Vec<[f32; 3]>,
 ) {
@@ -3416,7 +3313,7 @@ fn append_custom_wire_points(
             }
             continue;
         }
-        let low = points_low.get(index).copied().unwrap_or([0.0; 3]);
+        let low = points_low.get(index).unwrap_or([0.0; 3]);
         out.push([
             (point[0] as f64 + low[0] as f64 - base.x) as f32,
             (point[1] as f64 + low[1] as f64 - base.y) as f32,
@@ -3441,25 +3338,10 @@ fn append_custom_fill_points(
     }
 }
 
-pub(crate) struct DimGeom {
-    pub(crate) ext_lines: Vec<[f32; 3]>,
-    pub(crate) dim_lines: Vec<[f32; 3]>,
-    /// Arrowhead / tick outlines of a dimension: drawn solid, never in the
-    /// dimension line's dashes.
-    pub(crate) arrow_lines: Vec<[f32; 3]>,
-    pub(crate) arrow_fill: Vec<[f32; 3]>,
-    /// World-space point that `ext_lines` / `dim_lines` / `arrow_lines` /
-    /// `arrow_fill` were built relative to. Dimension tessellation shifts the
-    /// definition data to a nearby origin so its f32 geometry keeps
-    /// sub-millimetre precision at UTM scale; consumers that need world-space
-    /// points (explode) add this back. Zero for leader and multileader
-    /// arrowheads, whose points are already world-space f32.
-    pub(crate) origin: document::types::Vector3,
-}
-
 impl DimGeom {
     pub(crate) fn new() -> Self {
         Self {
+            ext2_start: None,
             ext_lines: Vec::new(),
             dim_lines: Vec::new(),
             arrow_lines: Vec::new(),
@@ -3563,185 +3445,6 @@ fn fallback_geometry(entity: &EntityType) -> Geometry {
     }
 }
 
-pub(crate) fn push_tri(out: &mut Vec<[f32; 3]>, a: Vec3, b: Vec3, c: Vec3) {
-    out.push([a.x, a.y, a.z]);
-    out.push([b.x, b.y, b.z]);
-    out.push([c.x, c.y, c.z]);
-}
-
-pub(crate) fn append_arrow(g: &mut DimGeom, tip: Vec3, dir: Vec3, arrow: &ArrowKind) {
-    let dir = normalized_or(dir, Vec3::X);
-    let perp = Vec3::new(-dir.y, dir.x, 0.0);
-    match arrow {
-        ArrowKind::None => {}
-        ArrowKind::Triangle {
-            size,
-            filled,
-            size_mul,
-        } => {
-            let size = *size * *size_mul;
-            let base = tip + dir * size;
-            // ~1:6 length:half-width ratio (≈9.5° half-angle) matches
-            // the standard closed-filled block.
-            let half_w = size / 6.0;
-            let left = base + perp * half_w;
-            let right = base - perp * half_w;
-            add_segment(&mut g.dim_lines, tip, left);
-            add_segment(&mut g.dim_lines, left, right);
-            add_segment(&mut g.dim_lines, right, tip);
-            if *filled {
-                push_tri(&mut g.arrow_fill, tip, left, right);
-            }
-        }
-        ArrowKind::Tick { size, width } => {
-            // 45° oblique tick crossing the dim line at the tip; `size` is
-            // the half-length used by DIMTSZ.
-            let off = (dir + perp).normalize_or_zero() * *size;
-            add_segment(&mut g.dim_lines, tip - off, tip + off);
-            if *width > 0.0 {
-                // A wide polyline's band, square at both ends.
-                let side = (perp - dir).normalize_or_zero() * (*width * 0.5);
-                let (a, b) = (tip - off - side, tip - off + side);
-                let (c, d) = (tip + off + side, tip + off - side);
-                push_tri(&mut g.arrow_fill, a, b, c);
-                push_tri(&mut g.arrow_fill, a, c, d);
-            }
-        }
-        ArrowKind::Open { size, half_angle } => {
-            let base = tip + dir * *size;
-            let half_w = *size * half_angle.tan();
-            let left = base + perp * half_w;
-            let right = base - perp * half_w;
-            add_segment(&mut g.dim_lines, tip, left);
-            add_segment(&mut g.dim_lines, tip, right);
-        }
-        ArrowKind::Dot { size, filled } => {
-            let r = *size * 0.5;
-            const N: usize = 16;
-            let mut ring: Vec<Vec3> = Vec::with_capacity(N + 1);
-            for i in 0..=N {
-                let a = i as f32 * std::f32::consts::TAU / N as f32;
-                ring.push(tip + Vec3::new(a.cos() * r, a.sin() * r, 0.0));
-            }
-            add_polyline(&mut g.dim_lines, &ring);
-            if *filled {
-                for i in 0..N {
-                    push_tri(&mut g.arrow_fill, tip, ring[i], ring[i + 1]);
-                }
-            }
-        }
-        ArrowKind::Origin { size, inner } => {
-            // The "_Origin" / "_Origin2" blocks at unit size: an open circle
-            // of radius 0.5 (plus 0.25 for "_Origin2") around the tip and a
-            // stroke back along the leader to 1.0, starting at the centre
-            // ("_Origin") or at the outer circle ("_Origin2").
-            const N: usize = 16;
-            let radii: &[f32] = if *inner { &[0.5, 0.25] } else { &[0.5] };
-            for &k in radii {
-                let r = *size * k;
-                let ring: Vec<Vec3> = (0..=N)
-                    .map(|i| {
-                        let a = i as f32 * std::f32::consts::TAU / N as f32;
-                        tip + Vec3::new(a.cos() * r, a.sin() * r, 0.0)
-                    })
-                    .collect();
-                add_polyline(&mut g.dim_lines, &ring);
-            }
-            let start = if *inner { *size * 0.5 } else { 0.0 };
-            add_segment(&mut g.dim_lines, tip + dir * start, tip + dir * *size);
-        }
-        ArrowKind::Box_ { size, filled } => {
-            let half = *size * 0.5;
-            let p1 = tip - dir * half - perp * half;
-            let p2 = tip + dir * half - perp * half;
-            let p3 = tip + dir * half + perp * half;
-            let p4 = tip - dir * half + perp * half;
-            add_segment(&mut g.dim_lines, p1, p2);
-            add_segment(&mut g.dim_lines, p2, p3);
-            add_segment(&mut g.dim_lines, p3, p4);
-            add_segment(&mut g.dim_lines, p4, p1);
-            if *filled {
-                push_tri(&mut g.arrow_fill, p1, p2, p3);
-                push_tri(&mut g.arrow_fill, p1, p3, p4);
-            }
-        }
-        ArrowKind::Datum { size, filled } => {
-            // Right-pointing triangle with the base perpendicular to the dim
-            // line at the tip and the apex along +dir.
-            let half = *size * 0.5;
-            let base_a = tip + perp * half;
-            let base_b = tip - perp * half;
-            let apex = tip + dir * *size;
-            add_segment(&mut g.dim_lines, base_a, apex);
-            add_segment(&mut g.dim_lines, apex, base_b);
-            add_segment(&mut g.dim_lines, base_b, base_a);
-            if *filled {
-                push_tri(&mut g.arrow_fill, base_a, apex, base_b);
-            }
-        }
-        ArrowKind::Custom { size, lines, fill } => {
-            let transform = |point: &[f32; 3]| {
-                tip - dir * (point[0] * *size) - perp * (point[1] * *size)
-                    + Vec3::Z * (point[2] * *size)
-            };
-            if !lines.is_empty()
-                && !g.dim_lines.is_empty()
-                && !g.dim_lines.last().is_some_and(|point| point[0].is_nan())
-            {
-                g.dim_lines.push([f32::NAN; 3]);
-            }
-            for point in lines {
-                if point[0].is_nan() {
-                    if !g.dim_lines.last().is_some_and(|point| point[0].is_nan()) {
-                        g.dim_lines.push([f32::NAN; 3]);
-                    }
-                    continue;
-                }
-                let point = transform(point);
-                g.dim_lines.push([point.x, point.y, point.z]);
-            }
-            for triangle in fill.chunks_exact(3) {
-                push_tri(
-                    &mut g.arrow_fill,
-                    transform(&triangle[0]),
-                    transform(&triangle[1]),
-                    transform(&triangle[2]),
-                );
-            }
-        }
-    }
-}
-
-pub(crate) fn add_segment(points: &mut Vec<[f32; 3]>, a: Vec3, b: Vec3) {
-    if !points.is_empty() {
-        points.push([f32::NAN, f32::NAN, f32::NAN]);
-    }
-    points.push([a.x, a.y, a.z]);
-    points.push([b.x, b.y, b.z]);
-}
-
-pub(crate) fn add_polyline(points: &mut Vec<[f32; 3]>, polyline: &[Vec3]) {
-    if polyline.len() < 2 {
-        return;
-    }
-    if !points.is_empty() {
-        points.push([f32::NAN, f32::NAN, f32::NAN]);
-    }
-    points.extend(polyline.iter().map(|p| [p.x, p.y, p.z]));
-}
-
-/// Returns the text position of a dimension in DXF world-space (f64, no offset applied).
-/// Used when building a synthetic Text entity so tessellate() can apply world_offset itself.
-/// When the saved `text_middle_point` is zero (no explicit point was written),
-/// computes a fallback from the dim geometry and applies DIMTAD/DIMGAP.
-pub(crate) fn normalized_or(v: Vec3, fallback: Vec3) -> Vec3 {
-    if v.length_squared() <= 1e-12 {
-        fallback
-    } else {
-        v.normalize()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3752,7 +3455,7 @@ mod tests {
         let mut doc = Document::new();
         let circle =
             document::entities::Circle::from_center_radius(document::types::Vector3::ZERO, 0.25);
-        crate::app::define_block_raw_doc(
+        crate::entities::doc_edit::define_block_raw_doc(
             &mut doc,
             "_NONE",
             document::types::Vector3::ZERO,
@@ -3771,7 +3474,7 @@ mod tests {
 
         // AutoCAD's own "_None" is empty: no arrow.
         let mut doc = Document::new();
-        crate::app::define_block_raw_doc(&mut doc, "_None", document::types::Vector3::ZERO, &[]);
+        crate::entities::doc_edit::define_block_raw_doc(&mut doc, "_None", document::types::Vector3::ZERO, &[]);
         let handle = doc.block_records.get("_None").unwrap().handle;
         assert!(matches!(
             arrow_from_block(&doc, handle, 50.0),
@@ -3898,7 +3601,7 @@ mod tests {
     }
 
     #[test]
-    fn test_split_mixed_polyline_straight_lines_have_taper_widths() {
+    fn split_mixed_polyline_straight_lines_have_taper_widths() {
         let tg_line = TangentGeom::Line {
             p1: [0.0, 0.0, 0.0],
             p2: [10.0, 0.0, 0.0],
@@ -4017,7 +3720,7 @@ mod tests {
     }
 
     #[test]
-    fn test_split_mixed_polyline_zero_width_segments_after_tapered_segment() {
+    fn split_mixed_polyline_zero_width_segments_after_tapered_segment() {
         let tg_line = TangentGeom::Line {
             p1: [0.0, 0.0, 0.0],
             p2: [10.0, 0.0, 0.0],
@@ -4089,7 +3792,7 @@ mod tests {
     }
 
     #[test]
-    fn test_split_mixed_polyline_reversed_arc_aligns_endpoints() {
+    fn split_mixed_polyline_reversed_arc_aligns_endpoints() {
         // Clockwise arc from (10.0, 0.0) to (15.0, 5.0).
         // bulge_arc_to_tangent inverts angles so start_angle is at (15.0, 5.0) and end_angle at (10.0, 0.0).
         let tg_arc_reversed = TangentGeom::Arc {
@@ -4135,6 +3838,42 @@ mod tests {
         assert_eq!(inst.start_width, 25.0);
         // params.w (end_width) is at end_angle (physical start, 5.0)
         assert_eq!(inst.params[3], 5.0);
+    }
+
+    #[test]
+    fn a_dot_point_draws_two_strokes_without_a_diagonal() {
+        // Inside a block a dot point is sized in world units (no
+        // world-per-pixel), so a strip joining its strokes shows a diagonal.
+        let mut point = document::entities::Point::default();
+        point.location = document::types::Vector3::new(10.0, 20.0, 0.0);
+        let wires = tessellate(
+            &document::Document::new(),
+            Handle::new(123),
+            &EntityType::Point(point),
+            false,
+            [1.0; 4],
+            0.0,
+            [0.0; 8],
+            1.0,
+            1.0,
+            None,
+            None,
+            [0.0; 4],
+            false,
+        );
+        let [wire] = &wires[..] else {
+            panic!("a dot point is one wire");
+        };
+        let runs: Vec<&[[f32; 3]]> = wire
+            .points
+            .split(|p| p[0].is_nan())
+            .filter(|run| !run.is_empty())
+            .collect();
+        assert_eq!(runs.len(), 2, "two strokes: {:?}", wire.points);
+        assert!(runs.iter().all(|run| run.len() == 2));
+        assert_eq!(runs[0][0][1], runs[0][1][1], "the first stroke is level");
+        assert_eq!(runs[1][0][0], runs[1][1][0], "the second stroke is upright");
+        assert_eq!(wire.points_low.len(), wire.points.len());
     }
 
     #[test]
@@ -4217,7 +3956,10 @@ mod tests {
         assert!(fills(0x00).is_empty(), "no background");
         let own = fills(0x01);
         assert_eq!(own.len(), 1, "a fill of its own colour");
-        assert!(own[0].bg_adapt.is_none(), "its own colour is not the canvas");
+        assert!(
+            own[0].bg_adapt.is_none(),
+            "its own colour is not the canvas"
+        );
         let window = fills(0x03);
         assert_eq!(window.len(), 1, "a fill of the window's colour");
         assert!(

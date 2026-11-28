@@ -1146,36 +1146,34 @@ fn preview_wall_section_bounds(
 
 fn push_preview_body_edges(
     paths: &mut Vec<BakedPath>,
-    body: &cadkernel::brep::Body,
+    body: &ocs_solid::model::Brep,
     project: &impl Fn(f64, f64, f64) -> (f64, f64),
     offset_x: f64,
     offset_z: f64,
     slot: OpeningComponentSlot,
     look_role: OpeningLookRole,
 ) {
-    for edge_key in body.edge_keys() {
-        if let Some(edge) = body.edges.get(edge_key) {
-            if let (Some(start), Some(end)) = (
-                body.vertices.get(edge.start),
-                body.vertices.get(edge.end),
-            ) {
-                push_preview_edge(
-                    paths,
-                    project,
-                    [
-                        start.point[0] + offset_x,
-                        start.point[1],
-                        start.point[2] + offset_z,
-                    ],
-                    [
-                        end.point[0] + offset_x,
-                        end.point[1],
-                        end.point[2] + offset_z,
-                    ],
-                    slot,
-                    Some(look_role),
-                );
-            }
+    for edge in 0..body.edges.len() as u32 {
+        let Some(points) = ocs_solid::model::edge_points(body, edge, 1) else {
+            continue;
+        };
+        for pair in points.windows(2) {
+            push_preview_edge(
+                paths,
+                project,
+                [
+                    pair[0][0] + offset_x,
+                    pair[0][1],
+                    pair[0][2] + offset_z,
+                ],
+                [
+                    pair[1][0] + offset_x,
+                    pair[1][1],
+                    pair[1][2] + offset_z,
+                ],
+                slot,
+                Some(look_role),
+            );
         }
     }
 }

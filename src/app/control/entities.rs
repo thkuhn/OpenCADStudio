@@ -518,14 +518,36 @@ impl OpenCADStudio {
     /// `entities_delete` — erase by handles. Every handle is
     /// checked up front; nothing is erased when one is missing.
     pub(super) fn control_entities_delete(&mut self, req: &Value) -> Result<Task<Message>, Value> {
-        let handles = hex_handles(req, "handles")?;
+        let mut handles = hex_handles(req, "handles")?;
+        let mut seen = std::collections::HashSet::new();
+        handles.retain(|h| seen.insert(*h));
         let i = self.active_tab;
         require_existing(&self.tabs[i].scene.document, &handles)?;
         self.push_undo_snapshot(i, "ENTITIESDELETE");
         self.tabs[i].scene.erase_entities(&handles);
-        self.post_ref_op(i);
-        let erased = handles.len();
-        self.set_control_result(json!({ "erased": erased }));
+        // What the erase left in the drawing, and why.
+        let scene = &self.tabs[i].scene;
+        let skipped: Vec<Value> = handles
+            .iter()
+            .filter_map(|&h| {
+                let entity = scene.document.get_entity(h)?;
+                let reason = if scene.is_layer_locked(h) {
+                    "locked"
+                } else if scene.is_reference_only(h) || scene.native_edit_disabled(h) {
+                    "not_editable"
+                } else if matches!(entity, document::EntityType::Viewport(_)) {
+                    "sheet_viewport"
+                } else {
+                    "not_erased"
+                };
+                Some(json!({ "handle": format!("{:X}", h.value()), "reason": reason }))
+            })
+            .collect();
+        let erased = handles.len() - skipped.len();
+        if erased > 0 {
+            self.post_ref_op(i);
+        }
+        self.set_control_result(json!({ "erased": erased, "skipped": skipped }));
         Ok(Task::none())
     }
 
@@ -634,6 +656,23 @@ impl OpenCADStudio {
             })
         };
 
+        // Report what the transform paths leave alone instead of counting
+        // it as affected.
+        let scene = &self.tabs[i].scene;
+        let skipped: Vec<Value> = handles
+            .iter()
+            .filter_map(|&h| {
+                let reason = if scene.is_layer_locked(h) {
+                    "locked"
+                } else if scene.is_fixed_in_place(h) {
+                    "civil_object_not_transformable"
+                } else {
+                    return None;
+                };
+                Some(json!({ "handle": format!("{:X}", h.value()), "reason": reason }))
+            })
+            .collect();
+        let movable = handles.len() - skipped.len();
         self.push_undo_snapshot(i, "ENTITIESTRANSFORM");
         let scene = &mut self.tabs[i].scene;
         let mut created: Vec<String> = Vec::new();
@@ -642,7 +681,7 @@ impl OpenCADStudio {
             "move" | "rotate" | "scale" => {
                 let t = transform(req)?;
                 scene.transform_entities(&handles, &t);
-                affected = handles.len();
+                affected = movable;
             }
             "mirror" => {
                 let t = transform(req)?;
@@ -655,7 +694,7 @@ impl OpenCADStudio {
                 } else {
                     scene.transform_entities(&handles, &t);
                 }
-                affected = handles.len();
+                affected = movable;
             }
             "copy" => {
                 let t = transform(req)?;
@@ -664,7 +703,7 @@ impl OpenCADStudio {
                     .into_iter()
                     .map(|h| format!("{:X}", h.value()))
                     .collect();
-                affected = handles.len();
+                affected = movable;
             }
             "array" => {
                 let rows = req["rows"].as_u64().unwrap_or(1).clamp(1, 100) as i32;
@@ -689,7 +728,7 @@ impl OpenCADStudio {
                         );
                     }
                 }
-                affected = handles.len();
+                affected = movable;
             }
             other => {
                 return Err(failure(
@@ -704,6 +743,7 @@ impl OpenCADStudio {
         self.set_control_result(json!({
             "affected": affected,
             "created": created,
+            "skipped": skipped,
         }));
         Ok(Task::none())
     }

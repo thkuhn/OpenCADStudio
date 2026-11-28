@@ -11,102 +11,9 @@
 use crate::snap::SnapType;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum AutoConstraintKind {
-    Coincident,
-    Collinear,
-    Parallel,
-    Perpendicular,
-    Tangent,
-    Concentric,
-    Horizontal,
-    Vertical,
-    Equal,
-}
-
-impl AutoConstraintKind {
-    pub const ALL: [Self; 9] = [
-        Self::Coincident,
-        Self::Collinear,
-        Self::Parallel,
-        Self::Perpendicular,
-        Self::Tangent,
-        Self::Concentric,
-        Self::Horizontal,
-        Self::Vertical,
-        Self::Equal,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Coincident => "Coincident",
-            Self::Collinear => "Collinear",
-            Self::Parallel => "Parallel",
-            Self::Perpendicular => "Perpendicular",
-            Self::Tangent => "Tangent",
-            Self::Concentric => "Concentric",
-            Self::Horizontal => "Horizontal",
-            Self::Vertical => "Vertical",
-            Self::Equal => "Equal",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct AutoConstrainSettings {
-    pub priority: Vec<AutoConstraintKind>,
-    pub enabled: Vec<AutoConstraintKind>,
-    pub tangent_must_share_point: bool,
-    pub perpendicular_must_intersect: bool,
-    pub distance_tolerance: f64,
-    pub angle_tolerance_deg: f64,
-}
-
-impl Default for AutoConstrainSettings {
-    fn default() -> Self {
-        Self {
-            priority: AutoConstraintKind::ALL.to_vec(),
-            // Keep Equal available without creating redundant relations
-            // between equal-length segments by default.
-            enabled: AutoConstraintKind::ALL
-                .into_iter()
-                .filter(|kind| *kind != AutoConstraintKind::Equal)
-                .collect(),
-            tangent_must_share_point: true,
-            perpendicular_must_intersect: true,
-            distance_tolerance: 0.05,
-            angle_tolerance_deg: 1.0,
-        }
-    }
-}
-
-impl AutoConstrainSettings {
-    pub fn sanitize(&mut self) {
-        let mut priority = Vec::with_capacity(AutoConstraintKind::ALL.len());
-        for kind in self.priority.iter().copied().chain(AutoConstraintKind::ALL) {
-            if !priority.contains(&kind) {
-                priority.push(kind);
-            }
-        }
-        self.priority = priority;
-        self.enabled
-            .retain(|kind| AutoConstraintKind::ALL.contains(kind));
-        self.enabled.sort_by_key(|kind| {
-            self.priority
-                .iter()
-                .position(|candidate| candidate == kind)
-                .unwrap_or(usize::MAX)
-        });
-        self.enabled.dedup();
-        if !self.distance_tolerance.is_finite() || self.distance_tolerance < 0.0 {
-            self.distance_tolerance = 0.05;
-        }
-        if !self.angle_tolerance_deg.is_finite() || self.angle_tolerance_deg < 0.0 {
-            self.angle_tolerance_deg = 1.0;
-        }
-    }
-}
+pub use crate::scene::auto_constrain::{AutoConstrainSettings, AutoConstraintKind};
+pub use crate::modules::annotate::txt2mtxt::Txt2MtxtSettings;
+pub use crate::modules::insert::insert_block::BlockInsertOptions;
 
 /// Check Spelling preferences kept with the profile.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -121,23 +28,6 @@ pub struct SpellPrefs {
     pub custom_files: Vec<String>,
     /// The custom dictionary file in use; None: the word list above.
     pub current_custom: Option<usize>,
-}
-
-/// TXT2MTXT (Combine Text) settings, the profile values
-/// TXT2MTXTCOMBINEMTEXT, TXT2MTXTTEXTORDER, TXT2MTXTWORDWRAP and
-/// TXT2MTXTLINESPACING.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Txt2MtxtSettings {
-    /// Combine everything into one MTEXT (else each TEXT becomes its own).
-    pub combine: bool,
-    /// Keep the selection order (else sort top-down).
-    pub select_order: bool,
-    /// Run the lines on separated by spaces in a computed width (else one
-    /// paragraph per object).
-    pub word_wrap: bool,
-    /// Force uniform line spacing (always on while word-wrap is).
-    pub uniform_spacing: bool,
 }
 
 /// The Inspection Dimension window's last values, offered the next time.
@@ -164,17 +54,6 @@ impl Default for DimInspectSettings {
     }
 }
 
-impl Default for Txt2MtxtSettings {
-    fn default() -> Self {
-        Self {
-            combine: true,
-            select_order: false,
-            word_wrap: true,
-            uniform_spacing: true,
-        }
-    }
-}
-
 /// Cursor shown over the drawing viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CursorType {
@@ -193,6 +72,9 @@ impl CursorType {
         }
     }
 }
+
+/// Where the classic pull-down menus show; it lives with the menu bar.
+pub use crate::ui::menu_bar::MenuBarPosition;
 
 /// What a right-click in the drawing area does (SHORTCUTMENU in commercial solutions /
 /// "Right-click Customization").
@@ -627,6 +509,22 @@ pub(crate) fn snaps_from_osmode(osmode: i32) -> (Vec<SnapType>, bool) {
     (modes, osmode & OSMODE_SUPPRESS == 0)
 }
 
+fn deserialize_link_display<'de, D>(
+    deserializer: D,
+) -> Result<crate::ui::node_graph::LinkDisplay, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use crate::ui::node_graph::LinkDisplay;
+    use serde::Deserialize;
+    let name = String::deserialize(deserializer).unwrap_or_default();
+    Ok(match name.as_str() {
+        "labels" => LinkDisplay::Labels,
+        "selection" => LinkDisplay::Selection,
+        _ => LinkDisplay::Wires,
+    })
+}
+
 fn deserialize_options_tab<'de, D>(
     deserializer: D,
 ) -> Result<crate::ui::window::options::OptionsTab, D::Error>
@@ -817,6 +715,9 @@ pub struct UserSettings {
     pub spacemouse: crate::input::spacemouse::Preferences,
     pub dyn_input: bool,
     pub dyn_mode: i16,
+    pub dyn_pointer_cartesian: bool,
+    pub dyn_pointer_absolute: bool,
+    pub dyn_pointer_on_type: bool,
     pub polar: bool,
     pub polar_increment_deg: f32,
     pub zoom_wheel_reversed: bool,
@@ -827,15 +728,23 @@ pub struct UserSettings {
     /// Scrolling pans and Ctrl+scroll (a touchpad pinch) zooms, for a
     /// touchpad that reports two-finger drags as wheel scrolls.
     pub touchpad_pan: bool,
+    /// The numeric keypad's decimal key always types a decimal point; off,
+    /// it types the layout's character (a comma then separates coordinates).
+    pub keypad_decimal_point: bool,
     /// Interface scale in percent, on top of the display's own scale.
     pub ui_scale_percent: u16,
     pub zoom_factor: i32,
     /// CURSORSIZE: normalized crosshair reach; 5 retains the original 60 px arms.
     pub cursor_size: i32,
-    /// PICKBOX: normalized visible-box and click-aperture size.
+    /// PICKBOX: the pick box half-size in screen pixels. Stored under a
+    /// new name: the old key held a scaled value (3 drew 8 pixels).
+    #[serde(rename = "pickbox")]
     pub pick_box: i32,
     /// APERTURE: object-snap capture radius in screen pixels.
     pub aperture: f32,
+    /// The Magnet of AUTOSNAP (bit 4): while an object snap marker shows,
+    /// the crosshairs are drawn on the snap point, not at the pointer.
+    pub autosnap_magnet: bool,
     /// HPASSOC: new hatches follow their boundary objects.
     pub hatch_associative: bool,
     /// HPGAPTOL: largest boundary gap HATCH/BOUNDARY picks treat as closed.
@@ -853,6 +762,10 @@ pub struct UserSettings {
     pub hatch_boundary_warning_off: bool,
     /// MENUBAR: the classic pull-down menus show above the ribbon.
     pub show_menu_bar: bool,
+    /// Where the pull-down menus show while MENUBAR is 1.
+    pub menu_bar_position: MenuBarPosition,
+    /// STATUSBAR 0 hid the status bar along the bottom of the window.
+    pub status_bar_hidden: bool,
     /// RIBBONCLOSE hid the ribbon; RIBBON brings it back.
     pub ribbon_closed: bool,
     /// COMMANDLINEHIDE (Ctrl+9) hid the command line; COMMANDLINE shows it.
@@ -941,6 +854,9 @@ pub struct UserSettings {
     pub hyperlink_options: bool,
     /// XDWGFADECTL: how much referenced drawings fade (-90..=90; negative is off).
     pub xref_fade: i32,
+    /// LAYLOCKFADECTL: how much objects on locked layers fade (-90..=90;
+    /// negative is off).
+    pub layer_lock_fade: i32,
     /// FILEDIA: file dialogs of commands that have a command-line form.
     pub file_dia: bool,
     /// OLEHIDE: which OLE objects show (0 all, 1 paper space, 2 model space, 3 none).
@@ -999,6 +915,8 @@ pub struct UserSettings {
     /// LAYOUTCREATEVIEWPORT: a layout opened for the first time gets a
     /// viewport.
     pub layout_create_viewport: bool,
+    /// PICKLOCKED: objects on a locked layer can be selected.
+    pub pick_locked: bool,
     /// PDFSHXTEXT's recognition settings (fonts, threshold, PDFSHXLAYER,
     /// PDFSHXBESTFONT, PDFSHXTEXTSETTINGS).
     pub pdf_shx_text: crate::modules::insert::pdf_shx_text::ShxTextSettings,
@@ -1006,6 +924,10 @@ pub struct UserSettings {
     pub dgn_import: crate::modules::insert::dgn_import::DgnImportSettings,
     /// Nested-copy symbol handling: false inserts, true binds.
     pub ncopy_bind: bool,
+    /// How the node graph shows links (wires, labels, or labels with the
+    /// selected node's wires); unknown names fall back to wires.
+    #[serde(default, deserialize_with = "deserialize_link_display")]
+    pub node_graph_links: crate::ui::node_graph::LinkDisplay,
     /// Last Options page; unknown saved names fall back without rejecting the config.
     #[serde(default, deserialize_with = "deserialize_options_tab")]
     pub options_tab: crate::ui::window::options::OptionsTab,
@@ -1022,6 +944,7 @@ pub struct UserSettings {
     pub ucs_icon_at_origin: bool,
     /// Selection cycling: a click where objects overlap opens a picker.
     pub selection_cycling: bool,
+    pub selection_cycling_mode: Option<i16>,
     /// OSNAPZ: object snaps take the current elevation instead of the
     /// snapped object's Z.
     pub osnap_z: bool,
@@ -1086,10 +1009,6 @@ pub struct UserSettings {
     /// Linked plugin source repositories (`owner/repo`) the marketplace installs
     /// from.
     pub plugin_repos: Vec<String>,
-    /// Command-line literal-space mode: when on, Space stays in the input
-    /// instead of submitting (as if every line started with `>`), until the
-    /// user toggles it back off.
-    pub literal_spaces: bool,
     /// Height of the expanded command-history editor in logical pixels.
     pub command_history_height: f32,
     /// Running object-snap set + master toggle as an `$OSMODE`-style bitmask.
@@ -1164,9 +1083,12 @@ pub struct UserSettings {
     /// (Shift removes); `false` = OS-style — a click REPLACES the selection
     /// and Shift+click toggles membership.
     pub pick_add: bool,
-    /// PICKDRAG (#226): `false` (default) = press-drag draws the freeform
-    /// lasso; `true` = press-drag draws a rectangle marquee instead.
+    pub pick_add_retains: bool,
+    /// Legacy rectangle flag, read when an older profile has no PICKDRAG mode.
     pub pick_drag_rect: bool,
+    pub pick_drag_mode: Option<u8>,
+    pub pick_auto: u8,
+    pub pick_first: bool,
     /// Show the floating Quick Properties panel when objects are selected.
     pub quick_properties: bool,
     /// QPLOCATION 1: the Quick Properties panel floats where it was last
@@ -1241,6 +1163,17 @@ pub struct UserSettings {
     /// 4 details, 5 list.
     #[serde(default = "default_block_view")]
     pub block_palette_view: u8,
+    /// Blocks palette: the tab it was left on (0 Current Drawing, 1 Recent,
+    /// 2 Favorites, 3 Libraries).
+    #[serde(default)]
+    pub block_palette_tab: u8,
+    /// Blocks palette: the library folder the Libraries tab showed last; it
+    /// opens there again unless BLOCKNAVIGATE names a folder.
+    #[serde(default)]
+    pub block_library_folder: String,
+    /// Files palette: the folder it showed last.
+    #[serde(default)]
+    pub files_palette_folder: String,
     /// Blocks palette insertion options.
     #[serde(default)]
     pub block_insert: BlockInsertOptions,
@@ -1268,6 +1201,10 @@ pub struct UserSettings {
     /// COUNTSERVICE (default on).
     #[serde(default = "default_true")]
     pub count_service: bool,
+    /// GEOMETRYCLEANUPZOOMPAN (default on): a pick in the Geometry Cleanup
+    /// palette zooms to the error.
+    #[serde(default = "default_true")]
+    pub geometry_cleanup_zoom_pan: bool,
     /// Count - Invalid Area: 0 ask, 1 undo, 2 count all of model space.
     #[serde(default)]
     pub count_invalid_area: u8,
@@ -1317,40 +1254,6 @@ impl Default for RefEditOptions {
             attributes: false,
             lock: true,
             nested: false,
-        }
-    }
-}
-
-/// The Blocks palette's insertion options.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct BlockInsertOptions {
-    pub insertion_point: bool,
-    pub scale: bool,
-    pub uniform: bool,
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub rotation: bool,
-    pub angle: f64,
-    pub auto_placement: bool,
-    pub repeat: bool,
-    pub explode: bool,
-}
-
-impl Default for BlockInsertOptions {
-    fn default() -> Self {
-        Self {
-            insertion_point: true,
-            scale: false,
-            uniform: false,
-            x: 1.0,
-            y: 1.0,
-            z: 1.0,
-            rotation: false,
-            angle: 0.0,
-            auto_placement: true,
-            repeat: false,
-            explode: false,
         }
     }
 }
@@ -1477,6 +1380,9 @@ impl Default for UserSettings {
             spacemouse: crate::input::spacemouse::Preferences::default(),
             dyn_input: true,
             dyn_mode: 3,
+            dyn_pointer_cartesian: false,
+            dyn_pointer_absolute: false,
+            dyn_pointer_on_type: false,
             polar: false,
             polar_increment_deg: 45.0,
             zoom_wheel_reversed: false,
@@ -1484,11 +1390,14 @@ impl Default for UserSettings {
             dynamic_ucs: true,
             // A Mac's built-in trackpad is the common case there.
             touchpad_pan: cfg!(target_os = "macos"),
+            keypad_decimal_point: true,
             ui_scale_percent: 100,
             zoom_factor: 60,
             cursor_size: 5,
-            pick_box: 3,
+            pick_box: 5,
             aperture: crate::snap::DEFAULT_OSNAP_RADIUS_PX,
+            // On, as in the initial AUTOSNAP value 63.
+            autosnap_magnet: true,
             hatch_associative: true,
             hatch_gap_tolerance: 0.0,
             hatch_start_method: 0,
@@ -1497,10 +1406,13 @@ impl Default for UserSettings {
             hatch_path_alignment: 0,
             hatch_boundary_warning_off: false,
             show_menu_bar: false,
+            menu_bar_position: MenuBarPosition::OwnRow,
+            status_bar_hidden: false,
             ribbon_closed: false,
             command_line_hidden: false,
             layer_columns: Vec::new(),
             ribbon_layers_follow_filter: false,
+            node_graph_links: crate::ui::node_graph::LinkDisplay::Wires,
             options_tab: crate::ui::window::options::OptionsTab::General,
             show_viewcube: true,
             navvcube_opacity: 50,
@@ -1508,6 +1420,7 @@ impl Default for UserSettings {
             show_viewport_controls: true,
             ucs_icon_at_origin: true,
             selection_cycling: false,
+            selection_cycling_mode: None,
             osnap_z: false,
             select_similar_mode: crate::scene::SELECT_SIMILAR_DEFAULT,
             double_click_block_refedit: false,
@@ -1539,6 +1452,7 @@ impl Default for UserSettings {
             annotation_scale_prompt: true,
             hyperlink_options: true,
             xref_fade: 50,
+            layer_lock_fade: 50,
             file_dia: true,
             ole_hide: 0,
             ole_quality: 3,
@@ -1565,6 +1479,7 @@ impl Default for UserSettings {
             ucs_ortho: true,
             ucs_view: true,
             layout_create_viewport: true,
+            pick_locked: true,
             pdf_shx_text: Default::default(),
             dgn_import: Default::default(),
             ncopy_bind: false,
@@ -1586,7 +1501,6 @@ impl Default for UserSettings {
             gpu_warning_silenced: String::new(),
             disabled_plugins: Vec::new(),
             plugin_repos: Vec::new(),
-            literal_spaces: false,
             command_history_height: crate::ui::command_line::HISTORY_HEIGHT_DEFAULT,
             // Snapper::default(): END|MID|CEN|NODE|QUAD|INT (63), master on.
             // Object snap is a drafting aid users expect to be live from the
@@ -1614,7 +1528,11 @@ impl Default for UserSettings {
             script_commands: true,
             default_save_format: crate::io::DEFAULT_SAVE_FORMAT.to_string(),
             pick_add: true,
+            pick_add_retains: true,
             pick_drag_rect: false,
+            pick_drag_mode: None,
+            pick_auto: 5,
+            pick_first: true,
             quick_properties: false,
             quick_properties_float: false,
             quick_properties_pos: [40.0, 40.0],
@@ -1638,6 +1556,9 @@ impl Default for UserSettings {
             block_favorites: Vec::new(),
             block_libraries: Vec::new(),
             block_palette_view: 1,
+            block_palette_tab: 0,
+            block_library_folder: String::new(),
+            files_palette_folder: String::new(),
             block_insert: BlockInsertOptions::default(),
             block_mru_list: 50,
             block_redefine_mode: 1,
@@ -1647,6 +1568,7 @@ impl Default for UserSettings {
             count_color: 3,
             count_error_color: 1,
             count_service: true,
+            geometry_cleanup_zoom_pan: true,
             count_invalid_area: 0,
             sheet_set: Default::default(),
             quick_calc: Default::default(),
@@ -1891,6 +1813,39 @@ mod tests {
         assert_eq!(clamp_quad_hover_delay_ms(0), 0);
         assert_eq!(clamp_quad_hover_delay_ms(300), 300);
         assert_eq!(clamp_quad_hover_delay_ms(9999), 2000);
+    }
+
+    #[test]
+    fn node_graph_links_default_to_wires_and_round_trip() {
+        use crate::ui::node_graph::LinkDisplay;
+
+        let old: UserSettings = serde_json::from_str(r#"{"pick_add": true}"#).unwrap();
+        assert_eq!(old.node_graph_links, LinkDisplay::Wires);
+        let unknown: UserSettings =
+            serde_json::from_str(r#"{"node_graph_links": "ribbons"}"#).unwrap();
+        assert_eq!(unknown.node_graph_links, LinkDisplay::Wires);
+        for links in LinkDisplay::ALL {
+            let settings = UserSettings {
+                node_graph_links: links,
+                ..UserSettings::default()
+            };
+            let json = serde_json::to_string(&settings).unwrap();
+            let back: UserSettings = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.node_graph_links, links);
+        }
+    }
+
+    #[test]
+    fn the_autosnap_magnet_defaults_to_on_and_round_trips() {
+        let old: UserSettings = serde_json::from_str(r#"{"pick_add": true}"#).unwrap();
+        assert!(old.autosnap_magnet);
+        let settings = UserSettings {
+            autosnap_magnet: false,
+            ..UserSettings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let back: UserSettings = serde_json::from_str(&json).unwrap();
+        assert!(!back.autosnap_magnet);
     }
 
     #[test]

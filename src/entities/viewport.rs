@@ -5,7 +5,7 @@ use crate::entities::common::{
 };
 use crate::entities::transform::EntityTransform;
 
-use crate::scene::model::object::{GripApply, GripDef, PropSection, PropValue, Property};
+use crate::entities::object::{GripApply, GripDef, PropSection, PropValue, Property};
 
 // ── Standard scale options ────────────────────────────────────────────────
 
@@ -81,7 +81,7 @@ fn grips(vp: &Viewport) -> Vec<GripDef> {
 fn properties(vp: &Viewport) -> Vec<PropSection> {
     let scale_opts: Vec<String> = STANDARD_SCALES.iter().map(|(s, _)| s.to_string()).collect();
     let effective_scale =
-        crate::scene::vp_effective_scale(vp.custom_scale, vp.view_height, vp.height);
+        vp_effective_scale(vp.custom_scale, vp.view_height, vp.height);
     let current_scale_label = scale_label(effective_scale);
 
     let shade_opts: Vec<String> = SHADE_PLOT_LABELS.iter().map(|s| s.to_string()).collect();
@@ -182,6 +182,29 @@ fn properties(vp: &Viewport) -> Vec<PropSection> {
                 ro("Linked to Sheet View", "vp_sheet_view", String::new()),
             ],
         },
+        PropSection {
+            title: "Clipping".into(),
+            props: vec![
+                Property {
+                    label: "Front clip".into(),
+                    field: "vp_front_clipping",
+                    value: PropValue::BoolToggle {
+                        field: "vp_front_clipping",
+                        value: vp.status.front_clipping,
+                    },
+                },
+                edit("Front clip offset", "vp_front_clip", vp.front_clip_z),
+                Property {
+                    label: "Back clip".into(),
+                    field: "vp_back_clipping",
+                    value: PropValue::BoolToggle {
+                        field: "vp_back_clipping",
+                        value: vp.status.back_clipping,
+                    },
+                },
+                edit("Back clip offset", "vp_back_clip", vp.back_clip_z),
+            ],
+        },
     ]
 }
 
@@ -232,6 +255,24 @@ fn apply_geom_prop(vp: &mut Viewport, field: &str, value: &str) {
         "vp_ucs_icon" => {
             vp.ucs_icon_visible = if value == "toggle" {
                 !vp.ucs_icon_visible
+            } else {
+                value == "true"
+            };
+            return;
+        }
+        "vp_front_clipping" => {
+            vp.status.front_clipping = if value == "toggle" {
+                !vp.status.front_clipping
+            } else {
+                value == "true"
+            };
+            // The offset typed here places the plane; "at eye" ignores it.
+            vp.status.front_clip_not_at_eye |= vp.status.front_clipping;
+            return;
+        }
+        "vp_back_clipping" => {
+            vp.status.back_clipping = if value == "toggle" {
+                !vp.status.back_clipping
             } else {
                 value == "true"
             };
@@ -466,20 +507,37 @@ fn resize_from_corners(vp: &mut Viewport, a: (f64, f64), b: (f64, f64)) -> bool 
 }
 
 fn apply_transform(vp: &mut Viewport, t: &EntityTransform) {
-    crate::scene::view::transform::apply_standard_entity_transform(vp, t, |entity, p1, p2| {
-        crate::scene::view::transform::reflect_xy_point(
+    // Moving, scaling or rotating the frame on the sheet leaves the model view
+    // where it was: target, view direction and UCS are model-space values, and
+    // transforming them with the sheet point shifted the content (#3329).
+    let model_view = (
+        vp.view_target,
+        vp.view_direction,
+        vp.ucs_origin,
+        vp.ucs_x_axis,
+        vp.ucs_y_axis,
+    );
+    crate::entities::transform::apply_standard_entity_transform(vp, t, |entity, p1, p2| {
+        crate::entities::transform::reflect_xy_point(
             &mut entity.center.x,
             &mut entity.center.y,
             p1,
             p2,
         );
     });
+    (
+        vp.view_target,
+        vp.view_direction,
+        vp.ucs_origin,
+        vp.ucs_x_axis,
+        vp.ucs_y_axis,
+    ) = model_view;
 }
 
 crate::impl_entity_basics!(Viewport);
 
 impl crate::entities::traits::FallbackTess for Viewport {
-    fn fallback_geometry(&self) -> crate::scene::convert::tess_util::FallbackGeometry {
+    fn fallback_geometry(&self) -> crate::display::tess_util::FallbackGeometry {
         // A clipped viewport uses its linked boundary entity as its visible
         // frame. Drawing the viewport's rectangular extents as well leaves an
         // incorrect box around polygonal/Object MVIEW results.
@@ -502,6 +560,30 @@ impl crate::entities::traits::FallbackTess for Viewport {
         // Midpoint to each edge, as on any closed polyline.
         (pts.clone(), vec![], vec![], pts)
     }
+}
+
+/// Resolve a viewport's paper-to-model scale ratio from its two
+/// DXF-derived sources.
+///
+/// `view_height` is canonical. `custom_scale` is the fallback when it is
+/// missing or zero.
+#[inline]
+pub fn vp_effective_scale(custom_scale: f64, view_height: f64, vp_height: f64) -> f64 {
+    if view_height.abs() > 1e-9 {
+        return vp_height / view_height;
+    }
+    if custom_scale.abs() > 1e-9 {
+        return custom_scale;
+    }
+    1.0
+}
+
+/// Length dimensions store raw distances in their owning space. The displayed
+/// value uses `user_lfac * viewport_compensation`; angular dimensions are exempt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeasurementScale {
+    pub user_lfac: f64,
+    pub viewport_compensation: f64,
 }
 
 #[cfg(test)]

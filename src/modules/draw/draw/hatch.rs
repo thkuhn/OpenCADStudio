@@ -8,9 +8,11 @@ use crate::scene::model::wire_model::WireModel;
 use crate::t;
 use document::Handle;
 use glam::DVec3;
-use kernel::geom2d::{
+use ocs_geom::geom2d::{
     bounded_faces, contains, ring_nesting_depths, signed_area, Curve, Line, Tolerance,
 };
+pub use crate::entities::hatch::{HatchFill, HatchPrefs, HatchSettings};
+pub use crate::entities::hatch::GRADIENT_COLORS;
 
 // ── Icons ──────────────────────────────────────────────────────────────────
 
@@ -244,76 +246,6 @@ pub fn last_pattern_name(fallback: &str) -> String {
     }
 }
 
-/// The boundary method and draw mode HATCH and GRADIENT start with, kept in
-/// the profile.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HatchPrefs {
-    /// 0 pick internal point, 1 select objects, 2 draw.
-    pub method: u8,
-    /// Draw mode Path (else Area).
-    pub path: bool,
-    /// Path width.
-    pub width: f64,
-    /// Path alignment: 0 center, 1 inside, 2 outside.
-    pub alignment: u8,
-}
-
-impl Default for HatchPrefs {
-    fn default() -> Self {
-        Self {
-            method: 0,
-            path: false,
-            width: 0.25,
-            alignment: 0,
-        }
-    }
-}
-
-/// What a hatch is filled with.
-#[derive(Clone, Debug, PartialEq)]
-pub enum HatchFill {
-    Solid,
-    Pattern(String),
-    /// Parallel lines `spacing` apart, crossed at 90° when `double`.
-    User {
-        spacing: f64,
-        double: bool,
-    },
-    Gradient(GradientKind, bool),
-}
-
-/// HATCH's settings as the Hatch panel shows and edits them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct HatchSettings {
-    /// Solid, a named pattern, user-defined lines or a gradient.
-    pub fill: HatchFill,
-    pub angle_deg: f64,
-    pub scale: f64,
-    pub origin: [f64; 2],
-    /// 0 pick internal point, 1 select objects, 2 draw.
-    pub method: u8,
-    pub islands: document::entities::HatchStyleType,
-    pub associative: bool,
-    pub separate: bool,
-    pub keep_boundaries: bool,
-    pub gap_tolerance: f64,
-    /// `None`: the current colour.
-    pub color: Option<document::types::Color>,
-    /// `None`: no background colour.
-    pub background: Option<document::types::Color>,
-    /// `None`: the current layer.
-    pub layer: Option<String>,
-    /// `None`: the current transparency; else 0–90 percent.
-    pub transparency: Option<u8>,
-    /// GFCLR1 / GFCLR2.
-    pub gradient_colors: [document::types::Color; 2],
-    /// HPDRAWORDER: 0 none, 1 back, 2 front, 3 behind the boundary,
-    /// 4 in front of the boundary.
-    pub draw_order: u8,
-    /// HPANNOTATIVE.
-    pub annotative: bool,
-}
-
 /// The prompt HATCH is at besides its boundary method's own prompt.
 #[derive(Clone, Copy, PartialEq)]
 enum HatchStep {
@@ -392,13 +324,6 @@ fn parse_number(text: &str) -> Option<f64> {
         .filter(|value| value.is_finite())
 }
 
-/// The pattern a fill draws with, and its name.
-/// GFCLR1 / GFCLR2: the two colours a new gradient starts with.
-pub const GRADIENT_COLORS: [document::types::Color; 2] = [
-    document::types::Color::Index(5),
-    document::types::Color::Index(2),
-];
-
 /// A colour as the fill renders it.
 pub fn color_rgba(color: &document::types::Color, alpha: f32) -> [f32; 4] {
     let (r, g, b) = match color {
@@ -461,7 +386,7 @@ fn bulged_ring(points: &[[f64; 2]], bulges: &[f64]) -> Vec<[f64; 2]> {
     for (index, &start) in points.iter().enumerate() {
         let end = points[(index + 1) % count];
         let bulge = bulges.get(index).copied().unwrap_or(0.0);
-        match kernel::geom2d::BulgeArc::from_bulge(start, end, bulge)
+        match ocs_geom::geom2d::BulgeArc::from_bulge(start, end, bulge)
             .filter(|_| bulge.abs() > 1.0e-12)
         {
             Some(arc) => {
@@ -501,7 +426,7 @@ fn offset_rail(
             moved.push(([a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], 0.0));
             continue;
         }
-        let arc = kernel::geom2d::BulgeArc::from_bulge(a, b, bulge)?;
+        let arc = ocs_geom::geom2d::BulgeArc::from_bulge(a, b, bulge)?;
         // A counter-clockwise arc has its centre on the left.
         let radius = if bulge > 0.0 {
             arc.radius - distance
@@ -956,13 +881,13 @@ impl HatchCommand {
         self.arc_sub = Sub::None;
     }
 
-    fn drawn_polyline(&self, closed: bool) -> kernel::geom2d::Polyline {
-        kernel::geom2d::Polyline {
+    fn drawn_polyline(&self, closed: bool) -> ocs_geom::geom2d::Polyline {
+        ocs_geom::geom2d::Polyline {
             vertices: self
                 .manual_pts
                 .iter()
                 .enumerate()
-                .map(|(index, point)| kernel::geom2d::PolylineVertex {
+                .map(|(index, point)| ocs_geom::geom2d::PolylineVertex {
                     position: [point.x, point.y],
                     bulge: self.manual_bulges.get(index).copied().unwrap_or(0.0),
                 })
@@ -1068,7 +993,7 @@ impl HatchCommand {
             ];
             let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
             let probe = [mid[0] + normal[0] * width, mid[1] + normal[1] * width];
-            match kernel::geom2d::offset_polyline(&source, width * 0.5, probe)
+            match ocs_geom::geom2d::offset_polyline(&source, width * 0.5, probe)
                 .into_iter()
                 .next()
             {
@@ -1081,10 +1006,10 @@ impl HatchCommand {
         } else {
             source.vertices.len() - 1
         };
-        let band = kernel::geom2d::polyline_band_boundary(
+        let band = ocs_geom::geom2d::polyline_band_boundary(
             &source,
             &vec![[width, width]; segments],
-            kernel::tessellation::DEFAULT_ANGLE,
+            ocs_geom::tessellation::DEFAULT_ANGLE,
         );
         chain_loops(band.edges.into_iter().map(|edge| edge.points).collect())
     }
@@ -1318,7 +1243,7 @@ impl HatchCommand {
             x_axis: self.plane.x.to_array(),
             y_axis: self.plane.y.to_array(),
         };
-        let exterior: Vec<bool> = kernel::geom2d::ring_nesting_depths(&rings)
+        let exterior: Vec<bool> = ocs_geom::geom2d::ring_nesting_depths(&rings)
             .into_iter()
             .map(|depth| depth == 0)
             .collect();

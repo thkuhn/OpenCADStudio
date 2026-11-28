@@ -36,10 +36,30 @@ pub struct AppConfig {
     pub show_tool_palettes: bool,
     /// Whether the Command History pallet is open.
     pub show_command_history: bool,
+    /// The Geometry Cleanup settings, in the form of a `.gcs` file. `None`
+    /// until the user saves them: each drawing then uses its proposed
+    /// tolerance.
+    /// Settings that cannot be read are dropped, not the whole profile.
+    #[serde(deserialize_with = "lenient")]
+    pub geometry_cleanup:
+        Option<crate::modules::manage::geometry_cleanup_settings::CleanupSettings>,
+    /// The `.gcs` file that the Geometry Cleanup settings were last imported
+    /// from, shown in their Settings dialog.
+    pub geometry_cleanup_file: Option<String>,
+    /// The Geometry Cleanup errors kept as designed, by the FINGERPRINTGUID
+    /// of their drawing. A list that cannot be read is dropped, not the
+    /// whole profile.
+    #[serde(deserialize_with = "lenient_or_default")]
+    pub geometry_cleanup_kept:
+        std::collections::BTreeMap<String, Vec<crate::ui::window::geometry_cleanup::KeptError>>,
     /// Whether the Layer Manager pallet is open.
     pub show_layers: bool,
     /// Whether the Blocks palette is open.
     pub show_block_palette: bool,
+    /// Whether the Files palette is open.
+    pub show_files_palette: bool,
+    /// Whether the External References pallet is open.
+    pub show_external_references: bool,
     /// Whether the document file tabs are shown (FILETAB).
     pub show_file_tabs: bool,
     /// The drawing tabs run across the window above the palettes, instead
@@ -79,8 +99,13 @@ impl Default for AppConfig {
             show_graphic_attributes: false,
             show_tool_palettes: false,
             show_command_history: false,
+            geometry_cleanup: None,
+            geometry_cleanup_file: None,
+            geometry_cleanup_kept: Default::default(),
             show_layers: false,
             show_block_palette: false,
+            show_files_palette: false,
+            show_external_references: false,
             show_file_tabs: true,
             file_tabs_above_docks: false,
             show_layout_tabs: true,
@@ -102,7 +127,10 @@ pub struct ShortcutConfig {
     pub bindings: std::collections::BTreeMap<String, String>,
     /// The shipped default keys this table has already been offered. A
     /// default added in a later release is backfilled once; one the user
-    /// removed stays removed.
+    /// removed stays removed. A table saved before this field existed has
+    /// been offered none, so the field reads as empty there, not as the
+    /// struct's default (every current key).
+    #[serde(default)]
     pub known_defaults: std::collections::BTreeSet<String>,
 }
 
@@ -400,6 +428,8 @@ pub struct ModelSpaceThemeConfig {
     /// VSEDGESMOOTH: crease angle in degrees; mesh edges whose faces meet
     /// flatter are not drawn in the shaded-with-edges modes (default 1).
     pub edge_smooth: f32,
+    /// VSOCCLUDEDEDGES: the Hidden style draws edges behind faces dashed.
+    pub occluded_edges: bool,
     /// COMPARECOLORADDED / REMOVED / MODIFIED: COMPARE's overlay colours.
     pub compare_added: [u8; 3],
     pub compare_removed: [u8; 3],
@@ -452,6 +482,7 @@ impl Default for ModelSpaceThemeConfig {
             selection_highlight_color: 0,
             edge_color: None,
             edge_smooth: 1.0,
+            occluded_edges: false,
             compare_added: crate::scene::compare::CompareSettings::default().colors[0],
             compare_removed: crate::scene::compare::CompareSettings::default().colors[1],
             compare_modified: crate::scene::compare::CompareSettings::default().colors[2],
@@ -628,6 +659,14 @@ pub struct RibbonConfig {
     pub layout: RibbonLayout,
 }
 
+// How many times this thread asked for the config to be written. A test
+// build writes nothing (see `save`), so a test reads this to see that a step
+// would write the settings file.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SAVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl AppConfig {
     /// Read the saved config, or all-defaults when the file is missing or
     /// unreadable. Unknown or missing fields fall back to their section defaults
@@ -641,8 +680,26 @@ impl AppConfig {
             .and_then(|window| window.local_storage().ok().flatten())
             .and_then(|storage| storage.get_item(WEB_CONFIG_KEY).ok().flatten());
 
-        body.and_then(|body| serde_json::from_str(&body).ok())
-            .unwrap_or_default()
+        let mut config: Self = body
+            .and_then(|body| serde_json::from_str(&body).ok())
+            .unwrap_or_default();
+        config.migrate();
+        config
+    }
+
+    /// Bring settings read from an older file up to date, so they look the
+    /// same after an update. A toolbar kept below the ribbon showed the
+    /// pull-down menus in the title bar: they stay there.
+    pub fn migrate(&mut self) {
+        if self.ribbon.layout.migrate_legacy() && self.settings.show_menu_bar {
+            self.settings.menu_bar_position = crate::app::settings::MenuBarPosition::TitleBar;
+        }
+        // The toolbars shown belong to the layout shown: the Toolbar layout
+        // while the ribbon is closed.
+        let layout = &mut self.ribbon.layout;
+        if layout.toolbar_sets_for_toolbar.is_none() {
+            layout.toolbar_sets_for_toolbar = Some(self.settings.ribbon_closed);
+        }
     }
 
     /// Persist the config as JSON. Best-effort; silent on unavailable or
@@ -653,6 +710,8 @@ impl AppConfig {
     /// preferences on them — without this, running `cargo test` rewrites the
     /// settings of whoever ran it.
     pub fn save(&self) {
+        #[cfg(test)]
+        SAVES.with(|count| count.set(count.get() + 1));
         if cfg!(test) {
             return;
         }
@@ -678,6 +737,26 @@ impl AppConfig {
     }
 }
 
+/// A field that is `None` when its value cannot be read, so that one bad
+/// value does not reset the whole profile.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+/// As `lenient`, for a value that has a default.
+fn lenient_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    Ok(lenient(deserializer)?.unwrap_or_default())
+}
+
 #[cfg(target_arch = "wasm32")]
 const WEB_CONFIG_KEY: &str = "opencadstudio.settings";
 
@@ -689,6 +768,7 @@ fn config_path() -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rstest::rstest;
 
     #[test]
     fn system_scheme_resolves_to_a_concrete_theme_and_keeps_its_name() {
@@ -710,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn test_model_space_defaults() {
+    fn model_space_defaults() {
         let cfg = ModelSpaceThemeConfig::default();
         assert_eq!(cfg.mode, ModelSpaceMode::MatchTheme);
         assert_eq!(cfg.custom_bg, None);
@@ -726,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_model_bg_match_theme() {
+    fn resolve_model_bg_match_theme() {
         let cfg = ModelSpaceThemeConfig {
             mode: ModelSpaceMode::MatchTheme,
             ..Default::default()
@@ -744,7 +824,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_model_bg_classic_dark() {
+    fn resolve_model_bg_classic_dark() {
         let cfg = ModelSpaceThemeConfig {
             mode: ModelSpaceMode::ClassicDark,
             ..Default::default()
@@ -758,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_model_bg_custom() {
+    fn resolve_model_bg_custom() {
         let cfg = ModelSpaceThemeConfig {
             mode: ModelSpaceMode::Custom,
             custom_bg: Some([10, 20, 30]),
@@ -771,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    fn test_model_space_config_serde_roundtrip() {
+    fn model_space_config_serde_roundtrip() {
         let mut original = AppConfig::default();
         original.model_space.mode = ModelSpaceMode::Custom;
         original.model_space.custom_bg = Some([12, 34, 56]);
@@ -802,52 +882,29 @@ mod tests {
         assert!(restored.show_graphic_attributes);
     }
 
+    // All four plot flags are serde-defaulted to false and round-trip through
+    // the same config; one parameterized test covers them without repeating the
+    // serialize/deserialize setup four times.
     #[test]
-    fn svg_text_as_outlines_defaults_off_and_round_trips() {
+    fn plot_flag_configs_default_off_and_round_trip() {
         let old: AppConfig = serde_json::from_str(r#"{"plot":{}}"#).expect("old config");
         assert!(!old.plot.text_as_outlines);
-
-        let mut original = AppConfig::default();
-        original.plot.text_as_outlines = true;
-        let serialized = serde_json::to_string(&original).expect("serialize config");
-        let restored: AppConfig = serde_json::from_str(&serialized).expect("deserialize config");
-        assert!(restored.plot.text_as_outlines);
-    }
-
-    #[test]
-    fn non_scaling_stroke_config_default_and_round_trip() {
-        let old: AppConfig = serde_json::from_str(r#"{"plot":{}}"#).expect("old config");
         assert!(!old.plot.non_scaling_stroke);
-
-        let mut original = AppConfig::default();
-        original.plot.non_scaling_stroke = true;
-        let serialized = serde_json::to_string(&original).expect("serialize config");
-        let restored: AppConfig = serde_json::from_str(&serialized).expect("deserialize config");
-        assert!(restored.plot.non_scaling_stroke);
-    }
-
-    #[test]
-    fn layer_attributes_config_default_and_round_trip() {
-        let old: AppConfig = serde_json::from_str(r#"{"plot":{}}"#).expect("old config");
         assert!(!old.plot.layer_attributes);
-
-        let mut original = AppConfig::default();
-        original.plot.layer_attributes = true;
-        let serialized = serde_json::to_string(&original).expect("serialize config");
-        let restored: AppConfig = serde_json::from_str(&serialized).expect("deserialize config");
-        assert!(restored.plot.layer_attributes);
-    }
-
-    #[test]
-    fn geopdf_config_defaults_off_and_round_trips() {
-        let old: AppConfig = serde_json::from_str(r#"{"plot":{}}"#).expect("old config");
         assert!(!old.plot.geopdf);
 
-        let mut original = AppConfig::default();
-        original.plot.geopdf = true;
-        let serialized = serde_json::to_string(&original).expect("serialize config");
-        let restored: AppConfig = serde_json::from_str(&serialized).expect("deserialize config");
-        assert!(restored.plot.geopdf);
+        fn round_trip(set: impl FnOnce(&mut AppConfig), get: impl FnOnce(&AppConfig) -> bool) {
+            let mut original = AppConfig::default();
+            set(&mut original);
+            let serialized = serde_json::to_string(&original).expect("serialize config");
+            let restored: AppConfig =
+                serde_json::from_str(&serialized).expect("deserialize config");
+            assert!(get(&restored));
+        }
+        round_trip(|c| c.plot.text_as_outlines = true, |c| c.plot.text_as_outlines);
+        round_trip(|c| c.plot.non_scaling_stroke = true, |c| c.plot.non_scaling_stroke);
+        round_trip(|c| c.plot.layer_attributes = true, |c| c.plot.layer_attributes);
+        round_trip(|c| c.plot.geopdf = true, |c| c.plot.geopdf);
     }
 
     #[test]
@@ -895,7 +952,10 @@ mod tests {
         let old: AppConfig =
             serde_json::from_str(r#"{"ribbon":{"search_expanded":false}}"#).expect("old config");
         assert_eq!(old.ribbon.layout.qat, crate::ui::ribbon::default_qat());
-        assert!(!old.ribbon.layout.qat_below);
+        assert_eq!(
+            old.ribbon.layout.qat_position,
+            crate::ui::ribbon::QatPosition::TitleBar
+        );
         assert!(old.ribbon.layout.qat_faces.is_empty());
 
         let mut original = AppConfig::default();
@@ -907,7 +967,7 @@ mod tests {
             QatItem::Command("ZOOM E".into()),
             QatItem::Builtin(QatBuiltin::DimStyle),
         ];
-        layout.qat_below = true;
+        layout.qat_position = crate::ui::ribbon::QatPosition::BeforeTabs;
         layout
             .qat_faces
             .insert("MEASURE_MENU".into(), "AREA".into());
@@ -917,9 +977,93 @@ mod tests {
         assert_eq!(value["ribbon"]["qat"][1], "Separator");
         assert_eq!(value["ribbon"]["qat"][2]["Builtin"], "LayerCombo");
         assert_eq!(value["ribbon"]["qat"][4]["Builtin"], "DimStyle");
-        assert_eq!(value["ribbon"]["qat_below"], true);
+        assert_eq!(value["ribbon"]["qat_position"], "BeforeTabs");
+        // The setting it replaced is no longer written.
+        assert!(value["ribbon"].get("qat_below").is_none());
         let restored: AppConfig = serde_json::from_str(&serialized).expect("deserialize config");
         assert!(restored.ribbon == original.ribbon);
+    }
+
+    #[test]
+    fn an_old_toolbar_below_the_ribbon_keeps_its_look_after_the_update() {
+        use crate::app::settings::MenuBarPosition;
+        use crate::ui::ribbon::QatPosition;
+
+        // Toolbar below the ribbon and the menu bar on: the menus showed in
+        // the title bar, and still do.
+        let mut old: AppConfig = serde_json::from_str(
+            r#"{"settings":{"show_menu_bar":true},"ribbon":{"qat_below":true}}"#,
+        )
+        .expect("old config");
+        old.migrate();
+        assert_eq!(old.ribbon.layout.qat_position, QatPosition::BelowRibbon);
+        assert_eq!(old.settings.menu_bar_position, MenuBarPosition::TitleBar);
+        assert!(!old.ribbon.layout.qat_below);
+        // Migrating twice changes nothing more.
+        let once = old.clone();
+        old.migrate();
+        assert!(old.ribbon == once.ribbon);
+
+        // Below the ribbon without the menu bar: the menus keep their row.
+        let mut old: AppConfig =
+            serde_json::from_str(r#"{"ribbon":{"qat_below":true}}"#).expect("old config");
+        old.migrate();
+        assert_eq!(old.ribbon.layout.qat_position, QatPosition::BelowRibbon);
+        assert_eq!(old.settings.menu_bar_position, MenuBarPosition::OwnRow);
+
+        // A file without the field takes the defaults.
+        let mut old: AppConfig =
+            serde_json::from_str(r#"{"settings":{"show_menu_bar":true},"ribbon":{}}"#)
+                .expect("old config");
+        old.migrate();
+        assert_eq!(old.ribbon.layout.qat_position, QatPosition::TitleBar);
+        assert!(!old.ribbon.layout.qat_hidden);
+        assert_eq!(old.settings.menu_bar_position, MenuBarPosition::OwnRow);
+        assert!(!old.settings.status_bar_hidden);
+        assert!(old.ribbon.layout.floating_other_layout.is_empty());
+        assert!(!old.ribbon.layout.toolbar_layout_seeded);
+        assert_eq!(old.ribbon.layout.toolbar_sets_for_toolbar, Some(false));
+
+        // A closed ribbon's floating panels are the Toolbar layout's.
+        let mut old: AppConfig =
+            serde_json::from_str(r#"{"settings":{"ribbon_closed":true},"ribbon":{"floating":[]}}"#)
+                .expect("old config");
+        assert_eq!(old.ribbon.layout.toolbar_sets_for_toolbar, None);
+        old.migrate();
+        assert_eq!(old.ribbon.layout.toolbar_sets_for_toolbar, Some(true));
+    }
+
+    #[test]
+    fn ribbon_centering_and_wheel_default_and_round_trip() {
+        // A config saved before these options keeps the ribbon at its left
+        // edge and lets the wheel step through the tabs.
+        let old: AppConfig =
+            serde_json::from_str(r#"{"ribbon":{"qat_below":true}}"#).expect("old config");
+        assert!(!old.ribbon.layout.centered);
+        assert!(old.ribbon.layout.wheel_switches_tabs);
+
+        let mut original = AppConfig::default();
+        original.ribbon.layout.centered = true;
+        original.ribbon.layout.wheel_switches_tabs = false;
+        let serialized = serde_json::to_string(&original).expect("serialize config");
+        let value: serde_json::Value = serde_json::from_str(&serialized).expect("json");
+        assert_eq!(value["ribbon"]["centered"], true);
+        assert_eq!(value["ribbon"]["wheel_switches_tabs"], false);
+        let restored: AppConfig = serde_json::from_str(&serialized).expect("deserialize config");
+        assert!(restored.ribbon == original.ribbon);
+    }
+
+    #[test]
+    fn the_ribbon_options_reach_the_ribbon_and_the_saved_config() {
+        use crate::app::{Message, OpenCADStudio};
+        let mut app = OpenCADStudio::new_for_test();
+        let _ = app.update(Message::RibbonCenteredChanged(true));
+        let _ = app.update(Message::RibbonWheelTabsChanged(false));
+        assert!(app.ribbon.layout().centered);
+        assert!(!app.ribbon.layout().wheel_switches_tabs);
+        let saved = app.current_config();
+        assert!(saved.ribbon.layout.centered);
+        assert!(!saved.ribbon.layout.wheel_switches_tabs);
     }
 
     #[test]
@@ -997,18 +1141,19 @@ mod tests {
     /// the guard and then split a character:
     /// `byte index 2 is not a char boundary; it is inside 'é'`. Pasting it
     /// into any Options colour field killed the process on the keystroke.
-    #[test]
-    fn test_parse_hex_rejects_multibyte_input_without_panicking() {
-        for value in ["aébé", "#aébé", "éééééé", "#ébé#"] {
-            assert_eq!(parse_hex(value), None, "{value} should not parse");
-        }
-        // Non-hex garbage and wrong lengths stay None.
-        for value in ["gggggg", "a1b2c", "a1b2c34", "#GGHHII"] {
-            assert_eq!(parse_hex(value), None, "{value} should not parse");
-        }
-        // Valid input keeps working, with and without '#', with whitespace.
-        assert_eq!(parse_hex("a1b2c3"), Some([0xa1, 0xb2, 0xc3]));
-        assert_eq!(parse_hex("#A1B2C3"), Some([0xa1, 0xb2, 0xc3]));
-        assert_eq!(parse_hex("  000000  "), Some([0, 0, 0]));
+    #[rstest]
+    #[case("aébé", None)]
+    #[case("#aébé", None)]
+    #[case("éééééé", None)]
+    #[case("#ébé#", None)]
+    #[case("gggggg", None)]
+    #[case("a1b2c", None)]
+    #[case("a1b2c34", None)]
+    #[case("#GGHHII", None)]
+    #[case("a1b2c3", Some([0xa1, 0xb2, 0xc3]))]
+    #[case("#A1B2C3", Some([0xa1, 0xb2, 0xc3]))]
+    #[case("  000000  ", Some([0, 0, 0]))]
+    fn parse_hex_handles_text_and_whitespace(#[case] value: &str, #[case] expected: Option<[u8; 3]>) {
+        assert_eq!(parse_hex(value), expected, "{value}");
     }
 }

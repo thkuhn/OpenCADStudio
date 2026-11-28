@@ -2,7 +2,6 @@ use document::entities::Solid3D;
 use document::objects::SolidHistoryOperation;
 use document::EntityType;
 use glam::DVec3;
-use kernel::brep::Body;
 
 use crate::command::{
     CadCommand, CmdOption, CmdResult, DynAnchor, DynFieldSpec, DynGuide, DynRole, DynSpec,
@@ -74,6 +73,8 @@ pub struct CylinderCommand {
     minor_radius: f64,
     remembered: Defaults,
     plane: WorkingPlane,
+    /// MESH CYLINDER: a mesh of the cylinder's size instead of a solid.
+    mesh: bool,
 }
 
 impl Default for CylinderCommand {
@@ -92,6 +93,21 @@ impl CylinderCommand {
             minor_radius: remembered.minor_radius,
             remembered,
             plane: WorkingPlane::default(),
+            mesh: false,
+        }
+    }
+
+    /// The command making a mesh cylinder.
+    pub fn as_mesh(mut self) -> Self {
+        self.mesh = true;
+        self
+    }
+
+    fn finish(&self, result: CmdResult) -> CmdResult {
+        if self.mesh {
+            crate::modules::mesh::mesh_instead(result)
+        } else {
+            result
         }
     }
 
@@ -139,7 +155,7 @@ impl CylinderCommand {
         let plane = WorkingPlane::new(a, first_axis, second_axis);
         let local_b = plane.to_local(b);
         let local_c = plane.to_local(c);
-        let circle = kernel::geom2d::arc_through_points(
+        let circle = ocs_geom::geom2d::arc_through_points(
             [0.0, 0.0],
             [local_b.x, local_b.y],
             [local_c.x, local_c.y],
@@ -176,7 +192,7 @@ impl CylinderCommand {
         .to_cols_array()
     }
 
-    fn build(&self, axis: DVec3) -> Option<(Body, SolidHistoryOperation, f64)> {
+    fn build(&self, axis: DVec3) -> Option<(ocs_solid::model::Brep, SolidHistoryOperation, f64)> {
         let (frame, height) = self.axis_frame(axis)?;
         let local = solid_model::elliptical_cylinder_solid(
             [0.0; 3],
@@ -220,12 +236,12 @@ impl CylinderCommand {
         let mut entity = Solid3D::new();
         entity.set_sat_document(&document);
         entity.wires = solid_model::edge_wires(&solid);
-        CmdResult::CommitSolid {
+        self.finish(CmdResult::CommitSolid {
             entity: EntityType::Solid3D(entity),
             solid: Box::new(solid),
             history,
             erase_source: None,
-        }
+        })
     }
 
     fn commit_height(&self, height: f64) -> CmdResult {

@@ -245,8 +245,18 @@ impl OpenCADStudio {
         viewport.id = 2;
         viewport.clip_boundary_handle = clip_handle;
         viewport.status.non_rectangular_clipping = !clip_handle.is_null();
-        let viewport_handle =
-            self.commit_entity_handle(document::EntityType::Viewport(Box::new(viewport)));
+        let viewport = document::EntityType::Viewport(Box::new(viewport));
+        let viewport_handle = if created_boundary {
+            self.commit_entity_handle(viewport)
+        } else {
+            // VIEWPORTLAYER is not for a viewport made from an object: it
+            // goes on the current layer.
+            let mut viewport = viewport;
+            viewport
+                .as_entity_mut()
+                .set_layer(self.tabs[i].active_layer.clone());
+            self.commit_entity_handle_preserve_layer(viewport)
+        };
         if let Some(viewport_handle) = viewport_handle {
             if !created_boundary {
                 let before = self.tabs[i]
@@ -333,7 +343,7 @@ impl OpenCADStudio {
         self.on_layout_switch(layout)
     }
 
-    pub(super) fn handle_vp_layer_update(
+    pub(crate) fn handle_vp_layer_update(
         &mut self,
         vp_handle: Handle,
         freeze: Vec<String>,
@@ -411,6 +421,8 @@ impl OpenCADStudio {
         if frozen_count > 0 || thawed_count > 0 {
             self.push_undo_snapshot(i, "VPLAYER");
             self.tabs[i].dirty = true;
+            // Per-viewport visibility lives in the resident assembly.
+            self.tabs[i].scene.bump_geometry_no_blocks();
             if frozen_count > 0 {
                 self.command_line.push_info(
                     crate::tf!("VPLAYER: {frozen_count} layer(s) frozen in viewport.").as_ref(),
@@ -747,7 +759,7 @@ fn clip_boundary_extents(
         .document
         .get_entity(clip)
         .and_then(crate::entities::curve::entity_curve_xy)
-        .and_then(|curve| kernel::geom2d::analytic_curve_bounds(&[curve]));
+        .and_then(|curve| ocs_geom::geom2d::analytic_curve_bounds(&[curve]));
     if exact.is_some() {
         return exact;
     }

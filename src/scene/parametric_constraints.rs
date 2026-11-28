@@ -4,6 +4,7 @@ use super::named_parameters::DrivingValue;
 use document::types::{Handle, Vector3};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+pub(crate) use crate::entities::dimension::{is_dynamic_dimension_layer, DYNAMIC_DIMENSION_LAYER};
 
 /// One endpoint a constraint attaches to: an entity plus which sub-element
 /// of it.
@@ -432,17 +433,6 @@ pub const DYNAMIC_DIMENSION_GLYPH: &str = "\u{1F512}";
 /// The on-screen text height of a dynamic dimension, in pixels.
 pub const DYNAMIC_DIMENSION_TEXT_PX: f32 = 12.0;
 
-/// The layer the reference keeps dynamic dimensions on; an annotational
-/// dimensional constraint sits on an ordinary layer instead.
-pub(crate) const DYNAMIC_DIMENSION_LAYER: &str = "*ADSK_CONSTRAINTS";
-
-/// Whether `layer` holds dynamic dimensions. Drawings from the first
-/// parametric release keep them on `*LayerNameForDynamicConstraint`.
-pub(crate) fn is_dynamic_dimension_layer(layer: &str) -> bool {
-    layer.eq_ignore_ascii_case(DYNAMIC_DIMENSION_LAYER)
-        || layer.eq_ignore_ascii_case("*LayerNameForDynamicConstraint")
-}
-
 /// The text a dynamic dimension shows: CONSTRAINTNAMEFORMAT 0 = name,
 /// 1 = value, 2 = name=value, the value with its trailing zeros dropped
 /// (`d9=80`, `d1=111.8034`). A parameter defined by a formula shows the
@@ -670,13 +660,13 @@ fn dynamic_dimension_follow_points(
     }
     let text = dimension.base().user_text.clone();
     let rebuilt = match axis {
-        None => crate::modules::annotate::aligned_dim::aligned_dimension_entity(
+        None => crate::entities::dimension::build::aligned::aligned_dimension_entity(
             to_dvec(first),
             to_dvec(second),
             to_dvec(definition),
             text,
         ),
-        Some(axis) => crate::modules::annotate::linear_dim::linear_dimension_entity(
+        Some(axis) => crate::entities::dimension::build::linear::linear_dimension_entity(
             to_dvec(first),
             to_dvec(second),
             to_dvec(definition),
@@ -770,7 +760,7 @@ fn dynamic_dimension_follow_radial(
             let direction = to_dvec(d.definition_point) - to_dvec(d.angle_vertex);
             let direction = direction.try_normalize().unwrap_or(glam::DVec3::X);
             (
-                crate::modules::annotate::radius_dim::radius_constraint_entity(
+                crate::entities::dimension::build::radial::radius_constraint_entity(
                     center,
                     radius,
                     center + direction * radius.max(1.0e-9),
@@ -783,7 +773,7 @@ fn dynamic_dimension_follow_radial(
             let direction = to_dvec(d.angle_vertex) - to_dvec(d.definition_point);
             let direction = direction.try_normalize().unwrap_or(glam::DVec3::X);
             (
-                crate::modules::annotate::diameter_dim::diameter_constraint_entity(
+                crate::entities::dimension::build::radial::diameter_constraint_entity(
                     center,
                     radius,
                     center + direction * radius.max(1.0e-9),
@@ -847,7 +837,7 @@ fn dynamic_dimension_follow_angle(
             {
                 return false;
             }
-            crate::modules::annotate::angular_dim::angular_two_line_entity(
+            crate::entities::dimension::build::angular::angular_two_line_entity(
                 to_dvec(*a),
                 to_dvec(*b),
                 to_dvec(*c),
@@ -863,7 +853,7 @@ fn dynamic_dimension_follow_angle(
             {
                 return false;
             }
-            crate::modules::annotate::angular_dim::angular_three_point_entity(
+            crate::entities::dimension::build::angular::angular_three_point_entity(
                 to_dvec(*vertex),
                 to_dvec(*first),
                 to_dvec(*second),
@@ -1120,7 +1110,7 @@ pub enum ConstraintKind {
     RigidSet,
 }
 
-pub type ConstraintId = u32;
+pub use crate::entities::object::ConstraintId;
 
 pub(crate) mod distance_direction_type {
     pub const UNDIRECTED: u8 = 0;
@@ -1228,8 +1218,8 @@ pub struct ParametricConstraintSet {
     /// Cached redundant/conflicting constraints found by the last resolve.
     /// Also a derived cache, not
     /// persisted; a `ConflictResolverPanel` reads this rather than calling
-    /// `kernel_constraints::diagnosis::classify_redundant` itself.
-    pub conflicts: Vec<(ConstraintId, kernel_constraints::diagnosis::RedundancyKind)>,
+    /// `ocs_constraints::diagnosis::classify_redundant` itself.
+    pub conflicts: Vec<(ConstraintId, ocs_constraints::diagnosis::RedundancyKind)>,
     /// Lazy reverse index for [`Self::constraints_referencing`] and
     /// [`Self::constraints_touching`]: entity handle → positions into
     /// `constraints`, one entry per constraint however many of its refs name
@@ -1607,7 +1597,7 @@ pub(crate) fn resolve_point(entity: &document::EntityType, marker: i32) -> Optio
     if let Some(segment) = reference.segment_center_index() {
         let planar = crate::entities::curve::entity_curve(entity)?;
         let curve = planar.curve.segments().into_iter().nth(segment)?;
-        let kernel::geom2d::Curve::Arc(arc) = curve else {
+        let ocs_geom::geom2d::Curve::Arc(arc) = curve else {
             return None;
         };
         let point = planar.plane.point_at(arc.centre);
@@ -1796,7 +1786,7 @@ pub(crate) fn parametric_curve_ref_for_pick(
         | document::EntityType::Spline(_) => Some(ParametricRef::whole(handle)),
         document::EntityType::LwPolyline(_) | document::EntityType::Polyline2D(_) => {
             let segments = crate::entities::curve::entity_curve_xy(entity)?.segments();
-            kernel::geom2d::nearest_of(segments.iter(), [world_point.x, world_point.y])
+            ocs_geom::geom2d::nearest_of(segments.iter(), [world_point.x, world_point.y])
                 .map(|(index, _)| ParametricRef::segment(handle, index))
         }
         _ => None,
@@ -1984,7 +1974,7 @@ fn glyph_placement_for_reference(
         let planar = crate::entities::curve::entity_curve(entity)?;
         let curve = planar.curve.segments().into_iter().nth(segment)?;
         let on_arc = planar.plane.point_at(curve.point_at(0.5));
-        let kernel::geom2d::Curve::Arc(arc) = curve else {
+        let ocs_geom::geom2d::Curve::Arc(arc) = curve else {
             return None;
         };
         let center = planar.plane.point_at(arc.centre);
@@ -2078,10 +2068,10 @@ fn glyph_placements(
                 constraint_reference_curve_xy(document, *second),
                 fallback,
             ) {
-                if let Some(crossing) = kernel::geom2d::intersect(
+                if let Some(crossing) = ocs_geom::geom2d::intersect(
                     &first_curve,
                     &second_curve,
-                    kernel::geom2d::Tolerance::default(),
+                    ocs_geom::geom2d::Tolerance::default(),
                 )
                 .into_iter()
                 .next()
@@ -2127,11 +2117,11 @@ fn constraint_segment_endpoints(
 fn constraint_reference_curve_xy(
     document: &document::Document,
     reference: ParametricRef,
-) -> Option<kernel::geom2d::Curve> {
+) -> Option<ocs_geom::geom2d::Curve> {
     let entity = document.get_entity(reference.entity)?;
     if reference.directional_axis().is_some() {
         let [start, end] = directional_axis_endpoints(entity, reference)?;
-        return Some(kernel::geom2d::Curve::Line(kernel::geom2d::Line {
+        return Some(ocs_geom::geom2d::Curve::Line(ocs_geom::geom2d::Line {
             start: [start.x, start.y],
             end: [end.x, end.y],
         }));
@@ -2184,10 +2174,10 @@ pub(crate) fn constraint_hover_points(
                 let elevation = glyph_placement(document, constraint)
                     .map(|(anchor, _)| anchor.z)
                     .unwrap_or(0.0);
-                for crossing in kernel::geom2d::intersect(
+                for crossing in ocs_geom::geom2d::intersect(
                     &first_curve,
                     &second_curve,
-                    kernel::geom2d::Tolerance::default(),
+                    ocs_geom::geom2d::Tolerance::default(),
                 ) {
                     push_unique(
                         &mut points,
@@ -2780,7 +2770,13 @@ impl super::Scene {
     /// overrides are a display matter and stay out of the file, and so does
     /// what resolving an external reference merged in (its geometry, nested
     /// blocks and styles), which the file never stores.
-    pub(crate) fn document_for_save(&self) -> document::Document {
+    ///
+    /// `strip_xrefs` takes out what resolving the external references merged
+    /// in; the file code supplies it (`io::xref::strip_resolved_xref_content`).
+    pub(crate) fn document_for_save_with(
+        &self,
+        strip_xrefs: fn(&mut document::Document),
+    ) -> document::Document {
         use crate::entities::dim_override as ov;
         let mut document = self.document.clone();
         for set in &self.parametric_constraints {
@@ -2802,7 +2798,7 @@ impl super::Scene {
                 }
             }
         }
-        crate::io::xref::strip_resolved_xref_content(&mut document);
+        strip_xrefs(&mut document);
         // Centre marks and centre lines go out in their stored form.
         crate::scene::center_native::export(&mut document);
         crate::entities::field::stamp_save_dates(&mut document);
@@ -2962,8 +2958,11 @@ impl super::Scene {
             }
             changes.push((handle, super::ChangeKind::Modified));
         }
+        // Only the dimensions' look changed: no solve, no associative pass and
+        // no native-graph sweep (a full bump here froze every zoom for ~1 s on
+        // large drawings). The block variant also redraws a block that holds one.
         if !changes.is_empty() {
-            self.bump_entities(&changes);
+            self.bump_entities_restyled_with_block_deps(&changes, &[], &[]);
         }
     }
 
@@ -3058,9 +3057,9 @@ impl super::Scene {
         &self,
         scope: ParametricScope,
         handles: &[Handle],
-        settings: &crate::app::settings::AutoConstrainSettings,
+        settings: &crate::scene::auto_constrain::AutoConstrainSettings,
     ) -> Vec<(ConstraintKind, Vec<ParametricRef>)> {
-        use kernel::geom2d::{
+        use ocs_geom::geom2d::{
             infer_constraints_with_settings, Arc, Circle, ConstraintEndpoint, InferenceKind,
             InferenceSettings, InferredConstraint, Line, ParametricPrimitive,
         };
@@ -3174,16 +3173,17 @@ impl super::Scene {
             ConstraintEndpoint::Start => 0usize,
             ConstraintEndpoint::End => 1usize,
         };
+        use crate::scene::auto_constrain::AutoConstraintKind as Auto;
         let kind = |kind| match kind {
-            crate::app::settings::AutoConstraintKind::Coincident => InferenceKind::Coincident,
-            crate::app::settings::AutoConstraintKind::Collinear => InferenceKind::Collinear,
-            crate::app::settings::AutoConstraintKind::Parallel => InferenceKind::Parallel,
-            crate::app::settings::AutoConstraintKind::Perpendicular => InferenceKind::Perpendicular,
-            crate::app::settings::AutoConstraintKind::Tangent => InferenceKind::Tangent,
-            crate::app::settings::AutoConstraintKind::Concentric => InferenceKind::Concentric,
-            crate::app::settings::AutoConstraintKind::Horizontal => InferenceKind::Horizontal,
-            crate::app::settings::AutoConstraintKind::Vertical => InferenceKind::Vertical,
-            crate::app::settings::AutoConstraintKind::Equal => InferenceKind::Equal,
+            Auto::Coincident => InferenceKind::Coincident,
+            Auto::Collinear => InferenceKind::Collinear,
+            Auto::Parallel => InferenceKind::Parallel,
+            Auto::Perpendicular => InferenceKind::Perpendicular,
+            Auto::Tangent => InferenceKind::Tangent,
+            Auto::Concentric => InferenceKind::Concentric,
+            Auto::Horizontal => InferenceKind::Horizontal,
+            Auto::Vertical => InferenceKind::Vertical,
+            Auto::Equal => InferenceKind::Equal,
         };
         let inference_settings = InferenceSettings {
             priority: settings
@@ -3948,7 +3948,7 @@ mod tests {
             .document
             .add_entity(document::EntityType::Line(line))
             .unwrap();
-        let dimension = crate::modules::annotate::linear_dim::linear_dimension_entity(
+        let dimension = crate::entities::dimension::build::linear::linear_dimension_entity(
             glam::DVec3::new(700.0, 200.0, 0.0),
             glam::DVec3::new(740.0, 240.0, 0.0),
             glam::DVec3::new(740.0, 260.0, 0.0),
@@ -4155,7 +4155,7 @@ mod tests {
         let points: Vec<_> = wire
             .points
             .iter()
-            .zip(&wire.points_low)
+            .zip(wire.points_low.iter())
             .map(|(high, low)| {
                 [
                     high[0] as f64 + low[0] as f64,
@@ -4671,7 +4671,7 @@ mod tests {
         let inferred = scene.inferred_parametric_constraints(
             ParametricScope::ModelSpace,
             &[first, second],
-            &crate::app::settings::AutoConstrainSettings::default(),
+            &crate::scene::auto_constrain::AutoConstrainSettings::default(),
         );
 
         assert!(!inferred.iter().any(|(kind, refs)| {
@@ -4837,7 +4837,7 @@ mod tests {
 
         assert!(matches!(
             constraint_reference_curve_xy(&document, ParametricRef::segment(h(1), 0)),
-            Some(kernel::geom2d::Curve::Arc(_))
+            Some(ocs_geom::geom2d::Curve::Arc(_))
         ));
     }
 

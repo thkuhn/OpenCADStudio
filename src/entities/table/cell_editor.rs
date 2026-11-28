@@ -33,17 +33,17 @@ pub(crate) fn cell_picture(
         });
     let up = resolved_flow_up(table, style);
     let sign = if up { 1.0 } else { -1.0 };
-    let block_use = crate::scene::render_graph::entity_render_block_uses(
+    let block_use = crate::entities::block_ref::entity_render_block_uses(
         doc,
         &EntityType::Table(Box::new(table.clone())),
         1.0,
     )
     .into_iter()
-    .find(|u| u.active && u.role == crate::scene::render_graph::BlockRole::TablePicture);
+    .find(|u| u.active && u.role == crate::entities::block_ref::BlockRole::TablePicture);
     let block_name = block_use.as_ref().map(|u| u.insert.block_name.clone());
     let transform = block_use
         .as_ref()
-        .map(|u| crate::scene::render_graph::insert_transform(doc, &u.insert))
+        .map(|u| crate::entities::block_ref::insert_transform(doc, &u.insert))
         .unwrap_or_else(|| {
             let mut insert = document::entities::Insert::new("", table.insertion_point);
             insert.normal = table.normal;
@@ -123,7 +123,13 @@ pub(crate) fn cell_picture(
                     P::MARGIN_TOP => s.margin_top,
                     _ => s.margin_bottom,
                 })
-                .unwrap_or(default.max(height * 0.5))
+                // The margin the drawn text uses (see `side_margin`): the
+                // style's own when it sets one, else the table's, and half the
+                // text height only when that is zero. Raising a small table
+                // margin to half the text height put the editor's text (and
+                // caret) away from where the table draws it.
+                .filter(|m| *m > 1e-6)
+                .unwrap_or_else(|| side_margin(default, height))
         };
         let alignment = cell_content_alignment(
             table,
@@ -184,6 +190,14 @@ pub(crate) fn cell_picture(
             }
         })
         .unwrap_or_default();
+    // A cell read from a file may keep no source text of its own: a field or
+    // a typed value shows through its evaluated or formatted value. The
+    // editor opens with that, as Properties shows it, not with nothing.
+    if text.value.is_empty() {
+        if let Some(content) = cell.contents.first() {
+            text.value = content_display_value(doc, table, content);
+        }
+    }
     Some(CellPicture {
         text,
         members,

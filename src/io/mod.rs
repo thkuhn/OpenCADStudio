@@ -4,35 +4,42 @@
 // Default save format: DWG (AC1032 / R2018+).
 
 #[cfg(not(target_arch = "wasm32"))]
-pub mod edit_lock;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod connection_workers;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod edit_lock;
 // Same split as web_session/web_autosave: the save-routing decision (and
 // its tests) is pure and compiles everywhere; the showSaveFilePicker half
 // inside is wasm-only.
 pub mod brep_build;
-pub mod crs;
+pub use crate::catalog::crs;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dsd;
+pub mod dwf_export;
 pub mod fbx;
 pub mod file_association;
-pub mod font_repo;
+pub use crate::text::font_repo;
 pub(crate) mod fs_access;
 pub mod geopdf;
 pub mod geopdf_export;
 pub mod georef;
+pub mod gltf;
 pub mod iges_import;
 pub mod iges_surfaces;
 pub mod line_read;
-pub mod linetypes;
+pub use crate::catalog::linetypes;
 pub mod model_import;
 pub mod obj;
 pub mod ole_embed;
-pub mod paper_catalog;
-pub mod patterns;
+pub use crate::catalog::paper_catalog;
+pub use crate::catalog::patterns;
+pub mod pdf_compact;
 pub mod pdf_export;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod pdf_publish;
 pub mod picture_import;
 pub mod plot;
 pub mod plot_device;
-pub mod plot_style;
+pub use crate::catalog::plot_style;
 pub mod print_to_printer;
 pub mod recovery;
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,7 +56,7 @@ pub mod thumbnail;
 pub(crate) mod transmit;
 pub(crate) mod transmit_zip;
 pub mod update_check;
-pub mod visual_styles;
+pub use crate::catalog::visual_styles;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web_recent;
 pub mod wmf_import;
@@ -89,6 +96,14 @@ use document::{DwgReadOptions, DxfReader, DxfReaderConfiguration};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
+
+// Phase encoding for OpenProgress.phase atomic. Updated from the background
+// loader thread, read by the UI overlay on every frame.
+pub const OPEN_PHASE_READING: u8 = 0;
+pub const OPEN_PHASE_PARSING: u8 = 1;
+pub const OPEN_PHASE_XREF: u8 = 2;
+pub const OPEN_PHASE_CACHING: u8 = 3;
+pub const OPEN_PHASE_FINALIZING: u8 = 4;
 
 /// Thread-safe state shared by the native loader and the open overlay.
 ///
@@ -135,11 +150,11 @@ impl OpenProgressState {
 
 pub fn open_phase_name(phase: u8) -> &'static str {
     match phase {
-        crate::app::OPEN_PHASE_READING => "reading",
-        crate::app::OPEN_PHASE_PARSING => "parsing",
-        crate::app::OPEN_PHASE_XREF => "references",
-        crate::app::OPEN_PHASE_CACHING => "derived-caches",
-        crate::app::OPEN_PHASE_FINALIZING => "finalizing",
+        OPEN_PHASE_READING => "reading",
+        OPEN_PHASE_PARSING => "parsing",
+        OPEN_PHASE_XREF => "references",
+        OPEN_PHASE_CACHING => "derived-caches",
+        OPEN_PHASE_FINALIZING => "finalizing",
         _ => "unknown",
     }
 }
@@ -377,10 +392,22 @@ pub type OpenedDrawing = (
     Option<ocs_save::IfccadSession>,
 );
 
-fn is_ifccad_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(ocs_save::is_ifccad_extension)
+/// Whether `path` holds IFCCAD content. A `.bak`/`.sv$` copy is judged by its
+/// leading bytes (`bytes`, or the file itself when they are not at hand).
+fn is_ifccad_path(path: &Path, bytes: Option<&[u8]>) -> bool {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    if !(ext.eq_ignore_ascii_case("bak") || ext.eq_ignore_ascii_case("sv$")) {
+        return ocs_save::is_ifccad_extension(ext);
+    }
+    match bytes {
+        Some(bytes) => sniff_dwg_or_dxf_bytes(bytes) == "ifccad",
+        #[cfg(not(target_arch = "wasm32"))]
+        None => sniff_dwg_or_dxf(path) == "ifccad",
+        #[cfg(target_arch = "wasm32")]
+        None => false,
+    }
 }
 
 /// Load a CAD file from a known path. Parsing and cache building run on a
@@ -472,13 +499,13 @@ async fn open_path_with_phase_attempt(
             let attempted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 (|| -> Result<_, OpenAttemptFailure> {
                     use iced::time::Instant;
-                    progress2.set(crate::app::OPEN_PHASE_PARSING, 200, 0, 1000);
+                    progress2.set(OPEN_PHASE_PARSING, 200, 0, 1000);
                     let t_parse = Instant::now();
                     let parser_progress = {
                         let progress = Arc::clone(&progress2);
                         let callback: Arc<dyn Fn(u16) + Send + Sync> = Arc::new(move |value| {
                             progress.set_fraction(
-                                crate::app::OPEN_PHASE_PARSING,
+                                OPEN_PHASE_PARSING,
                                 200,
                                 5600,
                                 value as usize,
@@ -506,20 +533,25 @@ async fn open_path_with_phase_attempt(
                             recoverable: false,
                         }
                     })?;
-                    let (outcome, ifccad_session) = if is_ifccad_path(&path2) {
+                    let (outcome, ifccad_session) = if is_ifccad_path(&path2, None) {
                         let bytes = std::fs::read(&path2).map_err(|error| error.to_string())?;
                         let (outcome, session) = ocs_save::read_ifccad_for_edit(&bytes)?;
                         (finalize_loaded_outcome(&path2, outcome)?, session)
                     } else {
                         (
-                            load_file_for_open(&path2, Some(parser_progress), &attempt)?,
+                            load_file_for_open(
+                                &path2,
+                                Some(parser_progress),
+                                &attempt,
+                                crate::config::low_memory_viewing(),
+                            )?,
                             None,
                         )
                     };
                     let read_stats = outcome.stats;
                     let mut doc = outcome.document;
                     let parse_ms = t_parse.elapsed().as_millis() as u32;
-                    progress2.set(crate::app::OPEN_PHASE_PARSING, 5800, 1000, 1000);
+                    progress2.set(OPEN_PHASE_PARSING, 5800, 1000, 1000);
                     let t_purge = Instant::now();
                     if matches!(attempt, OpenAttempt::Recovery(..)) {
                         repair_drawing(&mut doc);
@@ -530,7 +562,7 @@ async fn open_path_with_phase_attempt(
                     // the first view drawn without their shapes. None is added:
                     // the drawing keeps exactly its own linetypes (#1826).
                     crate::io::linetypes::repair_document(&mut doc);
-                    progress2.set(crate::app::OPEN_PHASE_XREF, 6000, 0, 1);
+                    progress2.set(OPEN_PHASE_XREF, 6000, 0, 1);
                     let t_xref = Instant::now();
                     let xref_infos = if let Some(base_dir) = path2.parent() {
                         let xref_progress = {
@@ -538,7 +570,7 @@ async fn open_path_with_phase_attempt(
                             let callback: Arc<dyn Fn(usize, usize) + Send + Sync> =
                                 Arc::new(move |completed, total| {
                                     progress.set_fraction(
-                                        crate::app::OPEN_PHASE_XREF,
+                                        OPEN_PHASE_XREF,
                                         6000,
                                         1400,
                                         completed,
@@ -548,20 +580,21 @@ async fn open_path_with_phase_attempt(
                             callback
                         };
                         crate::io::xref::register_underlay_sources(&doc, base_dir);
-                        crate::io::xref::resolve_xrefs_with_progress(
+                        crate::io::xref::resolve_xrefs_with_progress_in_session(
                             &mut doc,
                             base_dir,
                             Some(xref_progress),
+                            ifccad_session.as_ref(),
                         )
                     } else {
                         Vec::new()
                     };
                     let xref_ms = t_xref.elapsed().as_millis() as u32;
-                    progress2.set(crate::app::OPEN_PHASE_CACHING, 7400, 0, 10000);
+                    progress2.set(OPEN_PHASE_CACHING, 7400, 0, 10000);
                     let t_caches = Instant::now();
                     let cache_progress = |value: u16| {
                         progress2.set_fraction(
-                            crate::app::OPEN_PHASE_CACHING,
+                            OPEN_PHASE_CACHING,
                             7400,
                             2200,
                             value as usize,
@@ -587,14 +620,14 @@ async fn open_path_with_phase_attempt(
                         caches.source_sha256 =
                             stable_sha256_file(&path2, initial_fingerprint.as_ref());
                     }
-                    progress2.set(crate::app::OPEN_PHASE_FINALIZING, 9600, 0, 1);
+                    progress2.set(OPEN_PHASE_FINALIZING, 9600, 0, 1);
                     let t_finalize = Instant::now();
                     let (prepared_doc, prepared_geometry) =
                         crate::scene::prepare_open_geometry(doc, &mut caches, model_bg);
                     caches.timings.finalize_ms = t_finalize.elapsed().as_millis() as u32;
                     doc = prepared_doc;
                     caches.prepared_geometry = Some(prepared_geometry);
-                    progress2.set(crate::app::OPEN_PHASE_FINALIZING, 9950, 1, 1);
+                    progress2.set(OPEN_PHASE_FINALIZING, 9950, 1, 1);
                     crate::perf_record!(
                     "[perf] open-phases parse={}ms purge={}ms xref={}ms caches={}ms finalize={}ms",
                     caches.timings.parse_ms,
@@ -709,7 +742,7 @@ pub async fn pick_and_load_web(progress: Arc<OpenProgressState>) -> WebOpenOutco
         };
     };
     let name = handle.file_name();
-    progress.set(crate::app::OPEN_PHASE_READING, 500, 1, 2);
+    progress.set(OPEN_PHASE_READING, 500, 1, 2);
     let bytes: Arc<[u8]> = Arc::from(handle.read().await);
     open_bytes_web(name, bytes, progress).await
 }
@@ -796,12 +829,7 @@ async fn open_recent_web_attempt(
             };
         }
     };
-    progress.set(
-        crate::app::OPEN_PHASE_READING,
-        1000,
-        bytes.len(),
-        bytes.len(),
-    );
+    progress.set(OPEN_PHASE_READING, 1000, bytes.len(), bytes.len());
     let result = load_web_bytes(&name, &bytes, progress, recovery_mode, &initial_error, None).await;
     // A recent reopened from OPFS registers like a picked or dropped file,
     // so it can serve as another drawing's xref in this session.
@@ -831,8 +859,9 @@ async fn load_web_bytes(
     initial_error: &str,
     mut initial_stats: Option<document::ReadStats>,
 ) -> Result<OpenedDrawing, OpenLoadError> {
-    progress.set(crate::app::OPEN_PHASE_PARSING, 1000, 0, 1);
-    let (outcome, mut source_sha256, ifccad_session) = if is_ifccad_path(Path::new(name)) {
+    progress.set(OPEN_PHASE_PARSING, 1000, 0, 1);
+    let is_ifccad = is_ifccad_path(Path::new(name), Some(bytes));
+    let (outcome, mut source_sha256, ifccad_session) = if is_ifccad {
         let (outcome, session) =
             ocs_save::read_ifccad_for_edit(bytes).map_err(OpenLoadError::from)?;
         (outcome, None, session)
@@ -881,7 +910,7 @@ async fn load_web_bytes(
     // Opening is a field evaluation event (FIELDEVAL bit 1), as on the
     // native open: object-property fields show the drawing's own state.
     crate::entities::field::update_fields(&mut doc, 1, None);
-    progress.set(crate::app::OPEN_PHASE_CACHING, 7000, 0, 1);
+    progress.set(OPEN_PHASE_CACHING, 7000, 0, 1);
     if recovery_mode {
         repair_drawing(&mut doc);
     }
@@ -889,7 +918,7 @@ async fn load_web_bytes(
     // registry (see `resolve_web_xrefs`) before the caches snapshot the
     // document, so merged xref geometry is part of the caches — the same
     // phase order the native open uses.
-    let xref_infos = resolve_web_xrefs(&mut doc, progress.clone()).await;
+    let xref_infos = resolve_web_xrefs(&mut doc, progress.clone(), ifccad_session.as_ref()).await;
     let mut caches = crate::scene::build_derived_caches(&doc);
     caches.read_stats = Some(outcome.stats);
     caches.xrefs = xref_infos;
@@ -897,7 +926,7 @@ async fn load_web_bytes(
         source_sha256 = web_worker::sha256_document(bytes).await.ok();
     }
     caches.source_sha256 = source_sha256;
-    progress.set(crate::app::OPEN_PHASE_FINALIZING, 9900, 1, 1);
+    progress.set(OPEN_PHASE_FINALIZING, 9900, 1, 1);
     let path = PathBuf::from(name);
     Ok((name.to_string(), path, doc, caches, ifccad_session))
 }
@@ -967,6 +996,7 @@ pub async fn parse_drawing_bytes_web(name: &str, bytes: &[u8]) -> Result<Documen
 async fn resolve_web_xrefs(
     doc: &mut Document,
     progress: Arc<OpenProgressState>,
+    session: Option<&ocs_save::IfccadSession>,
 ) -> Vec<crate::io::xref::XrefInfo> {
     let pending: Vec<String> = doc
         .block_records
@@ -976,7 +1006,7 @@ async fn resolve_web_xrefs(
         .collect();
     let total = pending.len().max(1);
     for (index, raw_path) in pending.iter().enumerate() {
-        progress.set(crate::app::OPEN_PHASE_XREF, 5900, index, total);
+        progress.set(OPEN_PHASE_XREF, 5900, index, total);
         let Some(key) = crate::io::xref::find_registered_source(raw_path) else {
             continue;
         };
@@ -990,16 +1020,21 @@ async fn resolve_web_xrefs(
             crate::io::xref::register_parsed(&key, outcome);
         }
     }
-    progress.set(crate::app::OPEN_PHASE_XREF, 5900, total, total);
+    progress.set(OPEN_PHASE_XREF, 5900, total, total);
     // `set_fraction` is native-only; the web phase reports completed/total
     // directly, which the open overlay surfaces alongside the fixed weight.
     let xref_progress: Arc<dyn Fn(usize, usize) + Send + Sync> = {
         let progress = Arc::clone(&progress);
         Arc::new(move |completed, total| {
-            progress.set(crate::app::OPEN_PHASE_XREF, 5900, completed, total);
+            progress.set(OPEN_PHASE_XREF, 5900, completed, total);
         })
     };
-    crate::io::xref::resolve_xrefs_with_progress(doc, Path::new(""), Some(xref_progress))
+    crate::io::xref::resolve_xrefs_with_progress_in_session(
+        doc,
+        Path::new(""),
+        Some(xref_progress),
+        session,
+    )
 }
 
 /// Web XATTACH pick: read the chosen drawing's bytes, keep them in the xref
@@ -1095,13 +1130,14 @@ pub fn load_bytes_finalized(path: &Path, bytes: Vec<u8>) -> Result<Document, Str
 }
 
 /// Load a DWG or DXF file directly from a path (auto-detect by extension).
-/// Peek at a file's leading bytes to tell a DWG (version tag "AC10xx") from a
-/// DXF. Used for `.bak` copies, whose extension hides the real format.
+/// Peek at a file's leading bytes to tell a DWG (version tag "AC10xx") or an
+/// IFCCAD drawing (JSON or Zstd) from a DXF. Used for `.bak` copies, whose
+/// extension hides the real format.
 /// Native-only: the web reads registered bytes instead of the filesystem.
 #[cfg(not(target_arch = "wasm32"))]
 fn sniff_dwg_or_dxf(path: &Path) -> String {
     use std::io::Read;
-    let mut buf = [0u8; 6];
+    let mut buf = [0u8; 64];
     if let Ok(mut f) = std::fs::File::open(path) {
         let _ = f.read(&mut buf);
     }
@@ -1111,19 +1147,21 @@ fn sniff_dwg_or_dxf(path: &Path) -> String {
 fn sniff_dwg_or_dxf_bytes(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"AC10") {
         "dwg"
+    } else if bytes.starts_with(&[0x28, 0xB5, 0x2F, 0xFD])
+        || bytes
+            .strip_prefix(b"\xEF\xBB\xBF")
+            .unwrap_or(bytes)
+            .trim_ascii_start()
+            .starts_with(b"{")
+    {
+        // IFCCAD: IFCX JSON, or one Zstd frame around its CBOR envelope.
+        "ifccad"
     } else {
         "dxf"
     }
 }
 
-/// The folder of the drawing `doc` was read from, where resources stored
-/// relative to it are looked up first.
-pub(crate) fn drawing_dir(doc: &Document) -> Option<&Path> {
-    doc.source_path
-        .as_deref()
-        .map(Path::new)
-        .and_then(Path::parent)
-}
+pub(crate) use crate::entities::common::drawing_dir;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_file(path: &Path) -> Result<Document, String> {
@@ -1153,12 +1191,12 @@ pub(crate) fn load_file_with_progress(
 ) -> Result<document::ReadOutcome, String> {
     // Headless reads (--export, xrefs, imports) have no recovery prompt:
     // fall back to the recovery read as soon as the strict one fails.
-    match load_file_for_open(path, progress.clone(), &OpenAttempt::Strict) {
+    match load_file_for_open(path, progress.clone(), &OpenAttempt::Strict, false) {
         Ok(outcome) => Ok(outcome),
         Err(failure) if failure.recoverable => {
             let attempt = OpenAttempt::Recovery(failure.message, failure.read_stats);
             let mut outcome =
-                load_file_for_open(path, progress, &attempt).map_err(|failure| failure.message)?;
+                load_file_for_open(path, progress, &attempt, false).map_err(|failure| failure.message)?;
             repair_drawing(&mut outcome.document);
             Ok(outcome)
         }
@@ -1171,11 +1209,12 @@ fn load_file_for_open(
     path: &Path,
     progress: Option<Arc<dyn Fn(u16) + Send + Sync>>,
     attempt: &OpenAttempt,
+    low_memory_viewing: bool,
 ) -> Result<document::ReadOutcome, OpenAttemptFailure> {
     let outcome = match attempt {
         OpenAttempt::Strict => {
             let outcome =
-                read_file_attempt(path, progress, false).map_err(|failure| OpenAttemptFailure {
+                read_file_attempt(path, progress, false, low_memory_viewing).map_err(|failure| OpenAttemptFailure {
                     message: failure.message,
                     read_stats: None,
                     recoverable: failure.recoverable,
@@ -1209,7 +1248,7 @@ fn load_file_for_open(
         }
         OpenAttempt::Recovery(initial_error, initial_stats) => {
             let mut outcome =
-                read_file_attempt(path, progress, true).map_err(|failure| OpenAttemptFailure {
+                read_file_attempt(path, progress, true, low_memory_viewing).map_err(|failure| OpenAttemptFailure {
                     message: format!(
                         "initial read failed: {initial_error}; recovery read failed: {}",
                         failure.message
@@ -1324,6 +1363,7 @@ fn read_file_attempt(
     path: &Path,
     progress: Option<Arc<dyn Fn(u16) + Send + Sync>>,
     failsafe: bool,
+    low_memory_viewing: bool,
 ) -> Result<document::ReadOutcome, ReaderFailure> {
     let ext = path
         .extension()
@@ -1339,7 +1379,7 @@ fn read_file_attempt(
     };
 
     match effective.as_str() {
-        "dwg" | "dwt" | "dws" => read_dwg_path(path, progress, failsafe),
+        "dwg" | "dwt" | "dws" => read_dwg_path(path, progress, failsafe, low_memory_viewing),
         "dxf" => read_dxf_path(path, failsafe),
         other => match ocs_save::external_format(other) {
             Some(format) => std::fs::read(path)
@@ -1384,11 +1424,17 @@ fn read_dwg_path(
     path: &Path,
     progress: Option<Arc<dyn Fn(u16) + Send + Sync>>,
     failsafe: bool,
+    low_memory_viewing: bool,
 ) -> Result<document::ReadOutcome, ReaderFailure> {
     let options = if failsafe {
         DwgReadOptions::failsafe()
     } else {
         DwgReadOptions::default()
+    };
+    let options = if low_memory_viewing {
+        options.without_roundtrip_data()
+    } else {
+        options
     };
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -1519,7 +1565,7 @@ fn read_dxf_path(path: &Path, failsafe: bool) -> Result<document::ReadOutcome, R
 /// on the structural BLOCK entity. Rendering, picking, exploding and nested
 /// insertion can then share the ordinary zero-origin transform without each
 /// path having to reinterpret this compatibility field.
-fn normalize_block_origins(doc: &mut Document) {
+pub(crate) fn normalize_block_origins(doc: &mut Document) {
     use document::types::Vector3;
     use document::EntityType;
 
@@ -1733,32 +1779,7 @@ fn resolve_raster_image_paths(doc: &mut Document, base_dir: Option<&Path>) {
     }
 }
 
-/// Resolve a (possibly foreign / absolute) image path to an existing file:
-/// as stored, then relative to the drawing folder, then just the file name
-/// next to the drawing.
-pub(crate) fn resolve_image_file(raw: &str, base_dir: Option<&Path>) -> Option<String> {
-    if Path::new(raw).is_file() {
-        return Some(raw.to_string());
-    }
-    let base_dir = base_dir?;
-    // A relative path written on Windows (`.\images\a.tif`) keeps its
-    // backslashes on other systems, where they are not separators.
-    let relative = if cfg!(windows) {
-        std::borrow::Cow::Borrowed(raw)
-    } else {
-        std::borrow::Cow::Owned(raw.replace('\\', "/"))
-    };
-    let joined = base_dir.join(&*relative);
-    if joined.is_file() {
-        return Some(joined.to_string_lossy().into_owned());
-    }
-    let name = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
-    let cand = base_dir.join(name);
-    if cand.is_file() {
-        return Some(cand.to_string_lossy().into_owned());
-    }
-    None
-}
+pub(crate) use crate::paths::resolve_image_file;
 
 // ── Save ──────────────────────────────────────────────────────────────────
 
@@ -2088,16 +2109,13 @@ pub fn mtext_losses_on_save(
 
 #[cfg(test)]
 mod mtext_save_loss_tests;
+#[cfg(test)]
+mod open_phase_tests;
 
-/// Before overwriting `path`, copy the existing file to a sibling `<name>.bak`
-/// so a faulty or accidental save can be recovered (#205). Best-effort: a
-/// failed backup never blocks the save itself.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub fn write_backup(path: &std::path::Path) {
-    if path.exists() {
-        let _ = std::fs::copy(path, path.with_extension("bak"));
-    }
-}
+mod backup;
+pub use backup::write_backup;
+pub(crate) use crate::scene::drawing_vars::{drawing_variable, set_drawing_variable};
+pub use crate::scene::drawing_vars::{saved_active_layout, set_saved_active_layout};
 
 /// Structured native-save failure. The UI needs the OS error category after
 /// the worker completes so file-sharing violations can offer recovery actions
@@ -2199,6 +2217,51 @@ fn windows_replace_error_is_file_in_use(raw_os_error: Option<i32>) -> bool {
 mod save_failure_tests {
     use super::{save_as_version, windows_replace_error_is_file_in_use};
 
+    /// A recovery copy (`.sv$`) and a backup (`.bak`) with a cut end or a
+    /// changed byte give a drawing or an error, not a panic.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn damaged_recovery_copies_open_without_a_panic() {
+        let folder = std::env::temp_dir().join(format!("ocs-damaged-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut doc = document::Document::new();
+        let _ = doc.add_entity(document::EntityType::Line(
+            document::entities::Line::from_points(
+                document::types::Vector3::new(0.0, 0.0, 0.0),
+                document::types::Vector3::new(10.0, 5.0, 0.0),
+            ),
+        ));
+        let mut cases = 0;
+        for (drawing, copy) in [("plan.dxf", "plan.sv$"), ("plan.dwg", "plan.bak")] {
+            let drawing = folder.join(drawing);
+            save_as_version(&doc, &drawing, document::DxfVersion::AC1032).unwrap();
+            let bytes = std::fs::read(&drawing).unwrap();
+            let copy = folder.join(copy);
+            std::fs::write(&copy, &bytes).unwrap();
+            assert!(super::load_file(&copy).is_ok(), "the whole copy opens");
+            let mut check = |damaged: &[u8]| {
+                cases += 1;
+                std::fs::write(&copy, damaged).unwrap();
+                let _ = super::load_file(&copy);
+            };
+            let step = bytes.len() / 150;
+            for end in (0..bytes.len()).step_by(step) {
+                check(&bytes[..end]);
+            }
+            let mut damaged = bytes.clone();
+            for at in (0..bytes.len()).step_by(step) {
+                for value in [0x00, 0xFF, bytes[at] ^ 0x80] {
+                    damaged[at] = value;
+                    check(&damaged);
+                }
+                damaged[at] = bytes[at];
+            }
+        }
+        assert!(cases > 1_000, "{cases} damaged copies");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn issue_498_recognizes_windows_file_sharing_errors() {
         assert!(windows_replace_error_is_file_in_use(Some(32)));
@@ -2264,6 +2327,98 @@ mod save_failure_tests {
         assert!(error.externally_modified);
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         let _ = std::fs::remove_file(path);
+    }
+
+    /// A save with backup into `folder`, which holds the drawing `name`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_over(
+        folder: &std::path::Path,
+        name: &str,
+        expected: Option<super::edit_lock::FileFingerprint>,
+    ) -> Result<(), super::SaveFailure> {
+        super::save_owned_as_version_atomic(
+            document::Document::new(),
+            &folder.join(name),
+            document::DxfVersion::AC1032,
+            true,
+            expected,
+            None,
+            false,
+            false,
+            None,
+            None,
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn names_in(folder: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The check before the replace fails: the drawing stays as it was, and
+    /// the folder has no temporary file and no backup.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_save_refused_before_the_replace_leaves_only_the_drawing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("plan.dwg");
+        std::fs::write(&path, b"old").unwrap();
+        let expected = super::edit_lock::FileFingerprint::capture(&path).unwrap();
+        std::fs::write(&path, b"changed by another program").unwrap();
+
+        let error = save_over(folder.path(), "plan.dwg", Some(expected)).unwrap_err();
+
+        assert!(error.externally_modified);
+        assert_eq!(std::fs::read(&path).unwrap(), b"changed by another program");
+        assert_eq!(names_in(folder.path()), ["plan.dwg"]);
+    }
+
+    /// The replace fails, because the name of the drawing is a folder with a
+    /// file in it: the folder stays as it was, and no temporary file stays.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_save_whose_replace_fails_leaves_no_temporary_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("plan.dwg");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("kept.txt"), b"kept").unwrap();
+
+        let error = save_over(folder.path(), "plan.dwg", None).unwrap_err();
+
+        assert!(!error.externally_modified);
+        assert!(error.message.starts_with("replace "), "{}", error.message);
+        assert_eq!(std::fs::read(path.join("kept.txt")).unwrap(), b"kept");
+        assert_eq!(names_in(folder.path()), ["plan.dwg"]);
+    }
+
+    /// The write fails, because the folder refuses a new file: the drawing
+    /// stays as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_whose_write_fails_leaves_the_drawing() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("plan.dwg");
+        std::fs::write(&path, b"old").unwrap();
+        let read_only = std::fs::Permissions::from_mode(0o555);
+        std::fs::set_permissions(folder.path(), read_only).unwrap();
+        if std::fs::write(folder.path().join("probe"), b"").is_ok() {
+            // This user (root) can write to a read-only folder.
+            let _ = std::fs::remove_file(folder.path().join("probe"));
+            return;
+        }
+
+        let result = save_over(folder.path(), "plan.dwg", None);
+
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(names_in(folder.path()), ["plan.dwg"]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2333,9 +2488,68 @@ mod save_failure_tests {
         )
         .unwrap_err();
         assert!(error.externally_modified);
-        assert_eq!(std::fs::read(&path).unwrap(), b"another application's drawing");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"another application's drawing"
+        );
         assert!(!path.with_extension("bak").exists());
         let _ = std::fs::remove_file(path);
+    }
+
+    /// A save that the system stopped leaves its temporary file beside the
+    /// drawing. The next save of the drawing removes such a file when
+    /// nothing has written to it for an hour, and no other file.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_save_removes_the_temporary_files_of_stopped_saves() {
+        let folder = tempfile::tempdir().unwrap();
+        let now = std::time::SystemTime::now();
+        let minutes = |count: u64| now - std::time::Duration::from_secs(count * 60);
+        let file = |name: &str, modified: std::time::SystemTime| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, b"part of a drawing").unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(modified).unwrap();
+        };
+        // Removed: the files of two stopped saves.
+        file(".plan.ocs-save-4242-1.dwg", minutes(120));
+        file(".plan.ocs-save-17-305.dwg", minutes(61));
+        // Kept: a save that can still run, another drawing, other names.
+        file(".plan.ocs-save-4242-2.dwg", minutes(50));
+        file(".other.ocs-save-4242-1.dwg", minutes(120));
+        file(".plan.ocs-save-4242-1.dxf", minutes(120));
+        file(".plan.ocs-save-4242-1.dwg.bak", minutes(120));
+        file(".plan.ocs-save-4242.dwg", minutes(120));
+        file(".plan.ocs-save-x-1.dwg", minutes(120));
+        file("plan.ocs-save-4242-1.dwg", minutes(120));
+
+        save_over(folder.path(), "plan.dwg", None).unwrap();
+
+        assert_eq!(
+            names_in(folder.path()),
+            [
+                ".other.ocs-save-4242-1.dwg",
+                ".plan.ocs-save-4242-1.dwg.bak",
+                ".plan.ocs-save-4242-1.dxf",
+                ".plan.ocs-save-4242-2.dwg",
+                ".plan.ocs-save-4242.dwg",
+                ".plan.ocs-save-x-1.dwg",
+                "plan.dwg",
+                "plan.ocs-save-4242-1.dwg",
+            ]
+        );
+    }
+
+    /// A bare file name is in the current folder: a path typed at SAVEAS
+    /// can be one.
+    #[test]
+    fn the_folder_of_a_bare_file_name_is_the_current_folder() {
+        let folder = std::path::Path::new("drawings");
+        assert_eq!(super::save_folder(&folder.join("plan.dwg")), folder);
+        assert_eq!(
+            super::save_folder(std::path::Path::new("plan.dwg")),
+            std::path::Path::new(".")
+        );
     }
 }
 
@@ -2648,7 +2862,10 @@ pub(crate) fn verify_save_destination(logical: &Path, physical: &Path) -> Result
             "Current-file alias has a different destination extension; save to a new matching path",
         ));
     }
-    match (std::fs::canonicalize(logical), std::fs::canonicalize(physical)) {
+    match (
+        std::fs::canonicalize(logical),
+        std::fs::canonicalize(physical),
+    ) {
         (Ok(logical), Ok(physical)) if logical == physical => Ok(()),
         _ => Err(SaveFailure::externally_modified(logical)),
     }
@@ -2672,11 +2889,12 @@ where
     let perf = crate::perf::enabled();
     let total_started = iced::time::Instant::now();
     doc.version = version;
+    list_layout_viewports(&mut doc);
     let styles_started = iced::time::Instant::now();
     sync_current_styles_on_save(&mut doc);
     let styles_ms = styles_started.elapsed().as_secs_f64() * 1000.0;
     let dimensions_started = iced::time::Instant::now();
-    crate::modules::draw::modify::explode::bake_dimension_blocks(&mut doc);
+    crate::scene::explode::bake_dimension_blocks(&mut doc);
     let dimensions_ms = dimensions_started.elapsed().as_secs_f64() * 1000.0;
     let temp_path = save_temp_path(path);
     let ext = temp_path
@@ -2687,6 +2905,13 @@ where
         session
             .check_destination(&doc, &ext)
             .map_err(SaveFailure::other)?;
+    }
+    if !ocs_save::is_ifccad_extension(&ext) {
+        if let Some(session) = ifccad_session {
+            session
+                .prepare_cad_external_sources(&mut doc)
+                .map_err(SaveFailure::other)?;
+        }
     }
     let write_started = iced::time::Instant::now();
     if ext == "dxf" {
@@ -2725,6 +2950,7 @@ where
         }
         return Err(SaveFailure::replacing(path, error));
     }
+    remove_stale_save_temps(path);
     if perf {
         crate::perf_record!(
             "[perf] save total={:.1}ms clone={:.1} styles={:.1} dimensions={:.1} write={:.1} entities={} objects={} path={}",
@@ -2744,6 +2970,22 @@ where
 fn save_temp_path(path: &Path) -> PathBuf {
     static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (start, end) = save_temp_name_parts(path);
+    let name = format!("{start}{}-{serial}{end}", std::process::id());
+    save_folder(path).join(name)
+}
+
+/// The folder of `path`: `.` for a bare file name such as `plan.dwg`.
+fn save_folder(path: &Path) -> &Path {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    }
+}
+
+/// The name of a temporary file of a save of `path` without its middle
+/// part, `<process id>-<serial>`: `(".plan.ocs-save-", ".dwg")`.
+fn save_temp_name_parts(path: &Path) -> (String, String) {
     let stem = path
         .file_stem()
         .map(|value| value.to_string_lossy().into_owned())
@@ -2752,11 +2994,57 @@ fn save_temp_path(path: &Path) -> PathBuf {
         .extension()
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or_else(|| "dwg".to_string());
-    let name = format!(
-        ".{stem}.ocs-save-{}-{serial}.{extension}",
-        std::process::id()
-    );
-    path.parent().unwrap_or_else(|| Path::new(".")).join(name)
+    (format!(".{stem}.ocs-save-"), format!(".{extension}"))
+}
+
+/// Removes the temporary files of saves and exports of `path` that the
+/// system stopped before their replace. A save that runs writes to its file
+/// all the time, so a file that nothing wrote to for an hour is not a
+/// running save of another instance.
+fn remove_stale_save_temps(path: &Path) {
+    const STALE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    let Ok(entries) = std::fs::read_dir(save_folder(path)) else {
+        return;
+    };
+    let (start, end) = save_temp_name_parts(path);
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(middle) = name
+            .strip_prefix(start.as_str())
+            .and_then(|rest| rest.strip_suffix(end.as_str()))
+        else {
+            continue;
+        };
+        let Some((process, serial)) = middle.split_once('-') else {
+            continue;
+        };
+        let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        if !digits(process) || !digits(serial) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Writes the temporary file that a save or export of `path`, stopped two
+/// hours ago, leaves beside it. Returns the file's path.
+#[cfg(test)]
+pub(crate) fn stopped_save_temp(path: &Path) -> PathBuf {
+    let (start, end) = save_temp_name_parts(path);
+    let temp_path = save_folder(path).join(format!("{start}4242-1{end}"));
+    let file = std::fs::File::create(&temp_path).unwrap();
+    let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+    file.set_modified(modified).unwrap();
+    temp_path
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -2832,8 +3120,13 @@ fn replace_save_file_inner(
         // Omitting MOVEFILE_REPLACE_EXISTING makes the final placement
         // reject a name that appeared after the control request.
         return if unsafe {
-            MoveFileExW(source.as_ptr(), destination.as_ptr(), MOVEFILE_WRITE_THROUGH)
-        } == 0 {
+            MoveFileExW(
+                source.as_ptr(),
+                destination.as_ptr(),
+                MOVEFILE_WRITE_THROUGH,
+            )
+        } == 0
+        {
             Err(std::io::Error::last_os_error())
         } else {
             Ok(())
@@ -2938,11 +3231,51 @@ pub fn save_to_bytes(
 pub fn prepare_document_for_save(mut doc: Document, version: document::DxfVersion) -> Document {
     let perf = crate::perf::enabled();
     doc.version = version;
+    for object in doc.objects.values_mut() {
+        if let document::objects::ObjectType::Layout(layout) = object {
+            if !layout.name.eq_ignore_ascii_case("Model")
+                && crate::scene::Scene::place_centred_window_sheet(layout)
+            {
+                layout.raw_plot_settings_codes = None;
+            }
+        }
+    }
+    // A drawing file numbers a layout's viewports in their order, and the
+    // first is the sheet's own. A layout can hold viewports onto the model
+    // and no sheet yet (a script, a plugin or an automation request added
+    // them before the layout was first opened); written like that, the first
+    // of them came back as the sheet and was sized to the page. Such a layout
+    // gets its sheet in the copy that is saved.
+    let without_sheet: Vec<String> = doc
+        .objects
+        .values()
+        .filter_map(|object| match object {
+            document::objects::ObjectType::Layout(layout)
+                if !layout.name.eq_ignore_ascii_case("Model")
+                    && crate::scene::Scene::layout_sheet_viewport_handle(&doc, layout)
+                        .is_null()
+                    && doc.entities().any(|entity| {
+                        matches!(
+                            entity,
+                            document::EntityType::Viewport(viewport)
+                                if viewport.common.owner_handle == layout.block_record
+                        )
+                    }) =>
+            {
+                Some(layout.name.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    for layout in without_sheet {
+        crate::scene::Scene::ensure_layout_sheet_viewport(&mut doc, &layout);
+    }
+    list_layout_viewports(&mut doc);
     let styles_started = perf.then(iced::time::Instant::now);
     sync_current_styles_on_save(&mut doc);
     let styles_ms = crate::perf::elapsed_ms(styles_started);
     let dimensions_started = perf.then(iced::time::Instant::now);
-    crate::modules::draw::modify::explode::bake_dimension_blocks(&mut doc);
+    crate::scene::explode::bake_dimension_blocks(&mut doc);
     let dimensions_ms = crate::perf::elapsed_ms(dimensions_started);
     let attributes_started = perf.then(iced::time::Instant::now);
     // The "block has attribute definitions" marker a DXF file writes for a
@@ -2992,6 +3325,44 @@ pub fn prepare_document_for_save(mut doc: Document, version: document::DxfVersio
         );
     }
     doc
+}
+
+/// A layout lists its viewports, and a viewport missing from that list opens
+/// switched off in other programs (#3514). Viewports a copy, a paste or an
+/// undo put on a sheet went past the list, so every viewport the layout's
+/// block holds is added to it, behind the ones listed.
+fn list_layout_viewports(doc: &mut Document) {
+    use document::objects::ObjectType;
+    let missing: Vec<(document::Handle, Vec<document::Handle>)> = doc
+        .objects
+        .iter()
+        .filter_map(|(handle, object)| {
+            let ObjectType::Layout(layout) = object else {
+                return None;
+            };
+            if layout.name.eq_ignore_ascii_case("Model") {
+                return None;
+            }
+            let unlisted: Vec<document::Handle> = doc
+                .entities()
+                .filter_map(|entity| match entity {
+                    document::EntityType::Viewport(viewport)
+                        if viewport.common.owner_handle == layout.block_record
+                            && !layout.viewports.contains(&viewport.common.handle) =>
+                    {
+                        Some(viewport.common.handle)
+                    }
+                    _ => None,
+                })
+                .collect();
+            (!unlisted.is_empty()).then_some((*handle, unlisted))
+        })
+        .collect();
+    for (handle, unlisted) in missing {
+        if let Some(ObjectType::Layout(layout)) = doc.objects.get_mut(&handle) {
+            layout.viewports.extend(unlisted);
+        }
+    }
 }
 
 /// A justified TEXT is drawn from its alignment point, but readers that do not
@@ -3070,6 +3441,14 @@ pub async fn serialize_prepared_document(
             ifccad_session,
         );
     }
+    let mut cad_copy;
+    let prepared = if let Some(session) = ifccad_session {
+        cad_copy = prepared.clone();
+        session.prepare_cad_external_sources(&mut cad_copy)?;
+        &cad_copy
+    } else {
+        prepared
+    };
     let encoded = match ocs_save::encode_request(prepared, ext) {
         Ok(encoded) => encoded,
         // The worker cannot help if the document cannot even be encoded —
@@ -3189,11 +3568,6 @@ fn reflect_current_annotation_scale(doc: &mut Document) {
     doc.header.annotation_scale_value = value;
 }
 
-/// A system variable stored in the drawing's variable dictionary.
-pub(crate) fn drawing_variable(doc: &Document, name: &str) -> Option<String> {
-    doc.drawing_variable(name).map(str::to_string)
-}
-
 fn reflect_sketch_settings(doc: &mut Document) {
     let sketch_type = drawing_variable(doc, "SKPOLY")
         .and_then(|value| value.parse::<i16>().ok())
@@ -3220,14 +3594,6 @@ fn reflect_sketch_settings(doc: &mut Document) {
     };
 }
 
-/// Write a drawing variable, creating the variable dictionary and record when
-/// needed so new drawings preserve the value too.
-pub(crate) fn set_drawing_variable(doc: &mut Document, name: &str, value: &str) {
-    // The codec follows the header's root pointer; repair a stale one first.
-    crate::scene::annotative::root_named_dict_handle(doc);
-    doc.set_drawing_variable(name, value);
-}
-
 pub(crate) fn set_sketch_settings(
     doc: &mut Document,
     sketch_type: i16,
@@ -3251,22 +3617,6 @@ pub(crate) fn set_sketch_settings(
     set_drawing_variable(doc, "SKPOLY", &sketch_type.to_string());
     set_drawing_variable(doc, "SKETCHINC", &increment.to_string());
     set_drawing_variable(doc, "SKTOLERANCE", &tolerance.to_string());
-}
-
-/// The layout tab that was active when the drawing was saved — the `CTAB`
-/// system variable (stored in the variable dictionary as a `DICTIONARYVAR`).
-/// `None` when the file recorded no current tab.
-pub fn saved_active_layout(doc: &Document) -> Option<String> {
-    drawing_variable(doc, "CTAB").filter(|s| !s.is_empty())
-}
-
-/// Record `name` as the active layout tab (`CTAB`) so the next save round-trips
-/// which space was open. Updates the existing `CTAB` variable in place, or
-/// creates one under the root named-object dictionary when the drawing never
-/// carried it (e.g. a document authored here from scratch) — otherwise the exact
-/// paper layout would be lost and reopening fell back to the first paper tab.
-pub fn set_saved_active_layout(doc: &mut Document, name: &str) {
-    set_drawing_variable(doc, "CTAB", name);
 }
 
 /// Materialise the current-style choices into their format-specific storage

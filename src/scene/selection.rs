@@ -348,11 +348,11 @@ impl Scene {
             .unwrap_or_default()
     }
 
-    fn qselect_candidate_handles(&self, scope: crate::app::QSelectScope) -> Vec<Handle> {
+    fn qselect_candidate_handles(&self, scope: crate::filter::QSelectScope) -> Vec<Handle> {
         match scope {
             // Through an active viewport the current space is model space,
             // the same space picking works in (#2611).
-            crate::app::QSelectScope::CurrentSpace => {
+            crate::filter::QSelectScope::CurrentSpace => {
                 let block = self.interaction_block_handle();
                 self.document
                     .block_records
@@ -361,7 +361,7 @@ impl Scene {
                     .map(|br| br.entity_handles.clone())
                     .unwrap_or_default()
             }
-            crate::app::QSelectScope::CurrentSelection => self.selected_handles_in_order(),
+            crate::filter::QSelectScope::CurrentSelection => self.selected_handles_in_order(),
         }
     }
 
@@ -375,7 +375,7 @@ impl Scene {
 
     /// The current space's objects on `layers` (names, any case).
     pub fn objects_on_layers(&self, layers: &[String]) -> Vec<Handle> {
-        self.qselect_candidate_handles(crate::app::QSelectScope::CurrentSpace)
+        self.qselect_candidate_handles(crate::filter::QSelectScope::CurrentSpace)
             .into_iter()
             .filter(|h| {
                 self.document.get_entity(*h).is_some_and(|e| {
@@ -386,12 +386,12 @@ impl Scene {
             .collect()
     }
 
-    pub fn qselect_candidate_count(&self, scope: crate::app::QSelectScope) -> usize {
+    pub fn qselect_candidate_count(&self, scope: crate::filter::QSelectScope) -> usize {
         self.qselect_candidate_handles(scope).len()
     }
 
     /// The object types in the scope, by name, with how many of each.
-    pub fn qselect_type_counts(&self, scope: crate::app::QSelectScope) -> Vec<(String, usize)> {
+    pub fn qselect_type_counts(&self, scope: crate::filter::QSelectScope) -> Vec<(String, usize)> {
         use crate::entities::traits::entity_type_name;
         let mut counts = std::collections::BTreeMap::<String, usize>::new();
         for h in self.qselect_candidate_handles(scope) {
@@ -408,7 +408,7 @@ impl Scene {
     /// given), most frequent first, at most `limit` of them.
     pub fn qselect_value_counts(
         &self,
-        scope: crate::app::QSelectScope,
+        scope: crate::filter::QSelectScope,
         type_name: Option<&str>,
         field: &str,
         limit: usize,
@@ -523,28 +523,28 @@ impl Scene {
     /// reject anything non-numeric.
     pub fn qselect(
         &mut self,
-        scope: crate::app::QSelectScope,
+        scope: crate::filter::QSelectScope,
         type_name: Option<&str>,
         property_field: Option<&str>,
-        op: crate::app::QSelectOp,
+        op: crate::filter::QSelectOp,
         value: &str,
-        mode: crate::app::QSelectMode,
+        mode: crate::filter::QSelectMode,
         append: bool,
     ) -> usize {
-        let condition = crate::app::QSelectCondition {
+        let condition = crate::filter::QSelectCondition {
             type_filter: type_name.map(str::to_owned),
-            property: property_field.map(|field| crate::app::QSelectPropertyChoice {
+            property: property_field.map(|field| crate::filter::QSelectPropertyChoice {
                 field: field.to_owned(),
                 label: field.to_owned(),
-                editor: crate::app::QSelectValueEditor::Text,
+                editor: crate::filter::QSelectValueEditor::Text,
             }),
             operator: op,
             value: value.to_owned(),
         };
         let result = if append {
-            crate::app::QSelectResult::Add
+            crate::filter::QSelectResult::Add
         } else {
-            crate::app::QSelectResult::New
+            crate::filter::QSelectResult::New
         };
         self.qselect_conditions(scope, &[condition], mode, result)
     }
@@ -553,13 +553,13 @@ impl Scene {
     /// without touching the selection.
     pub fn qselect_matches(
         &self,
-        scope: crate::app::QSelectScope,
-        conditions: &[crate::app::QSelectCondition],
-        mode: crate::app::QSelectMode,
+        scope: crate::filter::QSelectScope,
+        conditions: &[crate::filter::QSelectCondition],
+        mode: crate::filter::QSelectMode,
     ) -> Vec<Handle> {
         let filter = crate::filter::qselect::filter_from_conditions(conditions);
         let source = EntityProperties(self);
-        let include = matches!(mode, crate::app::QSelectMode::Include);
+        let include = matches!(mode, crate::filter::QSelectMode::Include);
         self.qselect_candidate_handles(scope)
             .into_iter()
             .filter(|h| {
@@ -574,7 +574,7 @@ impl Scene {
     /// ones it doesn't), without touching the selection.
     pub fn filter_matches(
         &self,
-        scope: crate::app::QSelectScope,
+        scope: crate::filter::QSelectScope,
         filter: &crate::filter::Filter,
         invert: bool,
     ) -> Vec<Handle> {
@@ -593,9 +593,9 @@ impl Scene {
     pub fn apply_found(
         &mut self,
         handles: Vec<Handle>,
-        result: crate::app::QSelectResult,
+        result: crate::filter::QSelectResult,
     ) -> usize {
-        use crate::app::QSelectResult;
+        use crate::filter::QSelectResult;
         let selection: HashSet<Handle> = match result {
             QSelectResult::New => handles.into_iter().collect(),
             QSelectResult::Add => self.selected.iter().copied().chain(handles).collect(),
@@ -616,10 +616,10 @@ impl Scene {
     /// result once: the matches become, join or leave the selection.
     pub fn qselect_conditions(
         &mut self,
-        scope: crate::app::QSelectScope,
-        conditions: &[crate::app::QSelectCondition],
-        mode: crate::app::QSelectMode,
-        result: crate::app::QSelectResult,
+        scope: crate::filter::QSelectScope,
+        conditions: &[crate::filter::QSelectCondition],
+        mode: crate::filter::QSelectMode,
+        result: crate::filter::QSelectResult,
     ) -> usize {
         let matches = self.qselect_matches(scope, conditions, mode);
         self.apply_found(matches, result)
@@ -727,6 +727,9 @@ impl Scene {
     /// True when `handle`'s entity type is allowed by the selection filter.
     /// The filter stores excluded type names; empty = everything allowed.
     pub fn passes_selection_filter(&self, handle: Handle) -> bool {
+        if !crate::scene::pick_locked() && self.is_layer_locked(handle) {
+            return false;
+        }
         if self.selection_filter.is_empty() {
             return true;
         }
@@ -749,8 +752,8 @@ impl Scene {
     pub fn qselect_properties(
         &self,
         type_name: Option<&str>,
-        scope: crate::app::QSelectScope,
-    ) -> Vec<crate::app::QSelectPropertyChoice> {
+        scope: crate::filter::QSelectScope,
+    ) -> Vec<crate::filter::QSelectPropertyChoice> {
         self.qselect_properties_with_sample(type_name, scope, None)
     }
 
@@ -759,10 +762,10 @@ impl Scene {
     fn qselect_properties_with_sample(
         &self,
         type_name: Option<&str>,
-        scope: crate::app::QSelectScope,
+        scope: crate::filter::QSelectScope,
         sample_handle: Option<Handle>,
-    ) -> Vec<crate::app::QSelectPropertyChoice> {
-        use crate::app::{QSelectPropertyChoice, QSelectValueEditor};
+    ) -> Vec<crate::filter::QSelectPropertyChoice> {
+        use crate::filter::{QSelectPropertyChoice, QSelectValueEditor};
         use crate::entities::traits::{entity_type_name, EntityTypeOps};
         use crate::scene::model::object::PropValue;
 
@@ -1037,8 +1040,8 @@ impl Scene {
     pub fn qselect_conditions_from_entity(
         &self,
         handle: Handle,
-    ) -> Vec<crate::app::QSelectCondition> {
-        use crate::app::{QSelectCondition, QSelectOp, QSelectScope, QSelectValueEditor};
+    ) -> Vec<crate::filter::QSelectCondition> {
+        use crate::filter::{QSelectCondition, QSelectOp, QSelectScope, QSelectValueEditor};
         let Some(entity) = self.document.get_entity(handle) else {
             return Vec::new();
         };
@@ -1291,6 +1294,8 @@ impl Scene {
 
         let mut handle_set: HashSet<Handle> = HashSet::default();
         let mut erased: Vec<(Handle, ChangeKind)> = Vec::new();
+        let mut candidate_block_handles: Vec<Handle> = Vec::new();
+        let mut sentinel_handles: Vec<(Handle, ChangeKind)> = Vec::new();
         let mut selection_changed = false;
         let mut hover_changed = false;
 
@@ -1316,6 +1321,15 @@ impl Scene {
                 },
                 _ => None,
             });
+            if let Some(entity) = self.document.get_entity(h) {
+                let owner = entity.common().owner_handle;
+                if !owner.is_null() {
+                    candidate_block_handles.push(owner);
+                }
+                if matches!(entity, EntityType::Block(_) | EntityType::BlockEnd(_)) {
+                    sentinel_handles.push((h, ChangeKind::Removed));
+                }
+            }
             let section_managers: Vec<Handle> =
                 managers_by_section.get(&h).cloned().unwrap_or_default();
             // Delta-undo: capture the removed entity so an undo can re-insert it.
@@ -1354,6 +1368,27 @@ impl Scene {
                 }
             }
             self.remember_removed_cache_categories(h);
+            // A COGO point leaves the drawing's point database and point groups with it.
+            if self.document.get_entity(h).is_some_and(|e| {
+                crate::entities::civil::civil_class(e) == Some("AECC_COGO_POINT")
+            }) {
+                if self.is_recording_undo() {
+                    let points: Vec<(Handle, ObjectType)> = self
+                        .document
+                        .objects
+                        .iter()
+                        .filter(|(_, o)| {
+                            matches!(o, ObjectType::Arch(a) if a.dxf_name.starts_with("AECC_POINT")
+                                || a.dxf_name == "AECC_QUERY_STATEMENT")
+                        })
+                        .map(|(h, o)| (*h, o.clone()))
+                        .collect();
+                    for (handle, before) in points {
+                        self.record_undo_object_before(handle, Some(before));
+                    }
+                }
+                let _ = document::classes::civil::remove_cogo_point(&mut self.document, h);
+            }
             self.document.remove_entity_arc(h);
             // The set entry dies with its entity (an absent entity is never
             // reference-only). Undo restores it through the recorded channel.
@@ -1361,6 +1396,7 @@ impl Scene {
             selection_changed |= self.selected.remove(&h);
             if self.hover_highlight == Some(h) {
                 self.hover_highlight = None;
+                self.hover_expanded.clear();
                 hover_changed = true;
             }
             hover_changed |= self.constraint_hover_highlights.remove(&h);
@@ -1375,21 +1411,19 @@ impl Scene {
                 self.constraint_hover_highlights.clear();
                 hover_changed = true;
             }
-            self.hatches.remove(&h);
-            self.images.remove(&h);
-            self.meshes.remove(&h);
-            self.block_meshes.remove(&h);
-            self.solid_models.remove(&h);
+            self.clear_derived_caches_for(h);
             handle_set.insert(h);
             erased.push((h, ChangeKind::Removed));
         }
+        // Erased dimensions take their DIMASSOC along.
+        self.detach_erased_dimension_associations(&handle_set);
         // Once for the whole batch: per handle this is quadratic in the selection.
         if selection_changed {
             self.selected_order
                 .retain(|selected| !handle_set.contains(selected));
             self.bump_selection_set();
         } else if hover_changed {
-            self.bump_selection();
+            self.bump_hover();
         }
         // Capture exactly the group objects that this erase will rewrite, plus
         // the group dictionary when an emptied group will be removed. Do this
@@ -1457,8 +1491,14 @@ impl Scene {
         // the resident set removes only their wires (bump_entities drops them
         // from the tessellation memos too).
         if !erased.is_empty() {
+            let touched_blocks =
+                self.touched_block_definition_names(&sentinel_handles, &candidate_block_handles, &[]);
             self.invalidate_dependency_index();
-            self.bump_entities(&erased);
+            if touched_blocks.is_empty() {
+                self.bump_entities(&erased);
+            } else {
+                self.bump_entities_with_block_deps(&erased, &[], &touched_blocks, false);
+            }
         }
     }
 
@@ -1566,7 +1606,7 @@ mod tests {
 
     #[test]
     fn qselect_sample_matches_identical_entities_without_unique_handles() {
-        use crate::app::{QSelectMode, QSelectScope};
+        use crate::filter::{QSelectMode, QSelectScope};
         use document::entities::Line;
         use document::types::Vector3;
         let mut scene = Scene::new();
@@ -1601,7 +1641,7 @@ mod tests {
                 QSelectScope::CurrentSpace,
                 &conditions,
                 QSelectMode::Include,
-                crate::app::QSelectResult::New,
+                crate::filter::QSelectResult::New,
             ),
             2
         );
@@ -1612,7 +1652,7 @@ mod tests {
     /// number matches its displayed value whatever the precision.
     #[test]
     fn qselect_samples_of_two_types_and_numbers_compare_as_numbers() {
-        use crate::app::{QSelectMode, QSelectScope};
+        use crate::filter::{QSelectMode, QSelectScope};
         use document::entities::{Circle, Line};
         use document::types::Vector3;
         let mut scene = Scene::new();
@@ -1629,7 +1669,7 @@ mod tests {
             QSelectScope::CurrentSpace,
             &conditions,
             QSelectMode::Include,
-            crate::app::QSelectResult::New,
+            crate::filter::QSelectResult::New,
         );
         assert_eq!(found, 2, "a Line and a Circle sample find both");
 
@@ -1643,7 +1683,7 @@ mod tests {
     /// rest.
     #[test]
     fn qselect_runs_on_the_filter_engine_with_patterns_and_type_groups() {
-        use crate::app::{
+        use crate::filter::{
             QSelectCondition, QSelectMode, QSelectOp, QSelectPropertyChoice, QSelectScope,
             QSelectValueEditor,
         };
@@ -1688,7 +1728,7 @@ mod tests {
                 QSelectScope::CurrentSpace,
                 &[layer_fal.clone()],
                 QSelectMode::Include,
-                crate::app::QSelectResult::New
+                crate::filter::QSelectResult::New
             ),
             2
         );
@@ -1704,7 +1744,7 @@ mod tests {
                 QSelectScope::CurrentSpace,
                 &typed,
                 QSelectMode::Include,
-                crate::app::QSelectResult::New
+                crate::filter::QSelectResult::New
             ),
             2
         );
@@ -1713,7 +1753,7 @@ mod tests {
                 QSelectScope::CurrentSpace,
                 &typed,
                 QSelectMode::Exclude,
-                crate::app::QSelectResult::New
+                crate::filter::QSelectResult::New
             ),
             1
         );
@@ -2070,7 +2110,7 @@ impl Scene {
                         document::objects::ObjectType::TableStyle(style) => Some(style),
                         _ => None,
                     });
-            crate::modules::annotate::table_cmd::table_cell_inside(table, style, point, margin)
+            crate::entities::table::table_cell_inside(table, style, point, margin)
                 .map(|cell| (handle, cell))
         })
     }

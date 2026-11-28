@@ -1,9 +1,9 @@
 use document::types::aci_table::aci_to_rgb;
 use document::Document;
 
-use crate::scene::convert::acad_to_render::{GlyphRun, TextStroke};
-use crate::scene::text::font_face::Face;
-use crate::scene::text::lff;
+use crate::display::render_entity::{GlyphRun, TextStroke};
+use crate::text::font_face::Face;
+use crate::text::lff;
 
 /// A font reference a drawing holds — a style's font file, or an inline `\f`
 /// code — turned into an installed family.
@@ -16,15 +16,15 @@ fn resolve_font_reference(reference: &str) -> Option<String> {
     if lff::is_builtin(reference) {
         return None;
     }
-    crate::scene::text::sysfont::family_for_reference(reference)
+    crate::text::sysfont::family_for_reference(reference)
 }
 
 fn resolve_font_reference_at(reference: &str, document: &Document) -> Option<String> {
     if lff::is_builtin(reference) {
         return None;
     }
-    let base = crate::io::drawing_dir(document);
-    crate::scene::text::sysfont::family_for_reference_at(reference, base)
+    let base = crate::entities::common::drawing_dir(document);
+    crate::text::sysfont::family_for_reference_at(reference, base)
 }
 
 /// `font_name` naming its own bold / italic face when it is a TrueType
@@ -32,12 +32,12 @@ fn resolve_font_reference_at(reference: &str, document: &Document) -> Option<Str
 /// font, a big-font pairing, or a family without such a face — bold stroke
 /// text keeps its wider pen, italic its slant.
 pub fn styled_font(font_name: &str, bold: bool, italic: bool) -> Option<String> {
-    if !(bold || italic) || font_name.contains(crate::scene::text::font_face::BIG_FONT_SEP) {
+    if !(bold || italic) || font_name.contains(crate::text::font_face::BIG_FONT_SEP) {
         return None;
     }
     match Face::resolve(font_name) {
         Face::Ttf { family, .. } => {
-            crate::scene::text::sysfont::styled_family(&family, bold, italic)
+            crate::text::sysfont::styled_family(&family, bold, italic)
         }
         _ => None,
     }
@@ -115,7 +115,7 @@ fn resolve_style(
                     .as_deref()
                     .map(std::path::Path::new)
                     .and_then(|p| p.parent());
-                crate::io::font_repo::font_file_path(&shx_file, base)
+                crate::text::font_repo::font_file_path(&shx_file, base)
             });
             if let Some(p) = shx_path {
                 p
@@ -155,7 +155,7 @@ fn resolve_style(
     };
 
     if !lff::is_builtin(&font_name) && !lff::is_shx_name(&font_name) {
-        if let Some(canonical) = crate::scene::text::sysfont::canonical_family_name(&font_name) {
+        if let Some(canonical) = crate::text::sysfont::canonical_family_name(&font_name) {
             font_name = canonical;
         }
     }
@@ -178,8 +178,8 @@ fn resolve_style(
     // renderer and the SDF cache uses the right shape; Unicode unifonts ignore
     // it. Apply this before pairing a big font so its primary face keeps it.
     if font_name.to_ascii_lowercase().ends_with(".shx")
-        && crate::scene::text::shx::file_on_disk(&font_name)
-        && crate::scene::text::shx::font_metrics(&font_name).is_some()
+        && crate::text::shx::file_on_disk(&font_name)
+        && crate::text::shx::font_metrics(&font_name).is_some()
     {
         font_name = Face::with_code_page(&font_name, &document.header.code_page);
     }
@@ -197,19 +197,19 @@ fn resolve_style(
             .as_deref()
             .map(std::path::Path::new)
             .and_then(|p| p.parent());
-        let resolve_big = |name: &str| crate::io::font_repo::font_file_path(name, base);
+        let resolve_big = |name: &str| crate::text::font_repo::font_file_path(name, base);
         let mut big_path = resolve_big(big);
         // If the referenced big font is not a valid big font (e.g. legacy Chinese
         // shape-only container `chinese.shx`), try the standard Big5 big font
         // `chineset.shx`.
         if big_path
             .as_deref()
-            .map_or(true, |p| !crate::scene::text::shx::is_bigfont(p))
+            .map_or(true, |p| !crate::text::shx::is_bigfont(p))
         {
             let stem = big.rsplit(['/', '\\']).next().unwrap_or(big);
             if stem.eq_ignore_ascii_case("chinese.shx") {
                 if let Some(alt) = resolve_big("chineset.shx") {
-                    if crate::scene::text::shx::is_bigfont(&alt) {
+                    if crate::text::shx::is_bigfont(&alt) {
                         big_path = Some(alt);
                     }
                 }
@@ -268,11 +268,11 @@ pub fn text_local_bounds(
     let mut max_y = f32::NEG_INFINITY;
 
     let shaping_family = face.ttf_family().or_else(|| {
-        crate::scene::text::web_font::requires_shaping(text)
-            .then(|| crate::scene::text::web_font::primary_script().family())
+        crate::text::web_font::requires_shaping(text)
+            .then(|| crate::text::web_font::primary_script().family())
     });
     if let Some(family) = shaping_family {
-        if let Some(run) = crate::scene::text::ttf_glyph::shape_run(family, text) {
+        if let Some(run) = crate::text::ttf_glyph::shape_run(family, text) {
             let advance = run.advance * scale * wf;
             for g in &run.glyphs {
                 for stroke in &g.strokes {
@@ -356,13 +356,13 @@ pub fn text_char_cells(
     let scale = height / 9.0;
     let wf = width_factor.abs().clamp(0.01, 100.0);
     let shaping_family = face.ttf_family().or_else(|| {
-        crate::scene::text::web_font::requires_shaping(text)
-            .then(|| crate::scene::text::web_font::primary_script().family())
+        crate::text::web_font::requires_shaping(text)
+            .then(|| crate::text::web_font::primary_script().family())
     });
     if let Some(run) =
-        shaping_family.and_then(|family| crate::scene::text::ttf_glyph::shape_run(family, text))
+        shaping_family.and_then(|family| crate::text::ttf_glyph::shape_run(family, text))
     {
-        return crate::scene::text::ttf_glyph::char_cells(&run, text)
+        return crate::text::ttf_glyph::char_cells(&run, text)
             .into_iter()
             .map(|(x0, x1)| (x0 * scale * wf, x1 * scale * wf))
             .collect();
@@ -1079,7 +1079,7 @@ pub fn is_rtl_char(c: char) -> bool {
 
 /// Left-to-right mark: keeps the shaper's paragraph direction left to right
 /// and closes a right-to-left run inside a word.
-pub(crate) use crate::scene::text::ttf_glyph::LRM;
+pub(crate) use crate::text::ttf_glyph::LRM;
 
 /// Whether a word is written right to left as a whole: right-to-left
 /// letters (and their marks) only.
@@ -1189,7 +1189,7 @@ fn run_font<'a>(state: &'a RunState, base: &'a str) -> std::borrow::Cow<'a, str>
 /// except before a closing mark (`，。、）」…`) or after an opening one
 /// (`（「《…`) — the basic kinsoku rule.
 pub(crate) fn cjk_break_between(prev: char, next: char) -> bool {
-    use crate::scene::text::ttf_glyph::is_full_width;
+    use crate::text::ttf_glyph::is_full_width;
     const CLOSING: &str = "，。、；：？！）」』】〕》〉』﹚﹞．～…‥、〞”’,.;:!?)]}%";
     const OPENING: &str = "（「『【〔《〈﹙﹝“‘([{";
     if !(is_full_width(prev) || is_full_width(next)) {
@@ -1205,7 +1205,7 @@ pub(crate) fn cjk_break_between(prev: char, next: char) -> bool {
 /// marks that close them) in a TrueType face — so `שלום|12` keeps a thin
 /// bar and digits. A TrueType style shapes the whole word.
 pub(crate) fn word_runs<'t>(text: &'t str, face: &Face) -> Vec<(&'t str, bool)> {
-    use crate::scene::text::web_font::requires_shaping;
+    use crate::text::web_font::requires_shaping;
     if face.ttf_family().is_some() {
         return vec![(text, true)];
     }
@@ -1219,7 +1219,12 @@ pub(crate) fn word_runs<'t>(text: &'t str, face: &Face) -> Vec<(&'t str, bool)> 
         let mut buf = [0u8; 4];
         let shaped = requires_shaping(c.encode_utf8(&mut buf))
             || (shaped_run == Some(true)
-                && (c == LRM || unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::NSM));
+                && (c == LRM
+                    // Zero-width (non-)joiners pick a conjunct's form, so
+                    // they stay in the run they shape (Bengali `র‍্য`).
+                    || c == '\u{200C}'
+                    || c == '\u{200D}'
+                    || unicode_bidi::bidi_class(c) == unicode_bidi::BidiClass::NSM));
         match shaped_run {
             Some(prev) if prev != shaped => {
                 runs.push((&text[start..i], prev));
@@ -1238,7 +1243,7 @@ pub(crate) fn word_runs<'t>(text: &'t str, face: &Face) -> Vec<(&'t str, bool)> 
 /// The shaper's face for a word run.
 fn run_family(face: &Face) -> &str {
     face.ttf_family()
-        .unwrap_or_else(|| crate::scene::text::web_font::primary_script().family())
+        .unwrap_or_else(|| crate::text::web_font::primary_script().family())
 }
 
 /// Advance of a stroke-font run (glyph units × `scale`).
@@ -1256,7 +1261,7 @@ fn stroke_run_width(face: &Face, text: &str, tracking: f32, scale: f32) -> f32 {
 /// Width of one word run, as it is drawn.
 pub(crate) fn run_width(face: &Face, text: &str, shaped: bool, tracking: f32, scale: f32) -> f32 {
     if shaped {
-        if let Some(run) = crate::scene::text::ttf_glyph::shape_run(run_family(face), text) {
+        if let Some(run) = crate::text::ttf_glyph::shape_run(run_family(face), text) {
             return run.advance * scale;
         }
     }
@@ -1302,12 +1307,12 @@ pub fn word_cells(
     let mut x = 0.0_f32;
     for (run, shaped) in runs {
         let shaped_run = shaped
-            .then(|| crate::scene::text::ttf_glyph::shape_run(run_family(&face), run))
+            .then(|| crate::text::ttf_glyph::shape_run(run_family(&face), run))
             .flatten();
         match shaped_run {
             Some(shaped_run) => {
                 cells.extend(
-                    crate::scene::text::ttf_glyph::char_cells(&shaped_run, run)
+                    crate::text::ttf_glyph::char_cells(&shaped_run, run)
                         .into_iter()
                         .zip(run.chars())
                         .filter(|(_, c)| *c != LRM)
@@ -1685,10 +1690,10 @@ pub fn resolve_inline_color(c: &InlineColor, layer: Option<&InlineColor>) -> Opt
             if *idx == 7 {
                 rgb
             } else {
-                crate::scene::convert::tess_util::authored_rgb(rgb)
+                crate::display::tess_util::authored_rgb(rgb)
             }
         }),
-        InlineColor::True(rgb) => Some(crate::scene::convert::tess_util::authored_rgb(*rgb)),
+        InlineColor::True(rgb) => Some(crate::display::tess_util::authored_rgb(*rgb)),
     }
 }
 
@@ -1976,6 +1981,9 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
         indent_right: f32,
         tab_stops: Vec<TabStop>,
         is_first_in_paragraph: bool,
+        /// The character offset just past the paragraph break before this
+        /// line's paragraph: the editor's caret slot at the line's start.
+        line_start_offset: usize,
         starts_column: bool,
         /// Which column this line lives in; always 0 without a column layout.
         column: usize,
@@ -2002,6 +2010,7 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
         if para_idx > 0 {
             doc_char_offset += 1;
         }
+        let line_start_offset = doc_char_offset;
         let mut atoms: Vec<LayoutAtom> = Vec::new();
         for run in &para.runs {
             match &run.kind {
@@ -2159,6 +2168,7 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
                 indent_right: para.indent_right,
                 tab_stops: para.tab_stops.clone(),
                 is_first_in_paragraph: idx == 0,
+                line_start_offset,
                 starts_column: idx == 0 && para.starts_column,
                 column,
                 // The gap above rides the first wrapped line; the gap below the
@@ -2182,6 +2192,7 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
             indent_right: 0.0,
             tab_stops: Vec::new(),
             is_first_in_paragraph: true,
+            line_start_offset: 0,
             starts_column: false,
             column: 0,
             space_before: 0.0,
@@ -2199,103 +2210,89 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
     // DXF code 44 — multiplier on the default 5/3-em baseline-to-baseline gap.
     let line_h = entity_h * ls_factor * (5.0 / 3.0) * base_font.line_spacing();
     let h = entity_h;
-    // How far the first line's glyphs actually reach above the baseline, when
-    // that is further than the line's own cap height.
-    //
-    // Ordinary letters stop at the cap, so this is the first line's nominal cap
-    // and nothing below moves. Two exceptions push it: a symbol font whose
-    // glyphs straddle the cap box (the diameter sign's stroke overhangs it top
-    // and bottom by design), and — the reason the floor is the *line's* cap, not
-    // the entity height — a small heading (`\H0.2x;First column`): anchoring by
-    // the full entity height opened a whole blank line above it.
-    let first_line_cap = sub_lines
-        .first()
-        .map(|line| {
-            line.atoms
-                .iter()
-                .filter_map(|a| match &a.kind {
-                    AtomKind::Word(_) => Some(a.state.height_mul * entity_h),
-                    _ => None,
-                })
-                .fold(0.0_f32, f32::max)
-        })
-        .filter(|c| *c > 0.0)
-        .unwrap_or(h);
-    let first_line_ascent = sub_lines
-        .first()
-        .map(|line| {
-            line.atoms
-                .iter()
-                .filter_map(|atom| {
-                    // A stack's numerator pushes the first baseline down too.
-                    if let AtomKind::Stack { .. } = &atom.kind {
-                        return Some(stack_top(atom, entity_h, base_wf, &base_font_name));
-                    }
-                    let AtomKind::Word(text) = &atom.kind else {
-                        return None;
-                    };
-                    let font = resolve_font(&atom.state, &base_font_name);
-                    text_local_bounds(
-                        &font,
-                        text,
-                        atom.state.height_mul * entity_h,
-                        atom.state.width_mul * base_wf.abs(),
-                        atom.state.oblique_rad,
-                    )
-                    .map(|b| b.ink_max[1])
-                })
-                .fold(first_line_cap, f32::max)
-        })
-        .unwrap_or(h);
-    // Per-line vertical advance: a varying-height MText (inline `\H`) must
-    // space each line by its own content height, not the entity height —
-    // otherwise a small line still leaves a full-height gap and the block
-    // grows several times too tall. The gap between two lines uses the taller
-    // line, so a small line between two full-height lines does not collapse
-    // both gaps and a tall line has room on both sides. Accumulated per column
-    // (columns stack independently). Uniform-height text reduces to `line_h`.
-    // A blank line (an empty `\P` paragraph) carries no glyph to size it, so it
-    // takes the height of the text around it — the last non-empty line — not the
-    // full entity height, which would blow a small-text blank line up several
-    // times too tall and shove everything below it down the page.
-    let mut last_line_h = entity_h;
-    let per_line_h: Vec<f32> = sub_lines
+    struct LineMetrics {
+        cap: f32,
+        ascent: f32,
+        advance: f32,
+        // Distance from the line top to its baseline for rules that position
+        // the baseline within a slot. Other rules specify the baseline gap.
+        baseline_depth: Option<f32>,
+    }
+    // A blank paragraph inherits the previous line's cap height.
+    let mut last_cap = entity_h;
+    let metrics: Vec<LineMetrics> = sub_lines
         .iter()
-        .map(|s| {
-            let mh = s
-                .atoms
-                .iter()
-                .filter_map(|a| match &a.kind {
-                    AtomKind::Word(_) => Some(a.state.height_mul * entity_h),
-                    _ => None,
-                })
-                .fold(0.0_f32, f32::max);
-            let mh = if mh > 0.0 {
-                last_line_h = mh;
-                mh
-            } else {
-                last_line_h
+        .enumerate()
+        .map(|(index, line)| {
+            let spacing = line.line_spacing.filter(|mode| match *mode {
+                ParaLineSpacing::Exact(n)
+                | ParaLineSpacing::Multiple(n)
+                | ParaLineSpacing::AtLeast(n) => n > 0.0,
+            });
+            // Only the first line's glyph ink places the text below the top;
+            // every other gap follows the character heights, so a line with an
+            // accented capital or a bracket keeps the same pitch as its
+            // neighbours.
+            let measure_ascent = index == 0;
+            let mut cap = 0.0_f32;
+            let mut ascent = 0.0_f32;
+            for atom in &line.atoms {
+                match &atom.kind {
+                    AtomKind::Word(text) => {
+                        let height = atom.state.height_mul * entity_h;
+                        cap = cap.max(height);
+                        if measure_ascent {
+                            let font = resolve_font(&atom.state, &base_font_name);
+                            if let Some(bounds) = text_local_bounds(
+                                &font,
+                                text,
+                                height,
+                                atom.state.width_mul * base_wf.abs(),
+                                atom.state.oblique_rad,
+                            ) {
+                                ascent = ascent.max(bounds.ink_max[1]);
+                            }
+                        }
+                    }
+                    AtomKind::Stack { .. } if measure_ascent => {
+                        ascent = ascent.max(stack_top(atom, entity_h, base_wf, &base_font_name));
+                    }
+                    _ => {}
+                }
+            }
+            if cap > 0.0 {
+                last_cap = cap;
+            }
+            let cap = last_cap;
+            // Symbols and stacked numerators can extend above the nominal cap.
+            let ascent = ascent.max(cap);
+            let font_spacing = base_font.line_spacing();
+            let (advance, baseline_depth) = match spacing {
+                Some(ParaLineSpacing::Exact(e)) => (
+                    entity_h * e * (5.0 / 3.0) * font_spacing,
+                    Some(e * entity_h),
+                ),
+                Some(ParaLineSpacing::Multiple(m)) => (cap * m * (5.0 / 3.0) * font_spacing, None),
+                Some(ParaLineSpacing::AtLeast(a)) => {
+                    ((entity_h * a).max(cap) * (5.0 / 3.0) * font_spacing, None)
+                }
+                None if opts.exact_line_spacing => (line_h, None),
+                None => {
+                    // The top-to-top pitch is the line's character height plus
+                    // one third of each of the run and entity heights as leading.
+                    let pitch = (cap + (cap + entity_h) / 3.0) * ls_factor * font_spacing;
+                    (pitch, Some(cap))
+                }
             };
-            // A paragraph's own `\psm#`/`\pse#` overrides the entity factor for
-            // its lines. Both scale the default pitch; `Exact` uses the entity
-            // height rather than the line's tallest run, and drops its baseline
-            // further into the slot (`exact_drop` below).
-            let entity_gap = entity_h * ls_factor * (5.0 / 3.0) * base_font.line_spacing();
-            match s.line_spacing {
-                Some(ParaLineSpacing::Exact(e)) if e > 0.0 => {
-                    entity_h * e * (5.0 / 3.0) * base_font.line_spacing()
-                }
-                Some(ParaLineSpacing::Multiple(m)) if m > 0.0 => {
-                    mh * m * (5.0 / 3.0) * base_font.line_spacing()
-                }
-                Some(ParaLineSpacing::AtLeast(a)) if a > 0.0 => {
-                    (entity_h * a).max(mh) * (5.0 / 3.0) * base_font.line_spacing()
-                }
-                _ if opts.exact_line_spacing => entity_gap,
-                _ => mh * ls_factor * (5.0 / 3.0) * base_font.line_spacing(),
+            LineMetrics {
+                cap,
+                ascent,
+                advance,
+                baseline_depth,
             }
         })
         .collect();
+    let first_line_ascent = metrics.first().map_or(entity_h, |m| m.ascent);
 
     // Flow lines into the next column when the active column's configured
     // height is exhausted. An explicit `\N` already defines the dynamic flow;
@@ -2318,7 +2315,7 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
                     0.0
                 };
                 pending_after = line.space_after;
-                per_line_h.get(index).copied().unwrap_or(entity_h) + spacing
+                metrics[index].advance + spacing
             })
             .sum();
         let balanced = (total_advance / cols.count.max(1) as f32).max(entity_h);
@@ -2340,7 +2337,7 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
                     .filter(|height| *height > 0.0)
                     .unwrap_or(opts.rectangle_height)
             };
-            let line_advance = per_line_h.get(index).copied().unwrap_or(entity_h);
+            let line_advance = metrics[index].advance;
             let spacing = if line.is_first_in_paragraph {
                 line.space_before + pending_after
             } else {
@@ -2366,45 +2363,6 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
             pending_after = line.space_after;
         }
     }
-    // Per-line text height — the tallest Word on the line, an empty line
-    // inheriting the previous line's height (same rule as `per_line_h`). Unlike
-    // `line_max_h` it has no `entity_h` floor, so it reflects the ACTUAL text
-    // size; used to size the empty-line caret slot to the surrounding text
-    // rather than the raw entity height (which can be many times the visible
-    // text when `\H…x;` runs shrink it).
-    let line_text_h: Vec<f32> = {
-        let mut last = entity_h;
-        sub_lines
-            .iter()
-            .map(|s| {
-                let mh = s
-                    .atoms
-                    .iter()
-                    .filter_map(|a| match &a.kind {
-                        AtomKind::Word(_) => Some(a.state.height_mul * entity_h),
-                        _ => None,
-                    })
-                    .fold(0.0_f32, f32::max);
-                if mh > 0.0 {
-                    last = mh;
-                    mh
-                } else {
-                    last
-                }
-            })
-            .collect()
-    };
-    // A line under `\pxse#;` sits `#` entity heights below the top of its slot
-    // (one height for every other line), so its first line drops `# - 1`
-    // heights, and the gap from or to such a line is the slot of the line above
-    // less its baseline depth, plus the depth of the line below.
-    let exact_drop: Vec<Option<f32>> = sub_lines
-        .iter()
-        .map(|s| match s.line_spacing {
-            Some(ParaLineSpacing::Exact(e)) if e > 0.0 => Some(e * entity_h),
-            _ => None,
-        })
-        .collect();
     let line_y_offset: Vec<f32> = {
         let mut col_y = vec![0.0_f32; cols.count.max(1)];
         let mut started = vec![false; cols.count.max(1)];
@@ -2417,14 +2375,14 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
             .map(|(i, s)| {
                 let c = s.column.min(col_y.len().saturating_sub(1));
                 if started[c] {
-                    col_y[c] -= if exact_drop[i].is_some() || exact_drop[i - 1].is_some() {
-                        let depth_above = exact_drop[i - 1].unwrap_or(line_text_h[i - 1]);
-                        let depth = exact_drop[i].unwrap_or(line_text_h[i]);
-                        per_line_h[i - 1] - depth_above + depth
+                    let above = &metrics[i - 1];
+                    let below = &metrics[i];
+                    col_y[c] -= if above.baseline_depth.is_some() || below.baseline_depth.is_some()
+                    {
+                        above.advance - above.baseline_depth.unwrap_or(above.cap)
+                            + below.baseline_depth.unwrap_or(below.cap)
                     } else {
-                        // AtLeast/multiple spacing must fit both lines around
-                        // this baseline gap, not just the line below it.
-                        per_line_h[i - 1].max(per_line_h[i])
+                        above.advance.max(below.advance)
                     };
                     if s.is_first_in_paragraph {
                         col_y[c] -= s.space_before + pending_after[c];
@@ -2435,8 +2393,10 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
                     // a top margin — that gap is the entity's own `\p…b#;`, not a
                     // heuristic, so the heading sits where the drawing places it.
                     col_y[c] -= s.space_before;
-                    if let Some(depth) = exact_drop[i] {
-                        col_y[c] -= depth - line_text_h[i];
+                    if let Some(ParaLineSpacing::Exact(e)) = s.line_spacing {
+                        if e > 0.0 {
+                            col_y[c] -= e * entity_h - metrics[i].cap;
+                        }
                     }
                 }
                 pending_after[c] = s.space_after;
@@ -2569,7 +2529,6 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
     let mut v_col: usize = 0;
     let mut line_widths: Vec<f32> = Vec::with_capacity(sub_lines.len());
     let mut glyph_boxes: Vec<GlyphBox> = Vec::new();
-    let mut vis: usize = 0;
     // Transform an entity-local point to world space (mirrors the stroke
     // origin maths) so glyph boxes line up with the drawn glyphs.
     let to_world = |line_base_x: f32, line_base_y: f32, lx: f32, ly: f32| -> (f32, f32) {
@@ -2700,11 +2659,11 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
         // height — otherwise a blank line's caret is entity-tall, which is many
         // times the visible text when `\H…x;` runs shrink it.
         if opts.want_glyph_boxes && i > 0 && sub.is_first_in_paragraph {
-            let caret_h = line_text_h.get(i).copied().unwrap_or(entity_h);
+            let caret_h = metrics[i].cap;
             let (ax, ay) = to_world(line_base_x, line_base_y, cursor_start, 0.0);
             let (_, by) = to_world(line_base_x, line_base_y, cursor_start, caret_h);
             glyph_boxes.push(GlyphBox {
-                vis,
+                vis: sub.line_start_offset,
                 xmin: ax,
                 xmax: ax,
                 ymin: ay.min(by),
@@ -2717,7 +2676,6 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
                     line_ly + caret_h,
                 ],
             });
-            vis += 1;
         }
 
         // Justify / distribute fill the line to the content width. `qj` spreads
@@ -2882,7 +2840,6 @@ pub fn layout_mtext(opts: &MTextRenderOpts) -> MTextLayout {
                                     local: [gx, line_ly + ly, gx + run_h, line_ly + ly + cell],
                                 });
                             }
-                            vis += 1;
                             cursor_x += cell;
                         }
                         continue;
@@ -3550,8 +3507,8 @@ mod tests {
         gone.font_file = "ocs_no_such_font_for_lookup.shx".into();
         doc.text_styles.add(gone).unwrap();
         let doc: document::Document = doc.into();
-        let searches = || crate::io::font_repo::FOLDER_SEARCHES.with(std::cell::Cell::get);
-        let _keep = crate::io::font_repo::KEEP_FONT_PATHS
+        let searches = || crate::text::font_repo::FOLDER_SEARCHES.with(std::cell::Cell::get);
+        let _keep = crate::text::font_repo::KEEP_FONT_PATHS
             .write()
             .unwrap_or_else(|e| e.into_inner());
 
@@ -4152,7 +4109,7 @@ mod v_anchor_tests {
 
     /// Baseline of each line, as a multiple of the text height, for a
     /// top-left MTEXT at the origin.
-    fn baselines_in_heights(value: &str, height: f32, exact: bool) -> Vec<f32> {
+    fn baselines_in_heights(value: &str, height: f32, exact: bool, factor: f32) -> Vec<f32> {
         use crate::entities::text_support::{
             layout_mtext, MTextRenderOpts, MTextVAnchor, ResolvedTextStyle,
         };
@@ -4175,7 +4132,7 @@ mod v_anchor_tests {
             style: &style,
             attach_h_anchor: 0.0,
             v_anchor: MTextVAnchor::Top,
-            line_spacing_factor: 1.0,
+            line_spacing_factor: factor,
             exact_line_spacing: exact,
             rectangle_height: 0.0,
             vertical_text: false,
@@ -4201,7 +4158,7 @@ mod v_anchor_tests {
 
     fn assert_baselines_with_style(value: &str, exact: bool, expected: &[f32]) {
         for height in [2.0, 10.0] {
-            let got = baselines_in_heights(value, height, exact);
+            let got = baselines_in_heights(value, height, exact, 1.0);
             assert_eq!(got.len(), expected.len(), "{value} at h {height}: {got:?}");
             for (g, e) in got.iter().zip(expected) {
                 assert!(
@@ -4227,14 +4184,17 @@ mod v_anchor_tests {
         assert_baselines(r"AAA\P\pxb2;BBB\PCCC", &[-1.0, -4.667, -8.333]);
     }
 
-    /// AtLeast uses the taller run next to each baseline gap. Uniform inline
-    /// shrinking shortens the whole block; an interior size change does not
-    /// collapse a gap that still has to fit its full-height neighbour.
+    /// Baselines from decomposing synthetic MTEXT to single-line TEXT in ODA.
     #[test]
     fn at_least_line_spacing_follows_both_adjacent_line_heights() {
-        assert_baselines(r"\H0.5x;AAA\PBBB\PCCC", &[-0.5, -1.333, -2.167]);
-        assert_baselines(r"AAA\P\H0.5x;BBB\P\H2x;CCC", &[-1.0, -2.667, -4.333]);
-        assert_baselines(r"AAA\P\H2x;BBB\P\H0.5x;CCC", &[-1.0, -4.333, -7.667]);
+        assert_baselines(r"\H0.5x;AAA\PBBB\PCCC", &[-0.5, -1.5, -2.5]);
+        assert_baselines(r"AAA\P\H0.5x;BBB\P\H2x;CCC", &[-1.0, -2.167, -3.667]);
+        assert_baselines(r"AAA\P\H2x;BBB\P\H0.5x;CCC", &[-1.0, -3.667, -5.667]);
+        assert_baselines(r"AAA\P\P\H0.5x;BBB", &[-1.0, -3.833]);
+        for (factor, baseline) in [(0.5, -1.333), (1.5, -3.0)] {
+            let got = baselines_in_heights(r"AAA\P\H0.5x;BBB", 2.0, false, factor);
+            assert!((got[1] - baseline).abs() < 0.02, "factor {factor}: {got:?}");
+        }
     }
 
     /// Exactly keeps the entity-height pitch even when every run is smaller.
@@ -4426,7 +4386,7 @@ mod v_anchor_tests {
     }
 
     #[test]
-    fn test_mtext_arabic_bidi_layout() {
+    fn mtext_arabic_bidi_layout() {
         use crate::entities::text_support::{
             layout_mtext, MTextRenderOpts, MTextVAnchor, ResolvedTextStyle,
         };
@@ -4551,7 +4511,7 @@ mod v_anchor_tests {
 #[cfg(test)]
 mod font_style_tests {
     use super::{resolve_font, resolve_text_style, RunState, TTF_FLAG_BOLD};
-    use crate::scene::text::sysfont;
+    use crate::text::sysfont;
 
     /// Bold — inline or the style's — draws the family's own bold face, a
     /// separate file, not the regular one (#1974). Skips where no family
@@ -4573,7 +4533,7 @@ mod font_style_tests {
         let bold = resolve_font(&state, "Standard").into_owned();
         assert_eq!(sysfont::split_style(&bold), (family, true, false));
         let width = |f: &str| {
-            crate::scene::text::ttf_glyph::shape_run(f, "Bold text")
+            crate::text::ttf_glyph::shape_run(f, "Bold text")
                 .expect("shaped")
                 .advance
         };
@@ -4596,7 +4556,7 @@ mod font_style_tests {
         // A valid synthetic bigfont chineset.shx
         std::fs::write(
             dir.join("chineset.shx"),
-            &crate::scene::text::shx::tests::synthetic_bigfont(),
+            &crate::text::shx::tests::synthetic_bigfont(),
         )
         .unwrap();
 
@@ -4646,7 +4606,7 @@ mod font_style_tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("cs_ENGINEERING.shx"),
-            crate::scene::text::shx::tests::synthetic_shapes(&[0xEC, 0xF9]),
+            crate::text::shx::tests::synthetic_shapes(&[0xEC, 0xF9]),
         )
         .unwrap();
         let mut doc = document::Document::new();
@@ -4659,13 +4619,14 @@ mod font_style_tests {
         let resolved = resolve_text_style("CS", &doc);
         let (path, page) = resolved
             .font_name
-            .split_once(crate::scene::text::font_face::CODE_PAGE_SEP)
+            .split_once(crate::text::font_face::CODE_PAGE_SEP)
             .expect("the resolved SHX identity carries its code page");
         assert!(path.ends_with("cs_ENGINEERING.shx"), "{path}");
         assert_eq!(page, "ANSI_1250");
-        let face = crate::scene::text::font_face::Face::resolve(&resolved.font_name);
+        let face = crate::text::font_face::Face::resolve(&resolved.font_name);
         assert!(face.own_glyph('ě').is_some());
         assert!(face.own_glyph('ů').is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+

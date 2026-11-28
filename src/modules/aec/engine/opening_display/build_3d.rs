@@ -139,7 +139,7 @@ pub fn build_faceted_hollow_prism(
     inner_loop: &[(f64, f64)],
     y_min: f64,
     y_max: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     let n = outer_loop.len();
     if n < 3 || inner_loop.len() != n {
         return None;
@@ -172,14 +172,14 @@ pub fn build_faceted_hollow_prism(
         faces.push(vec![n + i, n + next, 3 * n + next, 3 * n + i]);
     }
 
-    cadkernel::brep::make::faceted_solid(&vertices, &faces)
+    ocs_solid::model::faceted_solid(&vertices, &faces)
 }
 
 pub fn build_faceted_prism(
     polygon: &[(f64, f64)],
     y_min: f64,
     y_max: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     let n = polygon.len();
     if n < 3 {
         return None;
@@ -203,7 +203,7 @@ pub fn build_faceted_prism(
     let front_face: Vec<usize> = (n..2 * n).collect();
     faces.push(front_face);
 
-    cadkernel::brep::make::faceted_solid(&vertices, &faces)
+    ocs_solid::model::faceted_solid(&vertices, &faces)
 }
 
 pub fn build_opening_frame_3d(
@@ -213,7 +213,7 @@ pub fn build_opening_frame_3d(
     depth: f64,
     shape: OpeningShape,
     spring_height: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     build_opening_frame_3d_with_threshold(
         width,
         height,
@@ -233,7 +233,7 @@ pub fn build_opening_frame_3d_with_threshold(
     shape: OpeningShape,
     spring_height: f64,
     include_threshold: bool,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     let hd = depth * 0.5;
     let ft = frame_thickness.max(0.02).min(width * 0.5 * 0.45);
     let (outer, inner) = opening_elevation_loops(
@@ -257,7 +257,7 @@ pub fn build_opening_leaf_3d(
     is_door: bool,
     shape: OpeningShape,
     spring_height: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     build_opening_leaf_3d_with_depth(
         width,
         height,
@@ -283,7 +283,7 @@ pub fn build_opening_leaf_3d_with_depth(
     is_door: bool,
     shape: OpeningShape,
     spring_height: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     build_opening_leaf_ring(
         width,
         height,
@@ -316,7 +316,7 @@ pub fn build_opening_leaf_ring(
     is_door: bool,
     shape: OpeningShape,
     spring_height: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     let grown = (width + lateral_overlap * 2.0).max(width);
     let hw = grown * 0.5;
     let ft = frame_thickness.max(0.02).min(hw * 0.45);
@@ -356,7 +356,7 @@ pub(crate) fn build_opening_leaf_components_3d(
     shape: OpeningShape,
     spring_height: f64,
     glazing_thickness: Option<f64>,
-) -> Option<(cadkernel::brep::Body, Option<cadkernel::brep::Body>)> {
+) -> Option<(ocs_solid::model::Brep, Option<ocs_solid::model::Brep>)> {
     if width <= 0.0 || height <= 0.0 {
         return None;
     }
@@ -470,9 +470,9 @@ pub(crate) fn leaf_motion(
 }
 
 pub(crate) fn apply_leaf_motion(
-    body: &cadkernel::brep::Body,
+    body: &ocs_solid::model::Brep,
     motion: LeafMotion,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     use crate::scene::model::solid_model;
     match motion {
         LeafMotion::Still => Some(body.clone()),
@@ -491,7 +491,7 @@ pub(crate) fn build_opening_box_3d(
     width: f64,
     height: f64,
     depth: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     if width <= 0.0 || height <= 0.0 || depth <= 0.0 {
         return None;
     }
@@ -512,7 +512,7 @@ pub(super) fn build_opening_box_3d_with_bounds(
     height: f64,
     y_min: f64,
     y_max: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     if width <= 0.0 || height <= 0.0 || y_max <= y_min {
         return None;
     }
@@ -533,7 +533,7 @@ pub(crate) fn build_opening_profile_prism_3d(
     section: &ResolvedSection,
     y_origin: f64,
     inward: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     if width <= 0.0 || section.face <= 0.0 || section.depth <= 0.0 {
         return None;
     }
@@ -558,7 +558,7 @@ pub(crate) fn build_opening_profile_prism_3d(
     }
     faces.push((0..n).rev().collect());
     faces.push((n..2 * n).collect());
-    cadkernel::brep::make::faceted_solid(&vertices, &faces)
+    ocs_solid::model::faceted_solid(&vertices, &faces)
 }
 
 pub(crate) fn build_opening_grid_bars_3d(
@@ -568,7 +568,7 @@ pub(crate) fn build_opening_grid_bars_3d(
     depth: f64,
     library: Option<&StyleLibrary>,
     leaf: &ResolvedSection,
-) -> Vec<(cadkernel::brep::Body, f64, f64)> {
+) -> Vec<(ocs_solid::model::Brep, f64, f64)> {
     let resolved = resolve_grid(grid, params.width, params.height);
     let mut bars = Vec::new();
     collect_grid_bars_3d(
@@ -594,7 +594,7 @@ pub(super) fn collect_grid_bars_3d(
     depth: f64,
     library: Option<&StyleLibrary>,
     leaf: &ResolvedSection,
-    bars: &mut Vec<(cadkernel::brep::Body, f64, f64)>,
+    bars: &mut Vec<(ocs_solid::model::Brep, f64, f64)>,
 ) {
     let origin = params.width * 0.5;
     let mut add_bar = |left: f64, right: f64, bottom: f64, top: f64| {

@@ -39,9 +39,16 @@ impl DraftingSettingsState {
             osnap3d_on: app.snapper.snap3d_enabled,
             snap3d_modes: app.snapper.enabled3d.clone(),
             dyn_input_on: app.dyn_input,
+            dyn_prefs: crate::ui::window::drafting_settings::DynInputPrefs {
+                pointer: app.dyn_pointer_input(),
+                dimension: app.dyn_dimension_input(),
+                cartesian: app.dyn_pointer_cartesian,
+                absolute: app.dyn_pointer_absolute,
+                on_type: app.dyn_pointer_on_type,
+            },
             quick_props_on: app.quick_properties,
             quick_props_float: app.quick_properties_float,
-            selection_cycling_on: app.selection_cycling,
+            selection_cycling_on: app.selection_cycling > 0,
         }
     }
 }
@@ -59,6 +66,35 @@ impl OpenCADStudio {
         };
     }
 
+    /// DYNMODE bit 1: pointer input, regardless of F12.
+    pub(in crate::app) fn dyn_pointer_input(&self) -> bool {
+        self.dyn_mode.abs() & 1 != 0
+    }
+
+    /// DYNMODE bit 2: dimension input, regardless of F12.
+    pub(in crate::app) fn dyn_dimension_input(&self) -> bool {
+        self.dyn_mode.abs() & 2 != 0
+    }
+
+    /// Show a toggle made outside the open Drafting Settings dialog (the
+    /// status bar, F7, F9) in it: in the checkbox and in the state that the
+    /// dialog opened with, so OK does not set the old state back and the
+    /// toggle alone does not ask to discard changes.
+    pub(in crate::app) fn show_toggle_in_drafting_settings(
+        &mut self,
+        set: impl Fn(&mut DraftingSettingsState),
+    ) {
+        for state in [
+            &mut self.drafting_settings_state,
+            &mut self.drafting_settings_saved,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            set(state);
+        }
+    }
+
     pub(super) fn drafting_settings_dirty(&self) -> bool {
         match (&self.drafting_settings_state, &self.drafting_settings_saved) {
             (Some(curr), Some(saved)) => curr.is_dirty(saved),
@@ -71,8 +107,9 @@ impl OpenCADStudio {
         let Some(state) = &self.drafting_settings_state.clone() else {
             return true;
         };
-        let x = crate::ui::window::drafting_settings::parse_snap_spacing(&state.snap_x_input);
-        let y = crate::ui::window::drafting_settings::parse_snap_spacing(&state.snap_y_input);
+        use crate::ui::window::drafting_settings::applied_spacing;
+        let x = applied_spacing(&state.snap_x_input, self.snapper.snap_spacing_x);
+        let y = applied_spacing(&state.snap_y_input, self.snapper.snap_spacing_y);
         let (Some(sx), Some(sy)) = (x, y) else {
             self.command_line
                 .push_error(crate::t!("Snap X and Y spacings must be positive numbers.").as_ref());
@@ -85,8 +122,8 @@ impl OpenCADStudio {
                 live.snap_y_input = live.snap_x_input.clone();
             }
         }
-        let gx = crate::ui::window::drafting_settings::parse_snap_spacing(&state.grid_x_input);
-        let gy = crate::ui::window::drafting_settings::parse_snap_spacing(&state.grid_y_input);
+        let gx = applied_spacing(&state.grid_x_input, self.grid_spacing_x);
+        let gy = applied_spacing(&state.grid_y_input, self.grid_spacing_y);
         let gm = crate::ui::window::drafting_settings::parse_grid_major(&state.grid_major_input);
         let (Some(gx), Some(gy), Some(gm)) = (gx, gy, gm) else {
             self.command_line.push_error(
@@ -130,7 +167,14 @@ impl OpenCADStudio {
         self.snapper.enabled = state.snap_modes.clone();
         self.snapper.snap3d_enabled = state.osnap3d_on;
         self.snapper.enabled3d = state.snap3d_modes.clone();
-        self.set_dyn_input(state.dyn_input_on);
+        let prefs = state.dyn_prefs;
+        let mode = i16::from(prefs.pointer) | i16::from(prefs.dimension) << 1;
+        self.dyn_mode = mode;
+        self.dyn_pointer_cartesian = prefs.cartesian;
+        self.dyn_pointer_absolute = prefs.absolute;
+        self.dyn_pointer_on_type = prefs.on_type;
+        // Both inputs off is DYNMODE 0: Dynamic Input is off.
+        self.set_dyn_input(state.dyn_input_on && mode != 0);
         // A quick-properties list belongs to that panel; switching the panel
         // off here takes the list with it, so switching it back on cannot
         // revive it. Lists are per-tab and a tab switch closes them, so only
@@ -146,7 +190,7 @@ impl OpenCADStudio {
         }
         self.quick_properties = state.quick_props_on;
         self.quick_properties_float = state.quick_props_float;
-        self.selection_cycling = state.selection_cycling_on;
+        self.toggle_selection_cycling(state.selection_cycling_on);
         self.sync_vport_display(self.active_tab);
         true
     }
@@ -157,7 +201,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_drafting_settings_tab_switching_not_dirty() {
+    fn drafting_settings_tab_switching_not_dirty() {
         let state1 = DraftingSettingsState {
             active_tab: DraftingSettingsTab::SnapAndGrid,
             snap_on: false,
@@ -184,6 +228,13 @@ mod tests {
             osnap3d_on: false,
             snap3d_modes: rustc_hash::FxHashSet::default(),
             dyn_input_on: false,
+            dyn_prefs: crate::ui::window::drafting_settings::DynInputPrefs {
+                pointer: true,
+                dimension: true,
+                cartesian: false,
+                absolute: false,
+                on_type: false,
+            },
             quick_props_on: false,
             quick_props_float: false,
             selection_cycling_on: false,
@@ -201,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn test_drafting_settings_dirty_toggles() {
+    fn drafting_settings_dirty_toggles() {
         let base = DraftingSettingsState {
             active_tab: DraftingSettingsTab::SnapAndGrid,
             snap_on: false,
@@ -228,6 +279,13 @@ mod tests {
             osnap3d_on: false,
             snap3d_modes: rustc_hash::FxHashSet::default(),
             dyn_input_on: false,
+            dyn_prefs: crate::ui::window::drafting_settings::DynInputPrefs {
+                pointer: true,
+                dimension: true,
+                cartesian: false,
+                absolute: false,
+                on_type: false,
+            },
             quick_props_on: false,
             quick_props_float: false,
             selection_cycling_on: false,
@@ -327,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_snap_spacing() {
+    fn parse_snap_spacing() {
         use crate::ui::window::drafting_settings::{
             format_snap_spacing, parse_grid_major, parse_snap_spacing,
         };
@@ -337,7 +395,8 @@ mod tests {
         assert_eq!(parse_snap_spacing("-1"), None);
         assert_eq!(parse_snap_spacing("abc"), None);
         assert_eq!(parse_snap_spacing(""), None);
-        assert_eq!(format_snap_spacing(10.0), "10");
+        // A test thread has the default unit settings: LUNITS 2, LUPREC 4.
+        assert_eq!(format_snap_spacing(10.0), "10.0000");
         assert_eq!(parse_grid_major("5"), Some(5));
         assert_eq!(parse_grid_major("1"), None);
         assert_eq!(parse_grid_major("101"), None);

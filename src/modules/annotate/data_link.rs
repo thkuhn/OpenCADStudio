@@ -78,10 +78,15 @@ impl DataLinkPlaceCommand {
         }
     }
 
-    /// The same, placed from -TABLE's data Link option.
-    pub fn existing_from_table(table: Table, link: document::Handle) -> Self {
+    /// The same, placed from the data link option of TABLE or -TABLE
+    /// (`command_name`).
+    pub fn existing_from_table(
+        table: Table,
+        link: document::Handle,
+        command_name: &'static str,
+    ) -> Self {
         Self {
-            command_name: "-TABLE",
+            command_name,
             ..Self::existing(table, link)
         }
     }
@@ -168,16 +173,12 @@ pub fn table_grid_preview(table: &Table, plane: &WorkingPlane, point: DVec3) -> 
         geom: std::sync::Arc::new(crate::scene::WireGeom {
             taper_widths: Vec::new(),
             pattern_stations: Vec::new(),
-            pick_tris: Vec::new(),
-            pick_tris_low: Vec::new(),
             text_verts: Vec::new(),
             points,
-            points_low: Vec::new(),
+            points_low: Default::default(),
             snap_pts: Vec::new(),
             tangent_geoms: Vec::new(),
             key_vertices: Vec::new(),
-            fill_tris: Vec::new(),
-            fill_tris_low: Vec::new(),
             ..crate::scene::WireGeom::default()
         }),
         ..Default::default()
@@ -224,8 +225,8 @@ impl CadCommand for DataLinkPlaceCommand {
     fn prompt(&self) -> String {
         if self.command_name == "DATALINK" {
             t!("DATALINK  Specify insertion point:").into_owned()
-        } else if self.command_name == "-TABLE" {
-            t!("%{n}  Specify insertion point:", n = "-TABLE").into_owned()
+        } else if matches!(self.command_name, "TABLE" | "-TABLE") {
+            t!("%{n}  Specify insertion point:", n = self.command_name).into_owned()
         } else {
             t!("DATAEXTRACTION  Specify insertion point:").into_owned()
         }

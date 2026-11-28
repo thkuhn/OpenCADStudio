@@ -4,8 +4,8 @@ Generated from the command registry of OpenCADStudio `main` (commit f664c42, 202
 
 | | Count |
 |---|---|
-| Registered commands (typed names, `-` command-line forms and internal sub-command tokens) | 700 |
-| System variables | 202 |
+| Registered commands (typed names, `-` command-line forms and internal sub-command tokens) | 701 |
+| System variables | 203 |
 | Command aliases in the default `ocad.pgp` | 247 |
 
 ## How to read this
@@ -256,6 +256,7 @@ Generated from the command registry of OpenCADStudio `main` (commit f664c42, 202
 | `CONSTRUCTIONLINE` | — | Alias of XLINE. † |
 | `COPYCLIP` | `CC` | Copies selected drawing objects into the operating system clipboard buffer (DWG vector + image). |
 | `COPYTOLAYER` | — | Menu: Copy Objects to New Layer. |
+| `CUTBASE` | — | Menu: Cut with Base Point. |
 | `CUTCLIP` | `CX` | Copies selected entities to clipboard and immediately erases them from drawing. |
 | `DIVIDE` | `DIV` | Places evenly spaced point objects or blocks along the length of an entity. *Tip:* Does not physically cut the object; it inserts point nodes. Use the Blo (B) option to insert repeating symbols along a curve. |
 | `DONATE` | — | Ribbon: Donate. |
@@ -609,7 +610,7 @@ Generated from the command registry of OpenCADStudio `main` (commit f664c42, 202
 | `SPACEMOUSEPANZOOM` | — | SpaceMouse: pan and zoom. † |
 | `SPACEMOUSEPAUSE` | — | SpaceMouse: pauses input. † |
 
-### System & Utilities (64)
+### System & Utilities (65)
 
 | Command | Aliases | Description |
 |---|---|---|
@@ -637,6 +638,7 @@ Generated from the command registry of OpenCADStudio `main` (commit f664c42, 202
 | `HYPERLINKBASE` | — | Sets the base path for relative hyperlinks. † |
 | `HYPERLINKOPTIONS` | — | Sets hyperlink cursor and tooltip display. † |
 | `IM` | — | Alias of IMAGE. † |
+| `INTERFACESETTINGS` | — | Opens the Interface Settings popover (also the button right of the search box in the title bar): Ribbon or Toolbar layout, colour theme, Quick Access Toolbar, menu bar, file tabs, command line, status bar, the ribbon's options and the floating toolbars. |
 | `ISAVEBAK` | — | Dispatched all along, but absent from the registry, so command-line completion never offered them. |
 | `LIMITS` | — | Menu: Drawing Limits. |
 | `MEASUREANGLE` | — | Measures an angle (MEASUREGEOM option). † |
@@ -942,7 +944,7 @@ Type a name to read it and be prompted for a new value (`OSMODE <4133>`). A dash
 | `PICKADD` | 2 | Integer Read/Write | Controls whether subsequent object selections replace or add to the current selection set (0=replace, 1=add, 2=add and retain selection after command ends). Tip: If clicking a new object deselects your previous object, PICKADD was accidentally changed to 0; set back to 2. |
 | `PICKAUTO` | 5 | Integer Read/Write | Controls automatic window selection when clicking open space (window, crossing, fence, lasso). Tip: Set to 1 for classic window/crossing without accidental lasso dragging. |
 | `PICKBOX` | 3 (Pixels) | Integer Read/Write | Sets the object selection target pickbox height in device pixels (0 to 50). Tip: Increase on 4K high-DPI displays to make selecting fine lines effortless. |
-| `PICKDRAG` | 2 | Boolean Read/Write | Controls how selection windows are drawn: 0=two clicks, 1=press and drag, 2=auto-detect both. Tip: Set to 0 if you find yourself accidentally dragging selection windows. |
+| `PICKDRAG` | 2 | Integer Read/Write | Controls automatic area gestures. Use 0 for two clicks, 1 for press and drag, or 2 for either. PICKAUTO controls which gestures are enabled and where they can start. |
 | `PICKFIRST` | 1 (On) | Boolean Read/Write | Controls whether you can select objects before starting a command (Noun/Verb selection). Tip: If pressing Delete key or running MOVE no longer works on pre-selected objects, set PICKFIRST to 1. |
 | `PICKSTYLE` | — | — | — |
 | `PLIMCHECK` | — | — | — |
@@ -995,6 +997,7 @@ Type a name to read it and be prompted for a new value (`OSMODE <4133>`). A dash
 | `SPLFRAME` | — | — | — |
 | `SPLINESEGS` | — | — | — |
 | `SPLINETYPE` | — | — | — |
+| `STATUSBAR` | 1 (On) | Boolean Read/Write | Shows (1) or hides (0) the status bar along the bottom of the window. Also in Interface Settings, Options › Display › Window Elements and the Quick Access User Interface menu. |
 | `STARTUP` | 3 | Integer Read/Write | Controls startup behavior when launching OCS (0=blank drawing, 1=Startup dialog box, 2=no drawing, 3=Start tab screen). Tip: Set to 0 to bypass the Start tab and immediately open a default template. |
 | `SURFACEASSOCIATIVITY` | — | — | — |
 | `SURFTYPE` | 6 (Cubic B- spline) | Integer Read/Write | Surface fitting type for smoothed polygon meshes: 5=Quadratic B-spline, 6=Cubic B- spline, 8=Bezier surface. Tip: Used with the EDGECUT and REVSURF mesh modeling tools. |

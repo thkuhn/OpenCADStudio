@@ -115,6 +115,19 @@ pub fn enqueue_restore(name: String, bytes: Vec<u8>, restore_key: String) -> boo
 /// forward drops themselves.
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn ocs_web_drop_file(name: String, bytes: js_sys::Uint8Array) {
+    if super::host_bridge::is_embed_mode() {
+        warn("ocs: ignoring JS drop in embed mode");
+        return;
+    }
+    let name = super::host_bridge::sanitize_host_filename(&name);
+    if !is_drawing_name(&name) {
+        warn(&format!("ocs: ignoring non-drawing dropped file \"{name}\""));
+        return;
+    }
+    if (bytes.byte_length() as usize) > super::host_bridge::MAX_HOST_OPEN_BYTES {
+        warn(&format!("ocs: ignoring oversized dropped file \"{name}\""));
+        return;
+    }
     let _ = enqueue_open(name, bytes.to_vec());
 }
 
@@ -136,7 +149,7 @@ pub async fn open_dropped(
     // name, and the registry — not the absent filesystem — is what
     // re-resolves that reference when its host is reopened or reloaded.
     super::xref::register_source(&name, std::sync::Arc::new(bytes.clone()));
-    progress.set(crate::app::OPEN_PHASE_READING, 500, 1, 2);
+    progress.set(crate::io::OPEN_PHASE_READING, 500, 1, 2);
     let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(bytes);
     let size_bytes = bytes.len() as u64;
     let result = super::load_web_bytes(&name, &bytes, progress, false, "", None).await;

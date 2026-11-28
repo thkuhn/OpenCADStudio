@@ -1,8 +1,8 @@
 use std::cell::Cell;
 use std::collections::HashSet;
 
-use crate::scene::model::object::{GripDef, GripShape, PropValue, Property};
-use crate::scene::model::wire_model::PatternStationPiece;
+use crate::entities::object::{GripDef, GripShape, PropValue, Property};
+use crate::display::wire_model::PatternStationPiece;
 
 pub const VARIES_LABEL: &str = "*VARIES*";
 
@@ -187,10 +187,11 @@ fn format_signed_length(value: f64) -> String {
             }
         }
         4 | 5 => {
-            // Architectural and fractional formats use 1/64-inch resolution.
+            // Architectural and fractional read LUPREC as the power of two
+            // of the smallest fraction: 4 rounds to 1/16, 8 to 1/256.
             let sign = if value < 0.0 { "-" } else { "" };
             let abs = value.abs();
-            let denom = 64.0;
+            let denom = 2f64.powi(ctx.luprec.clamp(0, 8) as i32);
             let ticks = (abs * denom).round();
             let (feet, rest) = if ctx.lunits == 4 {
                 let per_foot = 12.0 * denom;
@@ -770,6 +771,43 @@ pub fn num_prop(label: &str, field: &'static str, value: f64, editable: bool) ->
     }
 }
 
+/// Height row for a text or attribute entity. When its text style fixes a
+/// non-zero height, the row is read-only with a tooltip explaining how to make
+/// it editable (set the style height to 0 in STYLE or choose another style).
+pub fn text_height_prop(
+    label: &str,
+    field: &'static str,
+    height: f64,
+    style: &str,
+    editable_when_unfixed: bool,
+) -> Property {
+    if style_fixed_height(style).is_some() {
+        let style_name = style.trim();
+        let tooltip = if style_name.is_empty() {
+            crate::t!(
+                "Height is fixed by the text style. Set the style height to 0 in STYLE or choose another style to edit."
+            )
+            .into_owned()
+        } else {
+            crate::tf!(
+                "Height is fixed by text style \"{style}\". Set the style height to 0 in STYLE or choose another style to edit.",
+                style = style_name
+            )
+            .into_owned()
+        };
+        Property {
+            label: label.into(),
+            field,
+            value: PropValue::ReadOnlyWithTooltip {
+                value: format_length(height),
+                tooltip,
+            },
+        }
+    } else {
+        num_prop(label, field, height, editable_when_unfixed)
+    }
+}
+
 /// A ◀ / ▶ index navigator row (e.g. a polyline's Current Vertex). `display` is
 /// the label shown between the arrows (e.g. "2 / 7").
 pub fn stepper_prop(label: &str, field: &'static str, display: impl Into<String>) -> Property {
@@ -847,7 +885,7 @@ fn parse_angle_deg_unbounded(value: &str) -> Option<f64> {
 /// Re-exported rather than imported at each call site so the twelve modules
 /// that already reach for `entities::common::BulgeArc` keep working, and so
 /// there is one obvious place to see that the maths moved out.
-pub use kernel::geom2d::BulgeArc;
+pub use ocs_geom::geom2d::BulgeArc;
 
 /// Convert a 2D BulgeArc into a 3D TangentGeom::Arc with its world center,
 /// plane axes, radius, and counter-clockwise start/end sweep angles.
@@ -855,15 +893,15 @@ pub fn bulge_arc_to_tangent(
     arc: &BulgeArc,
     to_wcs: &dyn Fn(f64, f64) -> (f64, f64, f64),
     normal: (f64, f64, f64),
-) -> crate::scene::model::wire_model::TangentGeom {
+) -> crate::display::wire_model::TangentGeom {
     let (cwx, cwy, cwz) = to_wcs(arc.center[0], arc.center[1]);
-    let (ax, ay) = crate::scene::view::transform::ocs_axes(normal);
+    let (ax, ay) = crate::entities::transform::ocs_axes(normal);
     let (sa, ea) = if arc.sweep >= 0.0 {
         (arc.start_angle, arc.end_angle)
     } else {
         (arc.end_angle, arc.start_angle)
     };
-    crate::scene::model::wire_model::TangentGeom::Arc {
+    crate::display::wire_model::TangentGeom::Arc {
         center: [cwx, cwy, cwz],
         axis_x: [ax.0, ax.1, ax.2],
         axis_y: [ay.0, ay.1, ay.2],
@@ -1046,7 +1084,7 @@ pub(crate) fn tapered_band_points(
         if bulge.abs() < 1e-9 {
             push(Some((p1[0], p1[1])), ew0 as f32);
         } else if let Some(arc) = BulgeArc::from_bulge(p0, p1, bulge) {
-            let samples = arc.tessellate_angle(kernel::tessellation::DEFAULT_ANGLE);
+            let samples = arc.tessellate_angle(ocs_geom::tessellation::DEFAULT_ANGLE);
             let segments = samples.len().saturating_sub(1).max(1);
             for (index, s) in samples.into_iter().enumerate().skip(1) {
                 let t = index as f64 / segments as f64;
@@ -1072,10 +1110,10 @@ pub(crate) fn wide_band_outline(
     restart_per_segment: bool,
     to_wcs: &dyn Fn(f64, f64) -> (f64, f64, f64),
 ) -> WideBandOutline {
-    let source = kernel::geom2d::Polyline {
+    let source = ocs_geom::geom2d::Polyline {
         vertices: verts
             .iter()
-            .map(|(position, bulge, _, _)| kernel::geom2d::PolylineVertex {
+            .map(|(position, bulge, _, _)| ocs_geom::geom2d::PolylineVertex {
                 position: *position,
                 bulge: *bulge,
             })
@@ -1092,10 +1130,10 @@ pub(crate) fn wide_band_outline(
         .take(segment_count)
         .map(|(_, _, start, end)| [*start, *end])
         .collect();
-    let boundary = kernel::geom2d::polyline_band_boundary(
+    let boundary = ocs_geom::geom2d::polyline_band_boundary(
         &source,
         &widths,
-        kernel::tessellation::DEFAULT_ANGLE,
+        ocs_geom::tessellation::DEFAULT_ANGLE,
     );
     let mut points = Vec::new();
     let mut stations = Vec::new();
@@ -1252,7 +1290,7 @@ pub(crate) fn mitre_wide_joins(
             continue;
         }
         let half_turn = (sin / (1.0 + cos)).abs() as f64;
-        if half_turn > crate::scene::pipeline::wire_gpu::MITER_LIMIT {
+        if half_turn > MITER_LIMIT {
             continue;
         }
         // Left normals; their sum over (1 + cos) reaches the bisector.
@@ -1347,6 +1385,46 @@ pub(crate) fn polyline_segment_fill(
     }
 }
 
+/// The colours the Properties tab offers.
+pub const COLORS: [&str; 9] = [
+    "ByLayer", "ByBlock", "Red", "Yellow", "Green", "Cyan", "Blue", "Magenta", "White",
+];
+
+pub fn color_label(color: document::types::Color) -> String {
+    use document::types::Color as C;
+    match color {
+        C::ByLayer => "ByLayer".into(),
+        C::ByBlock => "ByBlock".into(),
+        C::Index(n @ 1..=7) => COLORS[n as usize + 1].into(),
+        C::Index(n) => format!("{n}"),
+        C::Rgb { r, g, b } => format!("{r},{g},{b}"),
+        C::None => "None".into(),
+    }
+}
+
+pub fn parse_color(label: &str) -> Option<document::types::Color> {
+    use document::types::Color as C;
+    match COLORS
+        .iter()
+        .position(|c| c.eq_ignore_ascii_case(label.trim()))
+    {
+        Some(0) => Some(C::ByLayer),
+        Some(1) => Some(C::ByBlock),
+        Some(i) => Some(C::Index(i as u8 - 1)),
+        None => label
+            .trim()
+            .parse::<u8>()
+            .ok()
+            .filter(|n| (1..=255).contains(n))
+            .map(C::Index),
+    }
+}
+
+/// Largest |tan(turn/2)| a band joint is mitered at; sharper turns stay butt
+/// ends instead of growing a long spike. Must match `MITER_LIMIT` in the wire
+/// shaders, which decode the normalized value back.
+pub(crate) const MITER_LIMIT: f64 = 8.0;
+
 #[cfg(test)]
 mod typed_range_tests {
     use super::*;
@@ -1379,25 +1457,25 @@ mod length_format_tests {
 
     #[test]
     fn fractional_carries_a_rounded_up_fraction() {
-        assert_eq!(with_units(5, 4, 5.99), "5 63/64");
-        assert_eq!(with_units(5, 4, 5.995), "6");
-        assert_eq!(with_units(5, 4, 0.995), "1");
-        assert_eq!(with_units(5, 4, 11.999), "12");
-        assert_eq!(with_units(5, 4, -5.995), "-6");
-        assert_eq!(with_units(5, 4, 0.5), "0 1/2");
-        assert_eq!(with_units(5, 4, 9.25), "9 1/4");
-        assert_eq!(with_units(5, 4, 3.0e17), "300000000000000000");
+        assert_eq!(with_units(5, 6, 5.99), "5 63/64");
+        assert_eq!(with_units(5, 6, 5.995), "6");
+        assert_eq!(with_units(5, 6, 0.995), "1");
+        assert_eq!(with_units(5, 6, 11.999), "12");
+        assert_eq!(with_units(5, 6, -5.995), "-6");
+        assert_eq!(with_units(5, 6, 0.5), "0 1/2");
+        assert_eq!(with_units(5, 6, 9.25), "9 1/4");
+        assert_eq!(with_units(5, 6, 3.0e17), "300000000000000000");
     }
 
     #[test]
     fn architectural_carries_into_feet() {
-        assert_eq!(with_units(4, 4, 11.99), "11 63/64\"");
-        assert_eq!(with_units(4, 4, 0.5), "0 1/2\"");
-        assert_eq!(with_units(4, 4, -9.25), "-9 1/4\"");
-        assert_eq!(with_units(4, 4, 11.999), "1'-0\"");
-        assert_eq!(with_units(4, 4, 23.999), "2'-0\"");
-        assert_eq!(with_units(4, 4, 66.5), "5'-6 1/2\"");
-        assert_eq!(with_units(4, 4, -11.999), "-1'-0\"");
+        assert_eq!(with_units(4, 6, 11.99), "11 63/64\"");
+        assert_eq!(with_units(4, 6, 0.5), "0 1/2\"");
+        assert_eq!(with_units(4, 6, -9.25), "-9 1/4\"");
+        assert_eq!(with_units(4, 6, 11.999), "1'-0\"");
+        assert_eq!(with_units(4, 6, 23.999), "2'-0\"");
+        assert_eq!(with_units(4, 6, 66.5), "5'-6 1/2\"");
+        assert_eq!(with_units(4, 6, -11.999), "-1'-0\"");
     }
 
     #[test]
@@ -1415,7 +1493,7 @@ mod length_format_tests {
     fn formatted_lengths_read_back() {
         for lunits in [3, 4, 5] {
             for value in [0.995f64, 5.995, 11.999, 23.999, 66.5, 9.25] {
-                let shown = with_units(lunits, if lunits == 3 { 4 } else { 4 }, value);
+                let shown = with_units(lunits, 4, value);
                 let read = parse_length(&shown).unwrap_or_else(|| {
                     panic!("lunits {lunits} wrote {shown:?}, which does not read back")
                 });
@@ -1583,8 +1661,8 @@ mod negative_zero_format_tests {
 
 /// An Enabled / Disabled list row (a polyline's linetype generation), as the
 /// reference shows it.
-pub(crate) fn enabled_choice(on: bool) -> crate::scene::model::object::PropValue {
-    crate::scene::model::object::PropValue::Choice {
+pub(crate) fn enabled_choice(on: bool) -> crate::entities::object::PropValue {
+    crate::entities::object::PropValue::Choice {
         selected: if on {
             crate::t!("Enabled")
         } else {
@@ -1603,4 +1681,13 @@ pub(crate) fn enabled_value(value: &str) -> bool {
     value == "true"
         || value.eq_ignore_ascii_case("enabled")
         || value == crate::t!("Enabled").as_ref()
+}
+
+/// The folder of the drawing `doc` was read from, where resources stored
+/// relative to it are looked up first.
+pub(crate) fn drawing_dir(doc: &document::Document) -> Option<&std::path::Path> {
+    doc.source_path
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(std::path::Path::parent)
 }

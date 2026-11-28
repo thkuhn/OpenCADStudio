@@ -817,17 +817,14 @@ fn profile_sill_prism_uses_the_section_shape_and_frame_edge_origin() {
     let mut x_bounds = (f64::INFINITY, f64::NEG_INFINITY);
     let mut y_bounds = (f64::INFINITY, f64::NEG_INFINITY);
     let mut z_bounds = (f64::INFINITY, f64::NEG_INFINITY);
-    for edge_key in body.edge_keys() {
-        let edge = body.edges.get(edge_key).expect("body edge");
-        for vertex_key in [edge.start, edge.end] {
-            let point = body.vertices.get(vertex_key).expect("edge vertex").point;
-            x_bounds.0 = x_bounds.0.min(point[0]);
-            x_bounds.1 = x_bounds.1.max(point[0]);
-            y_bounds.0 = y_bounds.0.min(point[1]);
-            y_bounds.1 = y_bounds.1.max(point[1]);
-            z_bounds.0 = z_bounds.0.min(point[2]);
-            z_bounds.1 = z_bounds.1.max(point[2]);
-        }
+    for vertex in &body.vertices {
+        let point = vertex.point;
+        x_bounds.0 = x_bounds.0.min(point[0]);
+        x_bounds.1 = x_bounds.1.max(point[0]);
+        y_bounds.0 = y_bounds.0.min(point[1]);
+        y_bounds.1 = y_bounds.1.max(point[1]);
+        z_bounds.0 = z_bounds.0.min(point[2]);
+        z_bounds.1 = z_bounds.1.max(point[2]);
     }
     assert!((x_bounds.0 + 0.5).abs() < 1e-12);
     assert!((x_bounds.1 - 0.5).abs() < 1e-12);

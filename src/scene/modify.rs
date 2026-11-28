@@ -440,7 +440,7 @@ impl Scene {
         let handles: Vec<Handle> = self
             .without_sheet_viewports(handles)
             .into_iter()
-            .filter(|&h| !self.is_layer_locked(h))
+            .filter(|&h| !self.is_layer_locked(h) && !self.is_fixed_in_place(h))
             .collect();
         let handles = crate::modules::aec::properties::expand_handles_for_aec_packages(self, &handles);
         let handles = &handles[..];
@@ -732,7 +732,6 @@ impl Scene {
         }
         for &h in handles {
             crate::scene::annotative::transform_annotation_contexts(&mut self.document, h, t);
-            self.sync_displayed_annotation_context(h);
         }
         // Move the baked dimension-block sub-entities too (collected above).
         // These are entities not named in the reported change set, so a delta
@@ -1012,59 +1011,7 @@ impl Scene {
     /// (LwPolyline / heavy 2D polyline) get one from the writer, so they need
     /// no fix-up here. Shared with the clipboard paste path. (#129)
     pub(crate) fn reset_clone_subhandles(doc: &mut document::Document, entity: &mut EntityType) {
-        match entity {
-            EntityType::Table(table) => {
-                // A table exclusively owns its anonymous picture block. The
-                // codec also resolves by name, so detach both references.
-                // A table drawn from its cells (no handle, the name kept)
-                // keeps the name as that mark: the scene gives the copy a
-                // block of its own and goes on drawing it from its cells.
-                let from_cells =
-                    table.block_record_handle.is_none() && !table.block_name.is_empty();
-                table.block_record_handle = None;
-                if !from_cells {
-                    table.block_name.clear();
-                }
-            }
-            EntityType::Insert(ins) => {
-                for att in ins.attributes.iter_mut() {
-                    att.common.handle = doc.allocate_handle();
-                    // The text of a multiline attribute is an object of its
-                    // own inside the reference, so the copy needs a fresh
-                    // handle for it and its new attribute as owner.
-                    let owner = att.common.handle;
-                    if let Some(model) = &mut att.embedded_mtext {
-                        model.common.handle = doc.allocate_handle();
-                        model.common.owner_handle = owner;
-                    }
-                }
-                if ins.seqend_handle.is_some() {
-                    ins.seqend_handle = Some(doc.allocate_handle());
-                }
-            }
-            EntityType::Polyline3D(p) => {
-                for v in p.vertices.iter_mut() {
-                    v.handle = doc.allocate_handle();
-                }
-            }
-            EntityType::PolyfaceMesh(m) => {
-                for v in m.vertices.iter_mut() {
-                    v.common.handle = doc.allocate_handle();
-                }
-                for f in m.faces.iter_mut() {
-                    f.common.handle = doc.allocate_handle();
-                }
-                if m.seqend_handle.is_some() {
-                    m.seqend_handle = Some(doc.allocate_handle());
-                }
-            }
-            EntityType::PolygonMesh(m) => {
-                for v in m.vertices.iter_mut() {
-                    v.common.handle = doc.allocate_handle();
-                }
-            }
-            _ => {}
-        }
+        crate::entities::doc_edit::reset_clone_subhandles(doc, entity);
     }
 
     /// Give each block-member copy (and each inline ATTRIB of a copied INSERT)
@@ -1215,6 +1162,18 @@ impl Scene {
                     document::objects::ObjectType::Field(f) => {
                         stack.extend(f.child_fields.iter().copied());
                     }
+                    document::objects::ObjectType::ObjectContextData(c) => {
+                        if let Some(xd) = c.xdictionary_handle {
+                            stack.push(xd);
+                        }
+                        if let document::objects::ObjectContextKind::MTextAttribute(attr) = &c.kind {
+                            if let Some(embedded) = &attr.context {
+                                if let Some(xd) = embedded.xdictionary_handle {
+                                    stack.push(xd);
+                                }
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1257,6 +1216,10 @@ impl Scene {
         // own pass fills its preallocated handle.
         let mut order: Vec<Handle> = Vec::new();
         let mut index = rustc_hash::FxHashMap::default();
+        // A dimension's DIMASSOC names the source dimension and its
+        // geometry: the copy gets its own from `copy_dimension_associations`
+        // (or none), so the source's is neither cloned nor listed.
+        let mut dimension_associations = rustc_hash::FxHashSet::default();
         let mut stack = vec![src_root];
         while let Some(h) = stack.pop() {
             if index.contains_key(&h) {
@@ -1271,6 +1234,19 @@ impl Scene {
                 }
                 continue;
             };
+            if h != src_root
+                && matches!(
+                    obj,
+                    document::objects::ObjectType::Associative(object)
+                        if matches!(
+                            object.data,
+                            document::objects::AssociativeData::DimensionAssociation(_)
+                        )
+                )
+            {
+                dimension_associations.insert(h);
+                continue;
+            }
             index.insert(h, order.len());
             order.push(h);
             match obj {
@@ -1290,6 +1266,18 @@ impl Scene {
                 // A text field's nested fields belong to the same tree.
                 document::objects::ObjectType::Field(f) => {
                     stack.extend(f.child_fields.iter().copied());
+                }
+                document::objects::ObjectType::ObjectContextData(c) => {
+                    if let Some(xd) = c.xdictionary_handle {
+                        stack.push(xd);
+                    }
+                    if let document::objects::ObjectContextKind::MTextAttribute(attr) = &c.kind {
+                        if let Some(embedded) = &attr.context {
+                            if let Some(xd) = embedded.xdictionary_handle {
+                                stack.push(xd);
+                            }
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -1326,6 +1314,8 @@ impl Scene {
                 document::objects::ObjectType::Dictionary(d) => {
                     d.handle = new_h;
                     d.owner = rewrite(d.owner);
+                    d.entries
+                        .retain(|(_, child)| !dimension_associations.contains(child));
                     for (_, child) in &mut d.entries {
                         *child = rewrite(*child);
                     }
@@ -1379,13 +1369,45 @@ impl Scene {
                         *r = rewrite(*r);
                     }
                 }
+                // Per-scale annotation context leaf under ACDB_ANNOTATIONSCALES:
+                // remap its handle, owner, reactors and nested xdictionary links
+                // while keeping its document-level `scale` handle intact.
+                document::objects::ObjectType::ObjectContextData(c) => {
+                    c.handle = new_h;
+                    c.owner_handle = rewrite(c.owner_handle);
+                    c.xdictionary_handle = c.xdictionary_handle.map(rewrite);
+                    for r in &mut c.reactors {
+                        *r = rewrite(*r);
+                    }
+                    if let document::objects::ObjectContextKind::MTextAttribute(attr) = &mut c.kind {
+                        if let Some(embedded) = &mut attr.context {
+                            embedded.owner_handle = rewrite(embedded.owner_handle);
+                            embedded.xdictionary_handle =
+                                embedded.xdictionary_handle.map(rewrite);
+                            for r in &mut embedded.reactors {
+                                *r = rewrite(*r);
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
             clones.push((new_h, obj));
         }
+        // A cloned FIELD joins the field index and the FIELDLIST too, or the
+        // copy's field is never evaluated (D3657).
+        let mut fields = Vec::new();
         for (new_h, obj) in clones {
-            doc.objects.insert(new_h, obj);
             created.push(new_h);
+            match obj {
+                document::objects::ObjectType::Field(f) => fields.push(f),
+                obj => {
+                    doc.objects.insert(new_h, obj);
+                }
+            }
+        }
+        if !fields.is_empty() {
+            doc.register_fields(fields);
         }
         doc.block_representations.extend(representations);
         Some(remap[&src_root])
@@ -1518,9 +1540,9 @@ impl Scene {
         // Objects on a locked layer can be selected but not copied.
         let clones: Vec<(Handle, EntityType, Vec<Handle>, Option<Handle>)> = copy_handles
             .iter()
-            .filter(|&&h| !self.is_layer_locked(h))
+            .filter(|&&h| !self.is_layer_locked(h) && !self.is_fixed_in_place(h))
             .filter_map(|&h| {
-                let mut entity = self.document.get_entity(h)?.clone();
+                let entity = self.document.get_entity(h)?.clone();
 
                 // Any annotative entity (not only a LEADER/MTEXT pair) needs
                 // its own context tree; a shared one ties the copy to the
@@ -1531,16 +1553,11 @@ impl Scene {
                         h,
                     );
 
-                // An annotative entity's extension dictionary is a context tree
-                // recreated fresh on the copy; any other copy's tree is
-                // deep-cloned after insertion, so the source root is captured
-                // here and cleared before add_entity.
-                let src_xdict = if annotation_scales.is_empty() {
-                    entity.common().xdictionary_handle
-                } else {
-                    entity.common_mut().xdictionary_handle = None;
-                    None
-                };
+                // Capture the source entity's extension-dictionary root so the
+                // copy deep-clones the entire tree (including annotation-scale
+                // contexts and XCLIP filters) instead of sharing or recreating
+                // per-scale representations from the base entity. (#700)
+                let src_xdict = entity.common().xdictionary_handle;
 
                 Some((h, entity, annotation_scales, src_xdict))
             })
@@ -1589,6 +1606,21 @@ impl Scene {
             .map(|(h, _, _, root)| (*h, *root))
             .collect::<Vec<_>>();
         let (cross, owner_of) = self.prepare_xdict_copies(&roots);
+        // A copied field joins the FIELDLIST; undo puts the list back.
+        if self.is_recording_undo() && roots.iter().any(|(_, root)| root.is_some()) {
+            let lists: Vec<(Handle, document::objects::ObjectType)> = self
+                .document
+                .objects
+                .iter()
+                .filter(|(_, object)| {
+                    matches!(object, document::objects::ObjectType::FieldList(_))
+                })
+                .map(|(handle, object)| (*handle, object.clone()))
+                .collect();
+            for (handle, before) in lists {
+                self.record_undo_object_before(handle, Some(before));
+            }
+        }
         let mut created_objects = Vec::new();
         for (src_handle, mut entity, annotation_scales, src_xdict) in clones {
             let source_attributes = match &entity {
@@ -1681,6 +1713,7 @@ impl Scene {
                 // Deep-clone the extension-dictionary tree so edits on the
                 // copy never touch the source. A dangling or missing root
                 // leaves the copy without one — never shared.
+                let mut cloned_xdict = false;
                 if let Some(src_root) = src_xdict {
                     if let Some(new_root) = Self::clone_xdict_tree(
                         &mut self.document,
@@ -1694,6 +1727,14 @@ impl Scene {
                         if let Some(clone) = self.document.get_entity_mut(h) {
                             clone.common_mut().xdictionary_handle = Some(new_root);
                         }
+                        cloned_xdict = true;
+                        // Carry every cloned annotation-scale leaf through `t`
+                        // while preserving each scale's own placement/scale.
+                        crate::scene::annotative::transform_annotation_contexts(
+                            &mut self.document,
+                            h,
+                            t,
+                        );
                         // The cloned tree lives in document.objects — outside
                         // a pure-entity delta; keep undo on the full snapshot.
                         self.poison_undo_recording();
@@ -1737,7 +1778,7 @@ impl Scene {
                         t,
                     );
                 }
-                if !annotation_scales.is_empty() {
+                if !cloned_xdict && !annotation_scales.is_empty() {
                     for scale_handle in annotation_scales {
                         crate::scene::annotative::create_annotation_context(
                             &mut self.document,
@@ -1967,7 +2008,7 @@ impl Scene {
         target: Handle,
         first: Handle,
         steps: &[(Handle, u8)],
-        bodies: &std::collections::HashMap<Handle, kernel::brep::Body>,
+        bodies: &std::collections::HashMap<Handle, ocs_solid::model::Brep>,
     ) -> bool {
         let solids = std::iter::once(target)
             .chain(std::iter::once(first))
@@ -2088,20 +2129,20 @@ impl Scene {
         &self,
         handle: Handle,
         operation: &document::objects::SolidHistoryOperation,
-    ) -> Option<kernel::brep::Body> {
+    ) -> Option<ocs_solid::model::Brep> {
         use document::objects::SolidHistoryOperation;
 
         match (self.document.get_entity(handle)?, operation) {
             (EntityType::Surface(_), SolidHistoryOperation::Extrusion(value)) => {
-                ocs_acis::rebuild_extrusion_with_mode(value, true).ok()
+                ocs_solid::rebuild_extrusion_with_mode(value, true).ok()
             }
             (EntityType::Surface(_), SolidHistoryOperation::Loft(_)) => {
-                ocs_acis::rebuild_body(operation).ok()
+                ocs_solid::rebuild_body(operation).ok()
             }
             (EntityType::Solid3D(_), _) => {
                 let mut tree = self.document.solid_history_tree(handle)?;
                 tree.find_mut(operation.base()?.node_id())?.operation = operation.clone();
-                ocs_acis::rebuild_history_tree(&tree).ok()
+                ocs_solid::rebuild_history_tree(&tree).ok()
             }
             _ => None,
         }
@@ -2174,7 +2215,7 @@ impl Scene {
             if !changed {
                 continue;
             }
-            let Ok(body) = ocs_acis::rebuild_sweep_with_mode(&record, true) else {
+            let Ok(body) = ocs_solid::rebuild_sweep_with_mode(&record, true) else {
                 continue;
             };
             let Some(document) = crate::scene::convert::acis_export::solid_to_sat(&body) else {
@@ -2324,7 +2365,7 @@ impl Scene {
             let made: Option<
                 Result<
                     SolidHistoryOperation,
-                    (kernel::brep::Body, document::entities::SurfaceData),
+                    (ocs_solid::model::Brep, document::entities::SurfaceData),
                 >,
             > = match &sources {
                 SurfaceSources::Extrude {
@@ -2352,7 +2393,7 @@ impl Scene {
                     let body =
                         sweep_model::extruded_surface(&entity, direction.to_array(), *taper)?;
                     let EntityType::Surface(fresh) =
-                        crate::modules::insert::solid3d_cmds::empty_extruded_surface(
+                        crate::scene::model::sweep_model::empty_extruded_surface(
                             direction, *taper,
                         )
                     else {
@@ -2380,7 +2421,7 @@ impl Scene {
                         *start_angle,
                     )?;
                     let EntityType::Surface(fresh) =
-                        crate::modules::insert::solid3d_cmds::empty_revolved_surface(
+                        crate::scene::model::sweep_model::empty_revolved_surface(
                             &entity,
                             start,
                             end,
@@ -2608,10 +2649,10 @@ impl Scene {
             let document::entities::SurfaceData::Swept { options, .. } = &value.surface_data else {
                 continue;
             };
-            let linked = crate::command::SweepOptions {
+            let linked = crate::scene::model::sweep_model::SweepOptions {
                 align: options.sweep_alignment_flags == 1,
                 bank: options.bank,
-                ..crate::command::SweepOptions::default()
+                ..crate::scene::model::sweep_model::SweepOptions::default()
             };
             crate::scene::model::sweep_model::link_sweep_sources(
                 &mut self.document,
@@ -3106,7 +3147,7 @@ impl Scene {
         let document::objects::SolidHistoryOperation::Sweep(record) = &operation else {
             return None;
         };
-        ocs_acis::sweep_history_refusal(record)
+        ocs_solid::sweep_history_refusal(record)
             .map(crate::scene::model::sweep_model::sweep_refusal_code)
     }
 
@@ -3151,9 +3192,9 @@ impl Scene {
         if delta.iter().all(|value| value.abs() <= f64::EPSILON) {
             return;
         }
-        let placement = kernel::brep::Placement::at(delta);
+        let placement = ocs_solid::model::Placement { origin: delta, ..ocs_solid::model::Placement::IDENTITY };
         if let Some(body) = self.solid_models.get(&handle).cloned() {
-            if let Some(moved) = kernel::brep::transform(&body, &placement) {
+            if let Ok(moved) = ocs_solid::model::placed(&body, &placement) {
                 self.solid_models.insert(handle, moved);
             }
         }
@@ -3188,9 +3229,7 @@ impl Scene {
             translate_split(high, low);
         }
         for generator in &mut set.curved_gens {
-            if let Some(source) =
-                kernel::brep::mesh::transform_silhouette(&generator.source, &placement)
-            {
+            if let Some(source) = generator.source.transformed([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], delta) {
                 generator.source = source;
             }
         }
@@ -3203,6 +3242,15 @@ impl Scene {
         if self.is_layer_locked(handle) {
             return;
         }
+        // A table fill needs the drawing: a formula cell is a field.
+        if grip_id == crate::entities::table::CELL_GRIP_FILL
+            && matches!(self.document.get_entity(handle), Some(EntityType::Table(_)))
+        {
+            self.table_fill_fields =
+                crate::entities::table::apply_fill_grip(&mut self.document, handle, apply)
+                    .map(|pairs| (handle, pairs));
+            return;
+        }
         if grip_id == GROUP_GRIP_ID {
             if let GripApply::Translate(delta) = apply {
                 self.transform_entities(
@@ -3212,14 +3260,40 @@ impl Scene {
             }
             return;
         }
+        let displayed_scale = self.displayed_annotation_scale_handle();
         let whole_insert_before = (grip_id == 0)
             .then(|| self.document.get_entity(handle))
             .flatten()
             .and_then(|entity| match entity {
-                EntityType::Insert(insert) => Some((
-                    document::types::Matrix3::arbitrary_axis(insert.normal) * insert.insert_point,
-                    insert.attributes.clone(),
-                )),
+                EntityType::Insert(insert) => {
+                    let contextual = crate::scene::annotative::entity_for_annotation_context(
+                        &self.document,
+                        entity,
+                        displayed_scale,
+                    );
+                    let displayed_world = match contextual.as_ref() {
+                        EntityType::Insert(displayed) => {
+                            document::types::Matrix3::arbitrary_axis(displayed.normal)
+                                * displayed.insert_point
+                        }
+                        _ => {
+                            document::types::Matrix3::arbitrary_axis(insert.normal)
+                                * insert.insert_point
+                        }
+                    };
+                    let delta = match &apply {
+                        GripApply::Absolute(target) => {
+                            *target
+                                - glam::DVec3::new(
+                                    displayed_world.x,
+                                    displayed_world.y,
+                                    displayed_world.z,
+                                )
+                        }
+                        GripApply::Translate(delta) => *delta,
+                    };
+                    Some((delta, insert.attributes.clone()))
+                }
                 _ => None,
             });
         // An INSERT-owned attribute may be painted from an annotation context
@@ -3240,7 +3314,7 @@ impl Scene {
             crate::scene::annotative::place_attribute_for_annotation_scale(
                 &self.document,
                 &mut displayed,
-                self.displayed_annotation_scale_handle(),
+                displayed_scale,
             )
             .then(|| {
                 let delta = match &apply {
@@ -3257,9 +3331,14 @@ impl Scene {
                 (attribute, delta)
             })
         });
-        let apply = match (self.document.get_entity(handle), &context_move) {
-            (_, Some((_, delta))) => GripApply::Translate(*delta),
-            (Some(EntityType::Insert(insert)), None) => {
+        let apply = match (
+            self.document.get_entity(handle),
+            &whole_insert_before,
+            &context_move,
+        ) {
+            (_, Some((delta, _)), _) => GripApply::Translate(*delta),
+            (_, None, Some((_, delta))) => GripApply::Translate(*delta),
+            (Some(EntityType::Insert(insert)), None, None) => {
                 crate::entities::insert::unscale_attribute_grip(
                     insert,
                     self.annotation_scale,
@@ -3311,13 +3390,14 @@ impl Scene {
                 delta,
             );
         }
-        if let (Some((old_world, attributes)), Some(EntityType::Insert(insert))) =
-            (whole_insert_before, self.document.get_entity(handle))
-        {
-            let new_world =
-                document::types::Matrix3::arbitrary_axis(insert.normal) * insert.insert_point;
-            let delta = new_world - old_world;
-            let delta = glam::DVec3::new(delta.x, delta.y, delta.z);
+        if let Some((delta, attributes)) = whole_insert_before {
+            if crate::scene::annotative::translate_annotation_contexts(
+                &mut self.document,
+                handle,
+                delta,
+            ) {
+                self.poison_undo_recording();
+            }
             for attribute in &attributes {
                 crate::scene::annotative::translate_insert_attribute_contexts(
                     &mut self.document,
@@ -3361,7 +3441,14 @@ impl Scene {
                 }
             }
         }
-        if self.sync_displayed_annotation_context(handle) {
+        // INSERT grips handle their own per-scale contexts above (grip 0
+        // translates every BlkRef context; attribute grips leave the insert's
+        // BlkRef contexts untouched). Syncing from the base insert here would
+        // overwrite the displayed scale's placement and scale with the default
+        // representation.
+        if !matches!(self.document.get_entity(handle), Some(EntityType::Insert(_)))
+            && self.sync_displayed_annotation_context(handle)
+        {
             self.poison_undo_recording();
         }
         // A dimension loaded from a file renders through its baked *D block;
@@ -3659,6 +3746,13 @@ pub(super) fn remap_copied_xdict_cross_refs(
                 }
                 for entry in &mut x.object_references {
                     entry.handle = rewrite(entry.handle);
+                }
+            }
+            // A field naming an object copied with it follows the copy, so a
+            // copied line and its length field stay linked (#3435).
+            document::objects::ObjectType::Field(f) => {
+                for r in &mut f.referenced_objects {
+                    *r = rewrite(*r);
                 }
             }
             _ => {}

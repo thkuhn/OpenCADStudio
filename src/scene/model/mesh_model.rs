@@ -43,10 +43,12 @@ pub struct MeshModel {
 /// `lods[0]` is the full mesh every pick, snap, edit and measurement uses.
 /// Levels 1 and 2 are display-only index buffers over its vertices
 /// ([`MeshLodSet::display_lods`]); a missing level draws level 0.
-/// Kernel-owned source for a view-dependent silhouette.
+pub use super::mass::MassProperties;
+
+/// The source of a mesh's view-dependent silhouette.
 #[derive(Clone, Debug)]
 pub struct CurvedGen {
-    pub source: kernel::brep::mesh::SilhouetteSource,
+    pub source: super::silhouette::SilhouetteSource,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -64,7 +66,7 @@ pub struct MeshMetrics {
 }
 
 impl MeshMetrics {
-    fn apply_mass_properties(&mut self, properties: kernel::brep::MassProperties) {
+    fn apply_mass_properties(&mut self, properties: MassProperties) {
         self.volume = properties.volume;
         self.centroid = properties.centroid;
         self.moment_of_inertia = properties.moment_of_inertia;
@@ -77,7 +79,7 @@ impl MeshMetrics {
     pub fn translate(&mut self, delta: [f64; 3]) {
         if self.volume > 1e-18 {
             self.apply_mass_properties(
-                kernel::brep::MassProperties {
+                MassProperties {
                     volume: self.volume,
                     centroid: self.centroid,
                     moment_of_inertia: self.moment_of_inertia,
@@ -99,6 +101,9 @@ impl MeshMetrics {
 #[derive(Clone, Debug)]
 pub struct MeshLodSet {
     pub lods: Vec<MeshModel>,
+    /// Cached triangle BVHs (`parry3d_f64::partitioning::Bvh`) aligned with
+    /// `lods` for fast 3D raycast picking and face snapping.
+    pub triangle_bvhs: std::sync::Arc<[std::sync::OnceLock<parry3d_f64::partitioning::Bvh>]>,
     /// Fully resolved display/export layer for this placement. Geometry and
     /// instance sources remain shared and placement-independent.
     pub effective_layer: Option<std::sync::Arc<str>>,
@@ -158,6 +163,9 @@ pub struct MeshLodSet {
     pub edge_color: Option<[f32; 4]>,
     /// Precise world bounds used by the interaction index.
     pub instance_aabb: Option<[f64; 6]>,
+    /// Lazily cached exact f64 world bounds for top-level meshes so repeated
+    /// raycasts don't rescan every vertex on every click/hover.
+    pub cached_interaction_aabb: std::sync::Arc<std::sync::OnceLock<Option<[f64; 6]>>>,
     /// Display LODs 1 and 2 over `lods[0]`'s vertices ([`simplified_lods`]).
     /// Shared, so cloning a set does not copy them.
     pub display_lods: std::sync::Arc<[DisplayLod]>,
@@ -180,9 +188,75 @@ pub struct DisplayLod {
 pub struct MeshInstanceSource {
     pub handle: document::Handle,
     pub lods: Vec<MeshModel>,
+    pub triangle_bvhs: std::sync::Arc<[std::sync::OnceLock<parry3d_f64::partitioning::Bvh>]>,
     pub edge_verts: Vec<[f32; 3]>,
     pub edge_verts_low: Vec<[f32; 3]>,
     pub curved_gens: Vec<CurvedGen>,
+    /// The display LODs of `lods[0]`, shared by every placement of this
+    /// geometry (see [`MeshLodSet::display_lods`]).
+    pub display_lods: std::sync::Arc<[DisplayLod]>,
+}
+
+pub fn new_triangle_bvh_slots(
+    count: usize,
+) -> std::sync::Arc<[std::sync::OnceLock<parry3d_f64::partitioning::Bvh>]> {
+    (0..count)
+        .map(|_| std::sync::OnceLock::new())
+        .collect::<Vec<_>>()
+        .into()
+}
+
+pub fn build_mesh_triangle_bvh(mesh: &MeshModel) -> parry3d_f64::partitioning::Bvh {
+    use parry3d_f64::bounding_volume::Aabb;
+    use parry3d_f64::math::Vector;
+    use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy};
+
+    let tri_count = mesh.indices.len() / 3;
+    if tri_count == 0 || mesh.verts.is_empty() {
+        return Bvh::new();
+    }
+    let vert = |idx: usize| -> Option<Vector> {
+        let hi = *mesh.verts.get(idx)?;
+        let low = mesh.verts_low.get(idx).copied().unwrap_or([0.0; 3]);
+        let p = Vector::new(
+            hi[0] as f64 + low[0] as f64,
+            hi[1] as f64 + low[1] as f64,
+            hi[2] as f64 + low[2] as f64,
+        );
+        p.is_finite().then_some(p)
+    };
+    let leaves = mesh
+        .indices
+        .chunks_exact(3)
+        .enumerate()
+        .filter_map(|(tri_idx, tri)| {
+            let a = vert(tri[0] as usize)?;
+            let b = vert(tri[1] as usize)?;
+            let c = vert(tri[2] as usize)?;
+            let mins = a.min(b).min(c);
+            let maxs = a.max(b).max(c);
+            Some((tri_idx, Aabb::new(mins, maxs)))
+        });
+    triangle_bvh_from_leaves(leaves.collect())
+}
+
+/// BVH whose leaf ids are the triangle indices. parry's `Bvh::from_iter`
+/// only builds one- and two-leaf trees whose ids are 0 / 0 and 1 (other ids
+/// panic with "key not present" – e.g. when non-finite triangles were
+/// skipped), so such tiny trees are built leaf by leaf.
+fn triangle_bvh_from_leaves(
+    leaves: Vec<(usize, parry3d_f64::bounding_volume::Aabb)>,
+) -> parry3d_f64::partitioning::Bvh {
+    use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy};
+
+    if leaves.len() <= 2 && leaves.iter().enumerate().any(|(i, (id, _))| i != *id) {
+        let mut bvh = Bvh::new();
+        for (id, aabb) in leaves {
+            bvh.insert(aabb, id as u32);
+        }
+        return bvh;
+    }
+    Bvh::from_iter(BvhBuildStrategy::Binned, leaves)
 }
 
 /// 3D bounds of every LOD's vertices: `([min_x, min_y, max_x, max_y], [min_z, max_z])`.
@@ -210,34 +284,21 @@ fn compute_mesh_metrics(lods: &[MeshModel]) -> MeshMetrics {
     let Some(mesh) = lods.iter().find(|mesh| !mesh.indices.is_empty()) else {
         return MeshMetrics::default();
     };
-    let kernel_mesh = kernel::brep::Mesh {
-        positions: mesh
-            .verts
-            .iter()
-            .enumerate()
-            .map(|(index, high)| {
-                let low = mesh.verts_low.get(index).copied().unwrap_or([0.0; 3]);
-                [
-                    high[0] as f64 + low[0] as f64,
-                    high[1] as f64 + low[1] as f64,
-                    high[2] as f64 + low[2] as f64,
-                ]
-            })
-            .collect(),
-        normals: Vec::new(),
-        triangles: mesh
-            .indices
-            .chunks_exact(3)
-            .map(|triangle| {
-                [
-                    triangle[0] as usize,
-                    triangle[1] as usize,
-                    triangle[2] as usize,
-                ]
-            })
-            .collect(),
-    };
-    let surface = kernel_mesh.surface_properties();
+    let positions: Vec<[f64; 3]> = mesh
+        .verts
+        .iter()
+        .enumerate()
+        .map(|(index, high)| {
+            let low = mesh.verts_low.get(index).copied().unwrap_or([0.0; 3]);
+            [0, 1, 2].map(|k| high[k] as f64 + low[k] as f64)
+        })
+        .collect();
+    let triangles: Vec<[usize; 3]> = mesh
+        .indices
+        .chunks_exact(3)
+        .map(|t| [t[0] as usize, t[1] as usize, t[2] as usize])
+        .collect();
+    let surface = super::mass::surface_properties(&positions, &triangles);
     let mut metrics = MeshMetrics {
         vertices: mesh.verts.len(),
         triangles: mesh.indices.len() / 3,
@@ -245,14 +306,14 @@ fn compute_mesh_metrics(lods: &[MeshModel]) -> MeshMetrics {
         centroid: surface.map_or([0.0; 3], |value| value.1),
         ..MeshMetrics::default()
     };
-    if let Some(properties) = kernel_mesh.inertial_properties() {
+    if let Some(properties) = MassProperties::of_mesh(&positions, &triangles) {
         metrics.apply_mass_properties(properties);
     }
     metrics
 }
 
 impl MeshLodSet {
-    pub fn apply_mass_properties(&mut self, properties: kernel::brep::MassProperties) {
+    pub fn apply_mass_properties(&mut self, properties: MassProperties) {
         self.metrics.apply_mass_properties(properties);
     }
 
@@ -260,8 +321,10 @@ impl MeshLodSet {
     pub fn from_lods(lods: Vec<MeshModel>) -> Self {
         let (world_aabb, z_aabb) = compute_mesh_aabb(&lods);
         let metrics = compute_mesh_metrics(&lods);
+        let triangle_bvhs = new_triangle_bvh_slots(lods.len());
         Self {
             lods,
+            triangle_bvhs,
             effective_layer: None,
             material: None,
             face_materials: rustc_hash::FxHashMap::default(),
@@ -280,6 +343,7 @@ impl MeshLodSet {
             instance_color: None,
             edge_color: None,
             instance_aabb: None,
+            cached_interaction_aabb: Default::default(),
             display_lods: Default::default(),
         }
     }
@@ -295,9 +359,16 @@ impl MeshLodSet {
 
     /// Display LOD `level` (1 or 2) when it still matches the mesh it was
     /// built from.
+    ///
+    /// A placement of shared geometry holds no mesh of its own: its levels
+    /// are the ones of the geometry it places.
     pub fn display_lod(&self, level: usize) -> Option<&DisplayLod> {
-        let lod = self.display_lods.get(level.checked_sub(1)?)?;
-        let mesh = self.lods.first()?;
+        let (lods, mesh) = match (&self.instance_source, self.lods.first()) {
+            (_, Some(mesh)) => (&self.display_lods, mesh),
+            (Some(source), None) => (&source.display_lods, source.lods.first()?),
+            (None, None) => return None,
+        };
+        let lod = lods.get(level.checked_sub(1)?)?;
         (lod.source == (mesh.verts.len(), mesh.indices.len() / 3)).then_some(lod)
     }
 
@@ -315,15 +386,22 @@ impl MeshLodSet {
         let (xy, z) = compute_mesh_aabb(&self.lods);
         self.world_aabb = xy;
         self.z_aabb = z;
+        self.triangle_bvhs = new_triangle_bvh_slots(self.lods.len());
+        self.cached_interaction_aabb = Default::default();
     }
 
     pub fn prepare_instance_source(&mut self, handle: document::Handle) {
+        if self.triangle_bvhs.len() != self.lods.len() {
+            self.triangle_bvhs = new_triangle_bvh_slots(self.lods.len());
+        }
         self.instance_source = Some(std::sync::Arc::new(MeshInstanceSource {
             handle,
             lods: self.lods.clone(),
+            triangle_bvhs: self.triangle_bvhs.clone(),
             edge_verts: self.edge_verts.clone(),
             edge_verts_low: self.edge_verts_low.clone(),
             curved_gens: self.curved_gens.clone(),
+            display_lods: self.display_lods.clone(),
         }));
         self.instance_transform = None;
         self.instance_handle = None;
@@ -335,6 +413,16 @@ impl MeshLodSet {
         self.instance_source
             .as_ref()
             .map_or(self.lods.as_slice(), |source| source.lods.as_slice())
+    }
+
+    pub fn geometry_triangle_bvh(&self, lod_index: usize) -> Option<&parry3d_f64::partitioning::Bvh> {
+        let (lods, bvhs) = match &self.instance_source {
+            Some(source) => (source.lods.as_slice(), &source.triangle_bvhs),
+            None => (self.lods.as_slice(), &self.triangle_bvhs),
+        };
+        let mesh = lods.get(lod_index)?;
+        let lock = bvhs.get(lod_index)?;
+        Some(lock.get_or_init(|| build_mesh_triangle_bvh(mesh)))
     }
 
     pub fn geometry_edges(&self) -> (&[[f32; 3]], &[[f32; 3]]) {
@@ -561,6 +649,36 @@ pub fn solid_edge_segments(
 }
 
 #[cfg(test)]
+mod triangle_bvh_tests {
+    use super::triangle_bvh_from_leaves;
+    use parry3d_f64::bounding_volume::Aabb;
+    use parry3d_f64::math::Vector;
+
+    fn aabb(x: f64) -> Aabb {
+        Aabb::new(Vector::new(x, 0.0, 0.0), Vector::new(x + 1.0, 1.0, 1.0))
+    }
+
+    fn hits(leaves: Vec<(usize, Aabb)>, query: Aabb) -> Vec<u32> {
+        let bvh = triangle_bvh_from_leaves(leaves);
+        let mut out: Vec<u32> = bvh.intersect_aabb(&query).collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// One or two remaining triangles with ids other than 0 / 0 and 1 used to
+    /// panic inside parry ("key not present").
+    #[test]
+    fn one_or_two_leaves_keep_their_triangle_ids() {
+        let all = Aabb::new(Vector::new(-100.0, -1.0, -1.0), Vector::new(100.0, 2.0, 2.0));
+        assert_eq!(hits(vec![(2, aabb(20.0))], all), vec![2]);
+        assert_eq!(hits(vec![(1, aabb(10.0)), (3, aabb(30.0))], all), vec![1, 3]);
+        assert_eq!(hits(vec![(0, aabb(0.0)), (1, aabb(10.0))], all), vec![0, 1]);
+        let near = Aabb::new(Vector::new(29.5, 0.2, 0.2), Vector::new(30.5, 0.8, 0.8));
+        assert_eq!(hits(vec![(1, aabb(10.0)), (3, aabb(30.0))], near), vec![3]);
+    }
+}
+
+#[cfg(test)]
 mod solid_snap_tests {
     use super::solid_edge_segments;
 
@@ -628,14 +746,14 @@ mod solid_snap_tests {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod lod_tests {
-    use super::{simplified_lods, MeshModel};
+    use super::{simplified_lods, MeshLodSet, MeshModel};
 
-    fn mesh_of(body: &kernel::brep::Body) -> MeshModel {
-        let tessellation = kernel::brep::mesh::tessellate(
+    fn mesh_of(body: &ocs_solid::model::Brep) -> MeshModel {
+        let mesh = crate::scene::model::solid_model::tessellate(
             body,
-            kernel::brep::mesh::TessellationTolerance::new(0.05, 1e-3),
-        );
-        let mesh = tessellation.mesh;
+            crate::scene::model::solid_model::DisplayTolerance::new(0.05),
+        )
+        .unwrap();
         MeshModel {
             name: "1".into(),
             verts: mesh
@@ -675,7 +793,7 @@ mod lod_tests {
 
     #[test]
     fn a_sphere_simplifies_to_half_and_quarter_within_a_small_error() {
-        let body = kernel::brep::make::sphere([0.0; 3], 10.0).unwrap();
+        let body = ocs_solid::model::make_sphere([0.0; 3], 10.0).unwrap();
         let mesh = mesh_of(&body);
         let lods = simplified_lods(&mesh);
         assert_eq!(lods.len(), 2);
@@ -694,9 +812,32 @@ mod lod_tests {
         }
     }
 
+    /// A block reference places shared geometry and holds no mesh of its
+    /// own: the levels it draws are the ones of the geometry it places.
+    #[test]
+    fn a_placement_draws_the_levels_of_the_geometry_it_places() {
+        let body = ocs_solid::model::make_sphere([0.0; 3], 10.0).unwrap();
+        let mut solid = MeshLodSet::from_single(mesh_of(&body));
+        solid.build_display_lods();
+        solid.prepare_instance_source(document::Handle::new(7));
+        let mut placed = solid.clone();
+        placed.lods.clear();
+        placed.display_lods = Default::default();
+        placed.instance_transform = Some(document::types::Transform::identity());
+        for level in [1, 2] {
+            let own = solid.display_lod(level).expect("the solid has the level");
+            let drawn = placed
+                .display_lod(level)
+                .unwrap_or_else(|| panic!("the placement has no level {level}"));
+            assert_eq!(drawn.indices, own.indices, "level {level}");
+        }
+        assert!(placed.display_lod(0).is_none());
+        assert!(placed.display_lod(3).is_none());
+    }
+
     #[test]
     fn a_torus_keeps_each_colour_group_and_its_attributes_aligned() {
-        let body = kernel::brep::make::torus([0.0; 3], 20.0, 5.0).unwrap();
+        let body = ocs_solid::model::make_torus([0.0; 3], 20.0, 5.0).unwrap();
         let mut mesh = mesh_of(&body);
         // Colour by side of the YZ plane: two groups sharing a boundary.
         let red = Some([1.0, 0.0, 0.0, 1.0]);

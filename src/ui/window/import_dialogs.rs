@@ -5,7 +5,7 @@
 //! mesh with several materials becomes).
 
 use iced::widget::{
-    button, column, container, image, pick_list, row, scrollable, text, text_input, Space,
+    Space, button, column, container, image, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Background, Border, Element, Fill, Length, Theme};
 
@@ -13,11 +13,23 @@ use crate::app::Message;
 use crate::t;
 use crate::ui::style::common::muted_style;
 use crate::ui::style::form::{button_style, dialog_button, dialog_button_styled_opt, field_style};
-use crate::ui::window::pdf_dialogs::{card, well_style, PageThumb};
+use crate::ui::window::pdf_dialogs::{PageThumb, card, well_style};
+
+/// Which read of an import window (3D Studio Import, DGN Import, Import
+/// PDF) a result belongs to: its number, and whether its window was open
+/// when it started (Change… or Browse). The window takes only the result of
+/// its newest read, and a read started from the window only while the
+/// window is still open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadTicket {
+    pub id: u64,
+    pub from_window: bool,
+}
 
 /// One edit in the Import File or DGN Import window.
 #[derive(Debug, Clone)]
 pub enum ImportDialogMsg {
+    IfcPlan(super::ifc_plan::IfcPlanMsg),
     // Import File
     Path(String),
     Browse,
@@ -62,9 +74,10 @@ pub enum ImportDialogMsg {
     TdsMatRemember(bool),
     TdsMatApply,
     /// A 3D Studio file read off the UI thread for the 3D Studio Import
-    /// window: the file, and its model (none when it is no 3D Studio
-    /// file).
+    /// window: the read's ticket, the file, and its model (none when it is
+    /// no 3D Studio file).
     TdsRead(
+        ReadTicket,
         String,
         Option<std::sync::Arc<crate::io::tds_import::TdsScene>>,
     ),
@@ -78,7 +91,90 @@ pub enum ImportDialogMsg {
         std::sync::Arc<crate::io::tds_import::TdsScene>,
         Box<crate::io::tds_import::TdsImport>,
     ),
+    /// A file read off the UI thread for the DGN Import window: the read's
+    /// ticket, the file, what was read (none when it is no DGN model), and
+    /// where the read started (which says where an error goes).
+    DgnRead(
+        ReadTicket,
+        String,
+        Option<std::sync::Arc<DgnWindowRead>>,
+        DgnReadFrom,
+    ),
+    /// IMPORT with FILEDIA off: whether the file is a DGN model, checked off
+    /// the UI thread; the error to show when it is not.
+    DgnChecked(String, bool, String),
+    /// The file named at the -DGNIMPORT prompt, read off the UI thread: the
+    /// tab of the command, the file, and its models or the error.
+    DgnPromptRead(u64, String, Result<Vec<String>, String>),
+    /// A model read off the UI thread again after the window chose a model
+    /// or a code page: the file, the model, the code page and the model
+    /// (none when it cannot be read).
+    DgnDecoded(
+        String,
+        String,
+        Option<u16>,
+        Option<std::sync::Arc<crate::scene::model::underlay_vector::DgnImport>>,
+    ),
+    /// The automation `dgn_import` operation's read off the UI thread: the
+    /// tab it was started for, that document's generation, and the request
+    /// with its prepared import, or why it failed.
+    DgnOpPrepared(
+        u64,
+        u64,
+        Box<
+            Result<
+                (
+                    crate::modules::insert::dgn_import::DgnImportRequest,
+                    crate::modules::insert::dgn_import::PreparedImport,
+                ),
+                crate::modules::insert::dgn_import::DgnImportError,
+            >,
+        >,
+    ),
+    /// A DGN import read and converted off the UI thread: the tab it was
+    /// started for, that document's generation, the import's choices, and
+    /// what was read.
+    DgnPrepared(
+        u64,
+        u64,
+        Box<crate::modules::insert::dgn_import::DgnImportRequest>,
+        Box<
+            Result<
+                crate::modules::insert::dgn_import::PreparedImport,
+                crate::modules::insert::dgn_import::DgnImportError,
+            >,
+        >,
+    ),
     Help(&'static str),
+}
+
+/// Where a read for the DGN Import window started, and thus where its
+/// error goes when the file is no DGN model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DgnReadFrom {
+    /// DGNIMPORT or "Change…": the command line says the file is invalid.
+    DgnImport,
+    /// IMPORT on the command line or from a script: this error on the
+    /// command line.
+    Import(String),
+    /// OK in the Import File window: this error in that window.
+    ImportFileWindow(String),
+}
+
+/// What the DGN Import window shows of a file, read off the UI thread:
+/// the design models, the first model, and a thumbnail of each model.
+pub struct DgnWindowRead {
+    pub models: Vec<String>,
+    pub import: crate::scene::model::underlay_vector::DgnImport,
+    pub thumbs: Vec<PageThumb>,
+}
+
+impl std::fmt::Debug for DgnWindowRead {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DgnWindowRead")
+            .field("models", &self.models)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The colour of a format that is read in part or only written.
@@ -123,7 +219,7 @@ const fn format(
 }
 
 /// The reference's Import File types, in its order of groups.
-pub const FORMATS: [ImportFormat; 22] = [
+pub const FORMATS: [ImportFormat; 23] = [
     format("PDF Files", "*.pdf", &["pdf"], 0, Support::Yes),
     format("MicroStation DGN", "*.dgn", &["dgn"], 0, Support::Yes),
     format("All DGN Files", "*.*", &["*"], 0, Support::Yes),
@@ -175,6 +271,7 @@ pub const FORMATS: [ImportFormat; 22] = [
         1,
         Support::Yes,
     ),
+    format("IFC (*.ifc)", "*.ifc", &["ifc"], 1, Support::Yes),
     format("All Files", "*.*", &["*"], 2, Support::ByExtension),
 ];
 
@@ -253,6 +350,8 @@ pub struct TdsMaterialState {
 /// The windows' working copies and the files imported this session.
 #[derive(Default)]
 pub struct ImportDialogs {
+    pub(crate) ifc_plan: Option<super::ifc_plan::IfcPlanDialog>,
+    pub(crate) previous_ifc_plan: Option<super::ifc_plan::PreviousIfcPlan>,
     pub file: Option<ImportFileState>,
     pub dgn: Option<DgnImportState>,
     pub tds: Option<TdsImportState>,
@@ -397,21 +496,23 @@ pub fn view_import_file<'a>(
             msg(ImportDialogMsg::Recent(n)),
         ));
     }
-    let mut file = column![row![
-        text_input("", &state.path)
-            .on_input(|s| msg(ImportDialogMsg::Path(s)))
-            .on_submit(msg(ImportDialogMsg::ImportOk))
-            .size(12)
-            .padding([6, 8])
-            .width(Fill)
-            .style(field_style),
-        button(text(t!("Browse...")).size(11))
-            .on_press(msg(ImportDialogMsg::Browse))
-            .style(button_style(false))
-            .padding([6, 14]),
+    let mut file = column![
+        row![
+            text_input("", &state.path)
+                .on_input(|s| msg(ImportDialogMsg::Path(s)))
+                .on_submit(msg(ImportDialogMsg::ImportOk))
+                .size(12)
+                .padding([6, 8])
+                .width(Fill)
+                .style(field_style),
+            button(text(t!("Browse...")).size(11))
+                .on_press(msg(ImportDialogMsg::Browse))
+                .style(button_style(false))
+                .padding([6, 14]),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
     ]
-    .spacing(8)
-    .align_y(iced::Center)]
     .spacing(8);
     if !recent.is_empty() {
         file = file.push(chips);
@@ -824,13 +925,15 @@ pub fn view_tds_material<'a>(
         },
         ..Default::default()
     });
-    let mut chips = row![text(crate::tr!(
-        "import-3ds",
-        "materials",
-        n = (materials.len() as i64)
-    ))
-    .size(11)
-    .style(muted_style)]
+    let mut chips = row![
+        text(crate::tr!(
+            "import-3ds",
+            "materials",
+            n = (materials.len() as i64)
+        ))
+        .size(11)
+        .style(muted_style)
+    ]
     .spacing(6)
     .align_y(iced::Center);
     for (material, color) in materials {
@@ -1198,17 +1301,19 @@ pub fn view_dgn_import<'a>(
     let code_page_card: Element<'_, Message> = if state.version == "V7" {
         card(
             t!("V7 text code page").into_owned(),
-            row![pick_list(
-                Some(crate::modules::insert::dgn_import::code_page_label(
-                    state.code_page
-                )),
-                crate::modules::insert::dgn_import::code_page_choices(),
-                |label: &String| label.clone(),
-            )
-            .on_select(|label| msg(ImportDialogMsg::DgnCodePage(label)))
-            .text_size(11)
-            .padding([4, 8])
-            .width(Fill),]
+            row![
+                pick_list(
+                    Some(crate::modules::insert::dgn_import::code_page_label(
+                        state.code_page
+                    )),
+                    crate::modules::insert::dgn_import::code_page_choices(),
+                    |label: &String| label.clone(),
+                )
+                .on_select(|label| msg(ImportDialogMsg::DgnCodePage(label)))
+                .text_size(11)
+                .padding([4, 8])
+                .width(Fill),
+            ]
             .spacing(8),
         )
         .into()
@@ -1362,7 +1467,7 @@ pub fn view_dgn_import<'a>(
 #[cfg(test)]
 mod dgn_dialog_view_tests {
     use super::*;
-    use iced::advanced::widget::{self, Operation};
+    use iced::advanced::widget;
 
     /// A generated DGN Import dialog must keep its Ok/Cancel bar visible at
     /// the dialog's capped height and at clamped window heights: the body

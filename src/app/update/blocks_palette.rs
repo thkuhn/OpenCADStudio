@@ -93,7 +93,10 @@ impl OpenCADStudio {
     pub(super) fn on_block_palette(&mut self, m: BlockPaletteMsg) -> Task<Message> {
         match m {
             BlockPaletteMsg::Search(s) => self.block_palette.search = s,
-            BlockPaletteMsg::Tab(tab) => self.show_block_palette_tab(tab),
+            BlockPaletteMsg::Tab(tab) => {
+                self.show_block_palette_tab(tab);
+                self.persist_settings_if_changed();
+            }
             BlockPaletteMsg::View(v) => {
                 self.block_palette.view = v;
                 self.persist_settings_if_changed();
@@ -170,7 +173,27 @@ impl OpenCADStudio {
             }
             // Browsers expose no folder picker.
             #[cfg(target_arch = "wasm32")]
-            BlockPaletteMsg::LibraryBrowse => {}
+            BlockPaletteMsg::LibraryBrowse | BlockPaletteMsg::LibraryBrowseDrawing => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            BlockPaletteMsg::LibraryBrowseDrawing => {
+                return Task::perform(
+                    async {
+                        match rfd::AsyncFileDialog::new()
+                            .set_title(crate::t!("Select a Drawing to List Its Blocks").as_ref())
+                            .add_filter(
+                                crate::t!("DWG/DXF Files").as_ref(),
+                                &["dwg", "dxf", "DWG", "DXF"],
+                            )
+                            .pick_file()
+                            .await
+                        {
+                            Some(h) => Ok(crate::sys::handle_path(&h)),
+                            None => Err("Cancelled".to_string()),
+                        }
+                    },
+                    |r| Message::BlockPalette(BlockPaletteMsg::LibraryPicked(r)),
+                );
+            }
             #[cfg(not(target_arch = "wasm32"))]
             BlockPaletteMsg::LibraryBrowse => {
                 return Task::perform(
@@ -198,6 +221,7 @@ impl OpenCADStudio {
                 {
                     let parent = parent.to_path_buf();
                     self.list_block_library(parent);
+                    self.persist_settings_if_changed();
                 }
             }
             BlockPaletteMsg::Press(item) => self.block_palette.pressed = Some(item),
@@ -206,6 +230,7 @@ impl OpenCADStudio {
                     return match item {
                         Item::Folder(dir) => {
                             self.list_block_library(dir);
+                            self.persist_settings_if_changed();
                             Task::none()
                         }
                         item => self.palette_insert(item, None),
@@ -237,6 +262,7 @@ impl OpenCADStudio {
             let start = Some(self.block_navigate.trim())
                 .filter(|p| !p.is_empty() && *p != "." && Path::new(p).is_dir())
                 .map(PathBuf::from)
+                .or_else(|| self.block_palette.library_resume.take())
                 .or_else(|| self.block_palette.libraries.first().map(PathBuf::from));
             if let Some(dir) = start {
                 self.list_block_library(dir);
@@ -261,8 +287,39 @@ impl OpenCADStudio {
         self.persist_settings_if_changed();
     }
 
-    /// Show `dir`: its sub-folders, then its drawings, each by name.
+    /// Show `dir`: its sub-folders, then its drawings, each by name. A
+    /// drawing shows its blocks.
     fn list_block_library(&mut self, dir: PathBuf) {
+        if is_drawing(&dir) && dir.is_file() {
+            // ponytail: read on the UI thread, as inserting a block from
+            // another drawing is; move to a worker if big libraries stall.
+            let doc = match crate::io::load_file(&dir) {
+                Ok(doc) => doc,
+                Err(e) => {
+                    self.command_line.push_error(&e.to_string());
+                    return;
+                }
+            };
+            use document::TableEntry;
+            let mut names: Vec<String> = doc
+                .block_records
+                .iter()
+                .filter(|br| !br.is_standard() && !br.is_layout() && !br.is_anonymous())
+                .map(|br| br.name.clone())
+                .collect();
+            names.sort_by_key(|name| name.to_lowercase());
+            self.block_palette.library_entries = names
+                .into_iter()
+                .map(|name| LibraryEntry {
+                    path: dir.clone(),
+                    folder: false,
+                    thumb: None,
+                    block: Some(name),
+                })
+                .collect();
+            self.block_palette.library_dir = Some(dir);
+            return;
+        }
         let mut entries: Vec<LibraryEntry> = std::fs::read_dir(&dir)
             .into_iter()
             .flatten()
@@ -278,6 +335,7 @@ impl OpenCADStudio {
                         path,
                         folder: true,
                         thumb: None,
+                        block: None,
                     })
                 } else if is_drawing(&path) {
                     // The thumbnail is read in the background.
@@ -285,6 +343,7 @@ impl OpenCADStudio {
                         path,
                         folder: false,
                         thumb: None,
+                        block: None,
                     })
                 } else {
                     None
@@ -558,6 +617,18 @@ impl OpenCADStudio {
         };
         match action {
             MenuAction::Insert => return self.palette_insert(item, None),
+            // Opened as a drawing dropped on the window opens: a tab already
+            // showing it comes to the front.
+            MenuAction::OpenDrawing => {
+                if let Some(path) = item.drawing() {
+                    return self.update(Message::FileDropped(path));
+                }
+            }
+            MenuAction::ShowBlocks => {
+                if let Item::File(path) = item {
+                    self.list_block_library(path);
+                }
+            }
             MenuAction::Redefine => {
                 let result = match &item {
                     Item::Ref(r) if r.drawing => {
@@ -1064,7 +1135,7 @@ pub(crate) fn changed_block_names(
 
 /// Read the thumbnails of `paths` off the UI thread, a few at a time so they
 /// show as they come (the web build has no threads and reads them at once).
-fn read_thumbnails(
+pub(super) fn read_thumbnails(
     paths: Vec<PathBuf>,
 ) -> impl iced::futures::Stream<Item = Vec<(PathBuf, Option<iced::widget::image::Handle>)>> {
     const BATCH: usize = 8;

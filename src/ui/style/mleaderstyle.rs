@@ -11,7 +11,7 @@ use crate::app::Message;
 use crate::tr;
 use crate::ui::style::common::muted_style;
 use crate::ui::style::form::{button_style, dialog_button, field_style};
-use crate::ui::window::pdf_dialogs::{card, card_style};
+use crate::ui::window::pdf_dialogs::card;
 use document::objects::{
     BlockContentConnectionType, LeaderContentType, MultiLeaderPathType, MultiLeaderStyle,
     TextAttachmentDirectionType, TextAttachmentType,
@@ -731,6 +731,7 @@ fn editor_window<'a>(v: &View<'a>, sizing: crate::ui::modal::ModalSizing) -> Ele
         context_menu: None,
         list: Some(style_list_pane(v)),
         extra_actions: Vec::new(),
+        list_title: None,
         editor,
     })
 }

@@ -7,11 +7,14 @@ use crate::entities::common::{
 };
 use crate::entities::traits::{Grippable, PropertyEditable, Transformable};
 use crate::entities::transform::EntityTransform;
-use crate::scene::model::object::{GripApply, GripDef, PropSection};
+use crate::entities::object::{GripApply, GripDef, PropSection};
 use crate::t;
 use document::entities::{Body, Region, Solid3D, Surface};
 use document::xdata::{ExtendedDataRecord, XDataValue};
-use kernel::space::polygon;
+use ocs_geom::space::polygon;
+use document::SabReader;
+use document::SatDocument;
+use ocs_solid::model::Brep;
 
 /// Shared transform for the ACIS volume entities. Translate / rotate / scale
 /// delegate to document (which composes the move into the solid's ACIS
@@ -22,11 +25,11 @@ macro_rules! impl_acis_transformable {
     ($ty:ty) => {
         impl Transformable for $ty {
             fn apply_transform(&mut self, t: &EntityTransform) {
-                crate::scene::view::transform::apply_standard_entity_transform(
+                crate::entities::transform::apply_standard_entity_transform(
                     self,
                     t,
                     |e, p1, p2| {
-                        let m = crate::scene::view::transform::reflection_about_xy_line(p1, p2);
+                        let m = crate::entities::transform::reflection_about_xy_line(p1, p2);
                         document::Entity::apply_transform(e, &m);
                     },
                 );
@@ -282,17 +285,73 @@ fn position_section(prefix: &str, p: &document::types::Vector3) -> PropSection {
     }
 }
 
-/// Measure decoded planar curves in a unit frame, retaining legacy wire-only input.
-fn region_area_perimeter(region: &Region) -> (f64, f64) {
-    let exact = (|| {
-        let (plane, loops, true) = crate::scene::model::presspull_model::profile_geometry(
+/// MASSPROP for a region: area, perimeter and the centroid's X and Y.
+pub(crate) fn region_mass_props(region: &Region) -> crate::entities::traits::MassProps {
+    let (area, perimeter) = region_area_perimeter(region);
+    // The centroid of the decoded loops, sampled finely in the region's own
+    // plane (Green's theorem over each sampled chain); the loops close, so
+    // the chains' moments sum to the region's.
+    let centroid = (|| {
+        let (plane, loops, true) = crate::entities::profile::profile_geometry(
             &EntityType::Region(region.clone()),
         )?
         else {
             return None;
         };
-        let unit = kernel::space::Plane::orthonormal(plane.origin, plane.x_axis, plane.normal()?)?;
-        let transform = kernel::geom2d::Transform {
+        let unit = ocs_geom::space::Plane::orthonormal(plane.origin, plane.x_axis, plane.normal()?)?;
+        let transform = ocs_geom::geom2d::Transform {
+            origin: unit.project(plane.origin)?.into(),
+            x_axis: unit.project_vector(plane.x_axis)?.into(),
+            y_axis: unit.project_vector(plane.y_axis)?.into(),
+        };
+        let (mut twice_area, mut mx, mut my) = (0.0, 0.0, 0.0);
+        for curve in loops.iter().flatten() {
+            let points = curve.transformed(&transform)?.tessellate(64.0);
+            for pair in points.windows(2) {
+                let ([x0, y0], [x1, y1]) = (pair[0], pair[1]);
+                let cross = x0 * y1 - x1 * y0;
+                twice_area += cross;
+                mx += (x0 + x1) * cross;
+                my += (y0 + y1) * cross;
+            }
+        }
+        if twice_area.abs() < 1e-12 {
+            return None;
+        }
+        let uv = [mx / (3.0 * twice_area), my / (3.0 * twice_area)];
+        let point = unit.point_at(uv);
+        point.iter().all(|v| v.is_finite()).then_some(point)
+    })()
+    // ponytail: wire-only regions report their wires' mean point.
+    .or_else(|| {
+        let points: Vec<_> = region.wires.iter().flat_map(|wire| &wire.points).collect();
+        let n = points.len().max(1) as f64;
+        Some([
+            points.iter().map(|p| p.x).sum::<f64>() / n,
+            points.iter().map(|p| p.y).sum::<f64>() / n,
+            0.0,
+        ])
+    })
+    .unwrap_or_default();
+    crate::entities::traits::MassProps {
+        area,
+        perimeter,
+        cx: centroid[0],
+        cy: centroid[1],
+    }
+}
+
+/// Measure decoded planar curves in a unit frame, retaining legacy wire-only input.
+fn region_area_perimeter(region: &Region) -> (f64, f64) {
+    let exact = (|| {
+        let (plane, loops, true) = crate::entities::profile::profile_geometry(
+            &EntityType::Region(region.clone()),
+        )?
+        else {
+            return None;
+        };
+        let unit = ocs_geom::space::Plane::orthonormal(plane.origin, plane.x_axis, plane.normal()?)?;
+        let transform = ocs_geom::geom2d::Transform {
             origin: unit.project(plane.origin)?.into(),
             x_axis: unit.project_vector(plane.x_axis)?.into(),
             y_axis: unit.project_vector(plane.y_axis)?.into(),
@@ -922,8 +981,6 @@ impl PropertyEditable for Surface {
 //
 // These entity types share ACIS data and a point of reference.
 
-use crate::scene::convert::solid3d_tess;
-use crate::scene::model::mesh_model::MeshLodSet;
 use document::{types::Vector3, EntityType};
 
 const DISPLAY_DEFLECTION_COEFFICIENT: f64 = 2.5e-4;
@@ -962,44 +1019,42 @@ pub fn point_of_reference(e: &EntityType) -> Option<&Vector3> {
     }
 }
 
-/// Build material-aware shaded geometry for every standard 3-D solid/surface
-/// and mesh family, returning `None` when decoded geometry is unusable.
-pub fn tessellate_volume(
-    e: &EntityType,
-    color: [f32; 4],
-    facet_res: f64,
-    chordal_deflection: Option<f64>,
-    isolines: usize,
-) -> Option<MeshLodSet> {
-    match e {
-        EntityType::Solid3D(s) => {
-            solid3d_tess::tessellate_solid3d(s, color, facet_res, chordal_deflection, isolines)
-        }
-        EntityType::Region(r) => {
-            solid3d_tess::tessellate_region(r, color, facet_res, chordal_deflection, isolines)
-        }
-        EntityType::Body(b) => {
-            solid3d_tess::tessellate_body(b, color, facet_res, chordal_deflection, isolines)
-        }
-        EntityType::Surface(s) => solid3d_tess::tessellate_surface(
-            s,
-            color,
-            facet_res,
-            chordal_deflection,
-            surface_isoline_counts(s),
-            surface_property_state(s).isolines,
-        ),
-        EntityType::Mesh(_) | EntityType::PolygonMesh(_) | EntityType::PolyfaceMesh(_) => {
-            crate::entities::mesh::tessellate_shaded_mesh(e, color)
-        }
-        _ => None,
+pub(crate) fn parse_acis(
+    sat_fn: impl FnOnce() -> Option<SatDocument>,
+    is_binary: bool,
+    sab_data: &[u8],
+) -> Option<SatDocument> {
+    sat_fn().or_else(|| {
+        (is_binary && !sab_data.is_empty())
+            .then(|| SabReader::read(sab_data).ok())
+            .flatten()
+    })
+}
+
+/// A REGION's ACIS data as a Solidcore record.
+pub fn region_record(region: &Region) -> Option<Brep> {
+    acis_record(&region.acis_data)
+}
+
+/// An object's ACIS data as a document, from its text or its binary form.
+pub(crate) fn acis_document(acis: &document::entities::AcisData) -> Option<SatDocument> {
+    parse_acis(|| acis.parse(), acis.is_binary, &acis.sab_data)
+}
+
+/// ACIS data holding one body, read whole, as a Solidcore record (placed by its transform).
+pub(crate) fn acis_record(acis: &document::entities::AcisData) -> Option<Brep> {
+    let sat = acis_document(acis)?;
+    let (mut bodies, loss) = ocs_solid::lift(&sat);
+    if !loss.is_empty() || bodies.len() != 1 {
+        return None;
     }
+    bodies.pop().map(|body| body.brep)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kernel::geom2d::{Curve, Line};
+    use ocs_geom::geom2d::{Curve, Line};
 
     fn ring(points: &[[f64; 2]]) -> Vec<Curve> {
         points

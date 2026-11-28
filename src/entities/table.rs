@@ -9,11 +9,12 @@ use crate::entities::text_support::{
 };
 use crate::entities::traits::{Grippable, PropertyEditable, RenderConvertible, Transformable};
 use crate::entities::transform::EntityTransform;
-use crate::scene::convert::acad_to_render::{RenderEntity, RenderObject};
-use crate::scene::model::object::{GripApply, GripDef, PropSection, PropValue, Property};
-use crate::scene::model::wire_model::SnapHint;
-use crate::scene::view::transform;
+use crate::display::render_entity::{RenderEntity, RenderObject};
+use crate::entities::object::{GripApply, GripDef, PropSection, PropValue, Property};
+use crate::display::wire_model::SnapHint;
+use crate::entities::transform;
 use crate::t;
+use glam::DVec3;
 
 /// Largest cell grid (rows × columns) the property editor may grow a
 /// table to. Row/column counts are iteration counts for
@@ -1638,10 +1639,10 @@ pub(crate) fn block_cell_inserts(
                 let local_anchor = if has_block_bounds {
                     (block_min + block_max) * 0.5
                 } else {
-                    crate::scene::render_graph::block_base_point(document, &record.name)
+                    crate::entities::block_ref::block_base_point(document, &record.name)
                 };
                 let transformed_anchor =
-                    crate::scene::render_graph::insert_transform(document, &insert)
+                    crate::entities::block_ref::insert_transform(document, &insert)
                         .apply(local_anchor);
                 insert.insert_point = insert.insert_point
                     + Vector3::new(
@@ -1671,7 +1672,7 @@ pub(crate) fn block_cell_inserts(
                         AttributeEntity::from_definition(definition, Some(attribute.value.clone()));
                     document::Entity::apply_transform(
                         &mut entity,
-                        &crate::scene::render_graph::insert_transform(document, &insert),
+                        &crate::entities::block_ref::insert_transform(document, &insert),
                     );
                     entity.common.handle = table.common.handle;
                     insert.attributes.push(entity);
@@ -2057,9 +2058,9 @@ pub fn tessellate_table(
     // annotative table renders at the current annotation scale. 1.0 for a
     // non-annotative table (its geometry is already at model size).
     anno_scale: f32,
-) -> Vec<crate::scene::model::wire_model::WireModel> {
-    use crate::scene::convert::tess_util::aci_to_rgba;
-    use crate::scene::model::wire_model::WireModel;
+) -> Vec<crate::display::wire_model::WireModel> {
+    use crate::display::tess_util::aci_to_rgba;
+    use crate::display::wire_model::WireModel;
     use document::types::Color;
     use rustc_hash::FxHashMap as HashMap;
 
@@ -2143,8 +2144,8 @@ pub fn tessellate_table(
     let mut field_fills: Vec<[f32; 3]> = Vec::new();
     // SDF cell text: glyph quads (per-vertex coloured) collected across all
     // cells; emitted as one text-carrying wire at the end.
-    let mut text_verts: Vec<crate::scene::pipeline::text_gpu::TextVertex> = Vec::new();
-    let mut searchable: Vec<crate::scene::model::wire_model::SearchableTextRun> = Vec::new();
+    let mut text_verts: Vec<crate::display::text_vertex::TextVertex> = Vec::new();
+    let mut searchable: Vec<crate::display::wire_model::SearchableTextRun> = Vec::new();
     #[allow(clippy::type_complexity)]
     let mut borders: HashMap<([u8; 4], u32, u64), ([f32; 4], f32, Vec<[f32; 3]>)> =
         HashMap::default();
@@ -2759,12 +2760,12 @@ pub fn tessellate_table(
                     } else {
                         entity_color
                     };
-                    if let Ok(mut atlas) = crate::scene::text::sdf_atlas::text_atlas().lock() {
+                    if let Ok(mut atlas) = crate::text::sdf_atlas::text_atlas().lock() {
                         for stroke in &layout.strokes {
                             let Some(run) = &stroke.run else {
                                 continue;
                             };
-                            if crate::scene::text::web_font::requires_shaping(&run.text) {
+                            if crate::text::web_font::requires_shaping(&run.text) {
                                 if !stroke.fill_tris.is_empty() {
                                     let entry = fills
                                         .entry(key4(tcol))
@@ -2800,7 +2801,7 @@ pub fn tessellate_table(
                                 continue;
                             }
                             let (quads, pen_adv) =
-                                crate::scene::text::glyph_quads::layout_glyph_quads(
+                                crate::text::glyph_quads::layout_glyph_quads(
                                     &mut atlas,
                                     run.height,
                                     run.rotation,
@@ -2811,7 +2812,7 @@ pub fn tessellate_table(
                                     run.bold,
                                     &run.text,
                                 );
-                            crate::scene::pipeline::text_gpu::push_glyph_vertices(
+                            crate::display::text_vertex::push_glyph_vertices(
                                 &mut text_verts,
                                 &quads,
                                 [stroke.origin[0], stroke.origin[1], to.z as f64],
@@ -2820,7 +2821,7 @@ pub fn tessellate_table(
                                 0.0,
                             );
                             {
-                                use crate::scene::model::wire_model::{
+                                use crate::display::wire_model::{
                                     clean_searchable_text, SearchableTextRun,
                                 };
                                 let visible = clean_searchable_text(&run.text);
@@ -2869,25 +2870,26 @@ pub fn tessellate_table(
                 aci: 0,
                 aabb: WireModel::UNBOUNDED_AABB,
                 plinegen: true,
-                geom: std::sync::Arc::new(crate::scene::WireGeom {
+                geom: std::sync::Arc::new(crate::display::wire_model::WireGeom {
                     taper_widths: Vec::new(),
                     pattern_stations: Vec::new(),
-                    pick_tris: Vec::new(),
-                    pick_tris_low: Vec::new(),
                     text_verts: Vec::new(),
                     points,
-                    points_low: Vec::new(),
+                    points_low: Default::default(),
                     snap_pts: vec![],
                     tangent_geoms: vec![],
                     key_vertices: vec![],
-                    fill_tris,
                     // fill_tris_low intentionally empty: this fill renders on the
                     // top-level path, where consumers (face3d_gpu, xclip) treat a
                     // short low half as all-zero, so it draws at f32 precision
                     // (sub-metre error at UTM scale) — not a crash. Follow-up:
                     // double-single-split via points_to_ds to match emit_wire.
-                    fill_tris_low: Vec::new(),
-                    ..crate::scene::WireGeom::default()
+                    surfaces: crate::display::wire_model::WireSurfaces {
+                        fill_tris,
+                        ..Default::default()
+                    }
+                    .into_optional(),
+                    ..crate::display::wire_model::WireGeom::default()
                 }),
                 ..Default::default()
             }
@@ -2909,7 +2911,7 @@ pub fn tessellate_table(
         if !pts.is_empty() {
             let mut wire = mk(color, pts, vec![], lw);
             if let Some(line_type) = line_types.iter().find(|lt| lt.handle.value() == linetype) {
-                let (length, pattern) = crate::scene::view::render::resolve_pattern(
+                let (length, pattern) = crate::display::linetype_style::resolve_pattern(
                     line_types,
                     &line_type.name,
                     document.header.linetype_scale as f32,
@@ -2980,8 +2982,8 @@ impl Grippable for Table {
     }
 
     /// The hover label says what the grip changes, in a few words.
-    fn grip_menu(&self, grip_id: usize) -> Vec<crate::scene::model::object::GripMenuItem> {
-        use crate::scene::model::object::{GripMenuAction, GripMenuItem};
+    fn grip_menu(&self, grip_id: usize) -> Vec<crate::entities::object::GripMenuItem> {
+        use crate::entities::object::{GripMenuAction, GripMenuItem};
         let label = match grip_id {
             0 => "Move table",
             1 => "Table width",
@@ -3005,17 +3007,8 @@ impl Grippable for Table {
             let Some(range) = prop_cell_range() else {
                 return;
             };
-            let point = match apply {
-                GripApply::Absolute(point) => point,
-                GripApply::Translate(delta) => {
-                    let Some(grip) = cell_range_grips(self, range)
-                        .into_iter()
-                        .find(|grip| grip.id == grip_id)
-                    else {
-                        return;
-                    };
-                    grip.world + delta
-                }
+            let Some(point) = cell_grip_point(self, range, grip_id, apply) else {
+                return;
             };
             apply_cell_grip(self, range, grip_id, point);
             // The saved picture is drawn again from the cells.
@@ -5065,6 +5058,137 @@ pub fn table_indicator(
     Some(indicator)
 }
 
+/// The data types a cell can read as, in the window's order.
+pub const FORMAT_KINDS: [&str; 9] = [
+    "Angle",
+    "Currency",
+    "Date",
+    "Decimal Number",
+    "General",
+    "Percentage",
+    "Point",
+    "Text",
+    "Whole Number",
+];
+
+/// The cell (its merged owner) whose inside holds `point`, at least `margin`
+/// away from the cell's edges: a pick near a grid line takes the table, one
+/// inside a cell takes the cell.
+pub(crate) fn table_cell_inside(
+    table: &document::entities::Table,
+    table_style: Option<&document::objects::TableStyle>,
+    point: DVec3,
+    margin: f64,
+) -> Option<(usize, usize)> {
+    let hit = table_cell_at(table, table_style, point)?;
+    let (r0, c0, r1, c1) =
+        widen_to_merged(table, (hit.row, hit.column, hit.row, hit.column));
+    let horizontal = glam::DVec3::new(
+        table.horizontal_direction.x,
+        table.horizontal_direction.y,
+        table.horizontal_direction.z,
+    )
+    .normalize_or(glam::DVec3::X);
+    let normal = glam::DVec3::new(table.normal.x, table.normal.y, table.normal.z)
+        .normalize_or(glam::DVec3::Z);
+    let mut down = horizontal.cross(normal).normalize_or(glam::DVec3::NEG_Y);
+    if resolved_flow_up(table, table_style) {
+        down = -down;
+    }
+    let origin = glam::DVec3::new(
+        table.insertion_point.x,
+        table.insertion_point.y,
+        table.insertion_point.z,
+    );
+    let x = (point - origin).dot(horizontal);
+    let y = (point - origin).dot(down);
+    let left: f64 = table.columns[..c0].iter().map(|c| c.width).sum();
+    let right: f64 = left + table.columns[c0..=c1].iter().map(|c| c.width).sum::<f64>();
+    let top: f64 = table.rows[..r0].iter().map(|r| r.height).sum();
+    let bottom: f64 = top + table.rows[r0..=r1].iter().map(|r| r.height).sum::<f64>();
+    (x > left + margin && x < right - margin && y > top + margin && y < bottom - margin)
+        .then_some((r0, c0))
+}
+
+/// Resolve the table cell under `click_world`. Shared by the double-click
+/// shortcut and the TABLEDIT command so both agree on grid coordinates,
+/// flow direction and locked-cell detection. `table_style` is the style
+/// object the table references, when the caller has the document at hand;
+/// the table's embedded base style covers the common fallbacks.
+pub(crate) fn table_cell_at(
+    table: &document::entities::Table,
+    table_style: Option<&document::objects::TableStyle>,
+    click_world: DVec3,
+) -> Option<TableCellHit> {
+    let horizontal = glam::DVec3::new(
+        table.horizontal_direction.x,
+        table.horizontal_direction.y,
+        table.horizontal_direction.z,
+    )
+    .normalize_or(glam::DVec3::X);
+    let normal = glam::DVec3::new(table.normal.x, table.normal.y, table.normal.z)
+        .normalize_or(glam::DVec3::Z);
+    let mut down = horizontal.cross(normal).normalize_or(glam::DVec3::NEG_Y);
+    if resolved_flow_up(table, table_style) {
+        down = -down;
+    }
+    let origin = glam::DVec3::new(
+        table.insertion_point.x,
+        table.insertion_point.y,
+        table.insertion_point.z,
+    );
+    let relative = click_world - origin;
+    let x = relative.dot(horizontal);
+    let y = relative.dot(down);
+    if x < 0.0 || y < 0.0 {
+        return None;
+    }
+    let column = table
+        .columns
+        .iter()
+        .scan(0.0, |offset, column| {
+            *offset += column.width;
+            Some(*offset)
+        })
+        .position(|end| x <= end)?;
+    let row = table
+        .rows
+        .iter()
+        .scan(0.0, |offset, row| {
+            *offset += row.height;
+            Some(*offset)
+        })
+        .position(|end| y <= end)?;
+    // A merged cell is one cell: a pick anywhere inside its span edits the
+    // owner, never a hidden covered cell underneath it (the in-place editor
+    // already widens, and a scripted TABLEDIT must reach the same cell).
+    let (row, column, _, _) =
+        widen_to_merged(table, (row, column, row, column));
+    Some(TableCellHit {
+        row,
+        column,
+        locked: cell_locked(table, row, column),
+    })
+}
+
+/// A table cell resolved from a pick: grid coordinates plus whether its
+/// content is locked against editing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TableCellHit {
+    pub row: usize,
+    pub column: usize,
+    pub locked: bool,
+}
+
+/// True when the cell's content may not be edited (locked or read-only).
+pub(crate) fn cell_locked(table: &document::entities::Table, row: usize, column: usize) -> bool {
+    use document::entities::table::CellStateFlags;
+    table.cell(row, column).is_some_and(|cell| {
+        cell.state
+            .intersects(CellStateFlags::CONTENT_LOCKED | CellStateFlags::CONTENT_READ_ONLY)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5274,6 +5398,43 @@ mod tests {
                 .zip(&cells)
                 .all(|(a, b)| (a - b).abs() < 1e-4),
             "picture text {picture:?}, drawn from the cells {cells:?}"
+        );
+    }
+    /// A cell taller text than its row, top-centred, with no margin of its
+    /// own: the cell editor puts its text at the table's margin below the
+    /// cell's top edge, as the table draws it, not half the text height down
+    /// (which is near the middle of the row and runs the caret into the next).
+    #[test]
+    fn the_cell_editor_text_sits_at_the_table_margin_below_the_top_edge() {
+        use document::entities::table::CellStylePropertyFlags as P;
+        use document::types::Vector3;
+        let mut document = document::Document::new();
+        let style = document.allocate_handle();
+        let standard = document::objects::TableStyle::standard();
+        let margin = standard.vertical_margin;
+        document
+            .objects
+            .insert(style, document::objects::ObjectType::TableStyle(standard));
+        let mut table = Table::new(Vector3::ZERO, 1, 1);
+        table.table_style_handle = Some(style);
+        table.columns[0].width = 12.27;
+        table.rows[0].height = 4.10;
+        table.set_cell_text(0, 0, "Text");
+        let cell = table.cell_mut(0, 0).unwrap();
+        let own = cell.style.get_or_insert_with(Default::default);
+        own.text_height = 4.572;
+        own.alignment = 2;
+        own.property_flags.insert(P::TEXT_HEIGHT | P::ALIGNMENT);
+        table.block_record_handle = None;
+        let picture = cell_picture(&document, &table, 0, 0).expect("the cell has a picture");
+        assert!(
+            margin > 1e-6 && margin < 4.572 * 0.5,
+            "a small table margin"
+        );
+        assert!(
+            (picture.text.insertion_point.y.abs() - margin).abs() < 1e-9,
+            "the text starts {} below the top, not {margin}",
+            picture.text.insertion_point.y.abs()
         );
     }
 
@@ -5632,6 +5793,29 @@ mod tests {
     /// have been None) and stay instant; the elapsed guard keeps a
     /// future un-clamped loop from creeping back in.
     #[test]
+    fn a_filled_formula_moves_its_cell_references_with_the_cell() {
+        assert_eq!(
+            shift_formula_references("=SUM(A5:C5)", 1, 0).as_deref(),
+            Some("=SUM(A6:C6)")
+        );
+        assert_eq!(
+            shift_formula_references("=a1*Z2+3.5e2-AVERAGE(B1:B3)", 2, 1).as_deref(),
+            Some("=B3*AA4+3.5e2-AVERAGE(C3:C5)")
+        );
+        assert_eq!(
+            shift_formula_references("=SUM(B2:B4)", -1, -1).as_deref(),
+            Some("=SUM(A1:A3)")
+        );
+        assert_eq!(shift_formula_references("=A1+1", -1, 0), None);
+        assert_eq!(shift_formula_references("=B1+1", 0, -2), None);
+        assert_eq!(column_letters(0), "A");
+        assert_eq!(column_letters(25), "Z");
+        assert_eq!(column_letters(26), "AA");
+        assert_eq!(column_letters(701), "ZZ");
+        assert_eq!(column_letters(702), "AAA");
+    }
+
+    #[test]
     fn formula_range_evaluation_is_bounded_by_the_table() {
         let table = sample_table();
         let start = std::time::Instant::now();
@@ -5852,7 +6036,7 @@ pub fn cell_range_grips(table: &Table, range: (usize, usize, usize, usize)) -> V
     let at = |x: f64, y: f64| origin + horizontal * x + down * y;
     let (xm, ym) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
     let mut fill = square_grip(CELL_GRIP_FILL, at(x1, y1));
-    fill.shape = crate::scene::model::object::GripShape::Diamond;
+    fill.shape = crate::entities::object::GripShape::Diamond;
     vec![
         square_grip(CELL_GRIP_LEFT, at(x0, ym)),
         square_grip(CELL_GRIP_RIGHT, at(x1, ym)),
@@ -5887,9 +6071,205 @@ pub fn apply_cell_grip(
     grip_id: usize,
     point: glam::DVec3,
 ) {
+    apply_cell_grip_with(table, range, grip_id, point, &FillFormulas::new());
+}
+
+/// The point a cell-range grip is dragged to: an absolute point as given, a
+/// move from where the grip sits.
+fn cell_grip_point(
+    table: &Table,
+    range: (usize, usize, usize, usize),
+    grip_id: usize,
+    apply: GripApply,
+) -> Option<glam::DVec3> {
+    match apply {
+        GripApply::Absolute(point) => Some(point),
+        GripApply::Translate(delta) => cell_range_grips(table, range)
+            .into_iter()
+            .find(|grip| grip.id == grip_id)
+            .map(|grip| grip.world + delta),
+    }
+}
+
+/// The formulas of a table's formula-field cells ("=SUM(A5:C5)"), by cell,
+/// as a fill reads them from the cells it copies.
+pub(crate) type FillFormulas = std::collections::HashMap<(usize, usize), String>;
+
+/// A cell a fill copied from a field cell: (source, target).
+pub(crate) type FillPair = ((usize, usize), (usize, usize));
+
+/// The fill diamond dragged on a table in a drawing. Unlike the table on
+/// its own, the drawing knows which cells hold a formula: a formula is
+/// filled with its references moved along with the cell. Returns the cells
+/// filled from a field cell, for `commit_fill_fields`.
+pub(crate) fn apply_fill_grip(
+    document: &mut document::Document,
+    handle: document::Handle,
+    apply: GripApply,
+) -> Option<Vec<FillPair>> {
+    let range = prop_cell_range()?;
+    let document::EntityType::Table(table) = document.get_entity(handle)? else {
+        return None;
+    };
+    let (r0, c0, r1, c1) = widen_to_merged(table, range);
+    let mut formulas = FillFormulas::new();
+    for row in r0..=r1 {
+        for column in c0..=c1 {
+            if let Some(formula) = cell_formula_text(document, table, row, column) {
+                formulas.insert((row, column), formula);
+            }
+        }
+    }
+    let document::EntityType::Table(table) = document.get_entity_mut(handle)? else {
+        return None;
+    };
+    let point = cell_grip_point(table, range, CELL_GRIP_FILL, apply)?;
+    let pairs = apply_cell_grip_with(table, range, CELL_GRIP_FILL, point, &formulas);
+    // The saved picture is drawn again from the cells.
+    table.block_record_handle = None;
+    Some(pairs)
+}
+
+/// Makes the cells a committed fill copied from field cells fields again:
+/// a formula ("=SUM(A6:C6)", already moved) becomes a formula field, as a
+/// typed one does; any other field is copied as it is. Returns whether a
+/// cell changed.
+pub(crate) fn commit_fill_fields(
+    document: &mut document::Document,
+    handle: document::Handle,
+    pairs: &[FillPair],
+) -> bool {
+    use document::objects::ObjectType;
+    let mut changed = false;
+    for &((source_row, source_column), (row, column)) in pairs {
+        let Some(document::EntityType::Table(table)) = document.get_entity(handle) else {
+            return changed;
+        };
+        let typed_formula = table
+            .cell(row, column)
+            .is_some_and(|cell| cell.text_value().trim_start().starts_with('='));
+        if typed_formula {
+            changed |= typed_formula_to_field(document, handle, row, column);
+            continue;
+        }
+        let Some(container) = table
+            .cell(source_row, source_column)
+            .and_then(|cell| cell.contents.first())
+            .and_then(|content| content.field_handle)
+        else {
+            continue;
+        };
+        let field = |handle| match document.objects.get(&handle) {
+            Some(ObjectType::Field(field)) => Some(field),
+            _ => None,
+        };
+        let Some(container) = field(container) else {
+            continue;
+        };
+        if container.evaluator_id != "_text" {
+            continue;
+        }
+        // One level of fields below the container is what a cell field is
+        // made of; a deeper tree stays the text it shows.
+        let children: Option<Vec<document::fields::NewField>> = container
+            .child_fields
+            .iter()
+            .map(|&child| {
+                let child = field(child)?;
+                child.child_fields.is_empty().then(|| {
+                    let mut copy = document::fields::NewField::new(
+                        child.code.clone(),
+                        child.value_string.clone(),
+                    );
+                    copy.evaluator = child.evaluator_id.clone();
+                    copy.objects = child.referenced_objects.clone();
+                    copy.value = child.value.clone();
+                    copy.evaluation_option = child.evaluation_option;
+                    copy
+                })
+            })
+            .collect();
+        let Some(children) = children else {
+            continue;
+        };
+        let template = container.code.clone();
+        changed |= document
+            .set_table_cell_field(handle, row, column, &template, children)
+            .is_some();
+    }
+    changed
+}
+
+/// A formula filled `rows` down and `columns` right: each cell reference
+/// ("A5", not a function name such as "SUM") moves with the cell, as a
+/// spreadsheet's fill does. `None` when a reference would move above the
+/// first row or left of the first column.
+pub(crate) fn shift_formula_references(
+    formula: &str,
+    rows: isize,
+    columns: isize,
+) -> Option<String> {
+    let chars: Vec<char> = formula.chars().collect();
+    let mut out = String::with_capacity(formula.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        let word_start = index == 0 || {
+            let before = chars[index - 1];
+            !(before.is_ascii_alphanumeric() || before == '_' || before == '.')
+        };
+        if !(word_start && ch.is_ascii_alphabetic()) {
+            out.push(ch);
+            index += 1;
+            continue;
+        }
+        let mut end = index;
+        while end < chars.len() && chars[end].is_ascii_alphanumeric() {
+            end += 1;
+        }
+        let word: String = chars[index..end].iter().collect();
+        let letters = word.chars().take_while(char::is_ascii_alphabetic).count();
+        let is_reference = letters <= 3
+            && letters < word.len()
+            && word[letters..].chars().all(|ch| ch.is_ascii_digit());
+        match is_reference.then(|| table_cell_reference(&word)).flatten() {
+            Some((row, column)) => {
+                let row = row.checked_add_signed(rows)?;
+                let column = column.checked_add_signed(columns)?;
+                out.push_str(&column_letters(column));
+                out.push_str(&(row + 1).to_string());
+            }
+            None => out.push_str(&word),
+        }
+        index = end;
+    }
+    Some(out)
+}
+
+/// A column's letters: 0 is "A", 25 "Z", 26 "AA".
+fn column_letters(mut column: usize) -> String {
+    let mut letters = Vec::new();
+    loop {
+        letters.push((b'A' + (column % 26) as u8) as char);
+        if column < 26 {
+            break;
+        }
+        column = column / 26 - 1;
+    }
+    letters.iter().rev().collect()
+}
+
+fn apply_cell_grip_with(
+    table: &mut Table,
+    range: (usize, usize, usize, usize),
+    grip_id: usize,
+    point: glam::DVec3,
+    formulas: &FillFormulas,
+) -> Vec<FillPair> {
     const MIN: f64 = 1.0e-6;
+    let mut pairs = Vec::new();
     if table.rows.is_empty() || table.columns.is_empty() {
-        return;
+        return pairs;
     }
     let range = widen_to_merged(table, range);
     let (r0, c0, r1, c1) = range;
@@ -5940,7 +6320,7 @@ pub fn apply_cell_grip(
             let left_columns = c0.saturating_sub(to_column);
             let reach = down_rows.max(up_rows).max(right_columns).max(left_columns);
             if reach == 0 {
-                return;
+                return pairs;
             }
             if down_rows == reach || up_rows == reach {
                 for column in c0..=c1 {
@@ -5954,7 +6334,7 @@ pub fn apply_cell_grip(
                             .map(|row| (row, column))
                             .collect::<Vec<_>>()
                     };
-                    fill_series(table, &at(sources), &at(targets));
+                    fill_series(table, &at(sources), &at(targets), formulas, &mut pairs);
                 }
             } else {
                 for row in r0..=r1 {
@@ -5969,12 +6349,13 @@ pub fn apply_cell_grip(
                             .map(|column| (row, column))
                             .collect::<Vec<_>>()
                     };
-                    fill_series(table, &at(sources), &at(targets));
+                    fill_series(table, &at(sources), &at(targets), formulas, &mut pairs);
                 }
             }
         }
         _ => {}
     }
+    pairs
 }
 
 /// The cell under a point `below` / `along` the table's first cell corner.
@@ -6040,18 +6421,40 @@ pub fn fill_span(
 /// (a single number counts up by one), anything else — text that reads as a
 /// number too — repeats; the source cell formatting goes along. Locked
 /// targets keep their content.
-fn fill_series(table: &mut Table, sources: &[(usize, usize)], targets: &[(usize, usize)]) {
+/// Fills `targets` from `sources`: numbers continue their series, a formula
+/// is copied with its references moved by the distance between the source
+/// and the target cell, anything else is copied as it shows. Each target
+/// filled from a field cell goes into `pairs`.
+fn fill_series(
+    table: &mut Table,
+    sources: &[(usize, usize)],
+    targets: &[(usize, usize)],
+    formulas: &FillFormulas,
+    pairs: &mut Vec<FillPair>,
+) {
     use document::entities::table::CellStateFlags;
-    let cells: Vec<document::entities::table::TableCell> = sources
+    let (origins, cells): (
+        Vec<(usize, usize)>,
+        Vec<document::entities::table::TableCell>,
+    ) = sources
         .iter()
-        .filter_map(|&(row, column)| table.cell(row, column).cloned())
-        .collect();
+        .filter_map(|&(row, column)| Some(((row, column), table.cell(row, column).cloned()?)))
+        .unzip();
     if cells.is_empty() {
         return;
     }
+    let has_field = |cell: &document::entities::table::TableCell| {
+        cell.contents
+            .iter()
+            .any(|content| content.field_handle.is_some())
+    };
+    let any_formula = origins.iter().any(|origin| formulas.contains_key(origin));
     let numbers: Option<Vec<f64>> = cells
         .iter()
         .map(|cell| {
+            if any_formula || has_field(cell) {
+                return None;
+            }
             let value = &cell.contents.first()?.value;
             matches!(
                 value.value_type,
@@ -6079,8 +6482,17 @@ fn fill_series(table: &mut Table, sources: &[(usize, usize)], targets: &[(usize,
         .unwrap_or(0);
     for (index, &(row, column)) in targets.iter().enumerate() {
         let source = &cells[index % cells.len()];
-        let text = match (&numbers, step) {
-            (Some(values), Some(step)) => {
+        let origin = origins[index % cells.len()];
+        let text = match (&numbers, step, formulas.get(&origin)) {
+            (_, _, Some(formula)) => {
+                let rows = row as isize - origin.0 as isize;
+                let columns = column as isize - origin.1 as isize;
+                let Some(moved) = shift_formula_references(formula, rows, columns) else {
+                    continue;
+                };
+                moved
+            }
+            (Some(values), Some(step), None) => {
                 let value = values[values.len() - 1] + step * (index as f64 + 1.0);
                 format!("{value:.decimals$}")
             }
@@ -6102,6 +6514,9 @@ fn fill_series(table: &mut Table, sources: &[(usize, usize)], targets: &[(usize,
             target.style = source.style.clone();
         }
         target.set_text(&text);
+        if has_field(source) {
+            pairs.push((origin, (row, column)));
+        }
     }
 }
 
@@ -6113,7 +6528,7 @@ pub(crate) fn cell_data_kind(table: &Table, row: usize, column: usize) -> Option
     let table_row = table.rows.get(row)?;
     let cell = table_row.cells.get(column)?;
     let kind_of = |data_type: i32, unit_type: i32| {
-        crate::ui::window::table_cell_dialog::FORMAT_KINDS
+        FORMAT_KINDS
             .iter()
             .position(|name| *name == cell_data_category(data_type, unit_type))
     };

@@ -10,10 +10,19 @@ use document::entities::Table;
 use iced::Task;
 
 /// A blank cell carrying `cell`'s own style and state, not its content.
+/// A text cell's format stays (its text height among it): without it the
+/// blank cell is measured at the table style's height and its row grows.
 fn blank_like(cell: &TableCell) -> TableCell {
     let mut blank = TableCell::new();
     blank.style = cell.style.clone();
     blank.state = cell.state;
+    if let Some(content) = cell.contents.first().filter(|content| {
+        content.block_handle.is_none()
+            && content.content_type == document::entities::table::TableCellContentType::Value
+    }) {
+        blank.contents = vec![content.clone()];
+        blank.set_text("");
+    }
     blank
 }
 
@@ -1201,6 +1210,19 @@ impl OpenCADStudio {
                     state.append = state.kind == 5;
                 }
                 M::FormatUnit(unit) => state.unit = unit,
+                M::UseCurrent(on) => {
+                    // On: current units and precision; off: decimal units,
+                    // keeping a chosen precision.
+                    if on {
+                        state.unit = 1;
+                        state.precision = 0;
+                    } else {
+                        state.unit = 2;
+                        if state.precision == 0 {
+                            state.precision = 5;
+                        }
+                    }
+                }
                 M::Precision(value) => {
                     state.precision = if value.contains('.') {
                         value.len() - 1
@@ -1231,6 +1253,12 @@ impl OpenCADStudio {
                     .push_info(crate::tr!("table-cells", "format-help").as_str()),
                 M::Ok => {
                     let state = self.table_cell_format.take().expect("open");
+                    // Opened from the table style window: the cell style
+                    // takes the format.
+                    if self.ts_format_return {
+                        self.table_style_format_back(Some(state));
+                        return Task::none();
+                    }
                     self.close_active_modal();
                     self.apply_cell_format(i, state, false);
                     return Task::none();
@@ -1461,7 +1489,7 @@ fn parse_points(text: &str) -> Vec<glam::DVec3> {
 
 /// The preview of the Cell Data Format settings: a sample of the chosen data
 /// type, formatted as the cells will read.
-fn format_preview(
+pub(crate) fn format_preview(
     document: &document::Document,
     state: &crate::ui::window::table_cell_dialog::CellFormatState,
 ) -> String {
@@ -1495,6 +1523,38 @@ fn format_preview(
         8 => "1234".to_string(),
         _ => crate::tr!("table-cells", "sample-text"),
     }
+}
+
+/// Each data type's sample, as the Cell Data Format list shows it beside
+/// the type: the type's default format with the cell's number.
+pub(crate) fn format_badges(
+    document: &document::Document,
+    state: &crate::ui::window::table_cell_dialog::CellFormatState,
+) -> Vec<String> {
+    use crate::ui::window::table_cell_dialog::FORMAT_KINDS;
+    (0..FORMAT_KINDS.len())
+        .map(|kind| {
+            let mut sample = state.clone();
+            sample.kind = kind;
+            sample.unit = if matches!(kind, 0 | 3 | 6) { 1 } else { 0 };
+            sample.precision = if matches!(kind, 1 | 5) { 3 } else { 0 };
+            sample.append = kind == 5;
+            sample.negative_parens = false;
+            sample.date = String::new();
+            sample.prefix = String::new();
+            sample.suffix = String::new();
+            sample.conversion = "1".into();
+            sample.decimal = 0;
+            sample.thousands = 0;
+            sample.zeros = 0;
+            match kind {
+                // General shows the number as it is.
+                4 => document.format_with_picture(state.sample.unwrap_or(845.34786), "%lu6"),
+                7 => "abc".to_string(),
+                _ => format_preview(document, &sample),
+            }
+        })
+        .collect()
 }
 
 impl OpenCADStudio {
@@ -1972,6 +2032,45 @@ mod tests {
         t.cell(r, c)
             .map(|cell| cell.text_value().to_string())
             .unwrap_or_default()
+    }
+
+    /// The cells of a new row or column keep their neighbour's text height:
+    /// blank cells that lost it were measured at the table style's taller
+    /// text and every row they sat in grew.
+    #[test]
+    fn inserted_rows_and_columns_keep_the_text_height_and_the_row_heights() {
+        use document::entities::table::CellStylePropertyFlags as P;
+        let mut document = document::Document::new();
+        let mut style = document::objects::TableStyle::standard();
+        style.data_row_style.text_height = 2.5;
+        let handle = document.allocate_handle();
+        document
+            .objects
+            .insert(handle, document::objects::ObjectType::TableStyle(style));
+        let mut t = table();
+        t.table_style_handle = Some(handle);
+        for row in &mut t.rows {
+            row.height = 1.0;
+            for cell in &mut row.cells {
+                let content = &mut cell.contents[0];
+                content.text_height = 0.5;
+                content.format_property_flags |= P::TEXT_HEIGHT.bits() as i32;
+            }
+        }
+        crate::entities::table::settle_table(&mut t, &document);
+        let before: Vec<f64> = t.rows.iter().map(|row| row.height).collect();
+        insert_columns_like(&mut t, 1, 1, 1);
+        insert_rows_like(&mut t, 1, 1, 1);
+        crate::entities::table::settle_table(&mut t, &document);
+        let new_cell = t.cell(1, 1).unwrap();
+        assert_eq!(new_cell.text_value(), "");
+        assert_eq!(new_cell.contents[0].text_height, 0.5);
+        let after: Vec<f64> = t.rows.iter().map(|row| row.height).collect();
+        assert_eq!(after.len(), before.len() + 1);
+        assert!(
+            after.iter().all(|h| (h - before[0]).abs() < 1e-9),
+            "rows {before:?} became {after:?}"
+        );
     }
 
     #[test]

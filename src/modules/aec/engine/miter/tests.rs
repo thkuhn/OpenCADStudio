@@ -1872,7 +1872,7 @@ fn through_plaster_hatch_tessellation_leaves_stem_pocket() {
             pts
         })
         .collect();
-    let (points, triangles) = cadkernel::geom2d::triangulate_rings(&closed);
+    let (points, triangles) = ocs_geom::geom2d::triangulate_rings(&closed);
     let pocket = [5.0, 0.187];
     let in_tri = |a: [f64; 2], b: [f64; 2], c: [f64; 2], p: [f64; 2]| {
         let s = (a[1] * c[0] - a[0] * c[1] + (c[1] - a[1]) * p[0] + (a[0] - c[0]) * p[1])

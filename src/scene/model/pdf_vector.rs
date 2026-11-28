@@ -6,11 +6,12 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use hayro::hayro_interpret::font::Glyph;
+use hayro::hayro_interpret::font::{Glyph, GlyphRun};
+use hayro::hayro_interpret::pattern::{Pattern, TilingPattern};
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_interpret::{
-    interpret_page, BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache,
-    InterpreterSettings, Paint, PathDrawMode, SoftMask,
+    interpret_page, BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image,
+    ImageDrawProps, InterpreterCache, InterpreterSettings, Paint, SoftMask,
 };
 use hayro::hayro_syntax::content::ops::TypedInstruction;
 use hayro::hayro_syntax::object::Name;
@@ -611,6 +612,9 @@ enum Step<'s, 'b, 'a> {
     FormEnd,
 }
 
+/// Maximum cumulative Form XObject expansions walked per page.
+const MAX_FORM_EXPANSIONS: usize = 4096;
+
 /// [`walk_operators`], also told where each form begins and ends.
 fn walk_steps<'a>(
     page: &hayro::hayro_syntax::page::Page<'a>,
@@ -623,6 +627,7 @@ fn walk_steps<'a>(
         data: &[u8],
         resources: &Resources<'a>,
         depth: usize,
+        expansions: &mut usize,
         visit: &mut dyn FnMut(Step<'_, '_, '_>, &Resources<'a>),
     ) {
         let mut ops = TypedIter::new(data);
@@ -631,8 +636,9 @@ fn walk_steps<'a>(
             let TypedInstruction::XObject(x) = &op else {
                 continue;
             };
-            // Nested forms are followed a few levels deep.
-            if depth >= 8 {
+            // Bound both recursion depth and cumulative XObject expansion count
+            // so branching form DAGs cannot blow up memory/CPU exponentially.
+            if depth >= 8 || *expansions >= MAX_FORM_EXPANSIONS {
                 continue;
             }
             let Some(stream) = resources.get_x_object(x.0) else {
@@ -646,10 +652,13 @@ fn walk_steps<'a>(
                 continue;
             }
             let own = match stream.dict().get::<Dict<'_>>(b"Resources") {
-                Some(dict) => Resources::from_parent(dict, resources.clone()),
+                // A form's own resources replace the page's, as the
+                // interpreter reads them.
+                Some(dict) => Resources::new(dict),
                 None => resources.clone(),
             };
             if let Ok(data) = stream.decoded() {
+                *expansions += 1;
                 let m: Vec<f64> = stream
                     .dict()
                     .get::<Array<'_>>(b"Matrix")
@@ -660,13 +669,17 @@ fn walk_steps<'a>(
                     _ => Affine::IDENTITY,
                 };
                 visit(Step::FormStart(matrix), &own);
-                walk(&data, &own, depth + 1, visit);
+                walk(&data, &own, depth + 1, expansions, visit);
                 visit(Step::FormEnd, &own);
+                if *expansions >= MAX_FORM_EXPANSIONS {
+                    break;
+                }
             }
         }
     }
     if let Some(data) = page.page_stream() {
-        walk(data, page.resources(), 0, visit);
+        let mut expansions = 0;
+        walk(data, page.resources(), 0, &mut expansions, visit);
     }
 }
 
@@ -1026,7 +1039,13 @@ struct Collector {
     /// Each clip as a convex polygon in inches (`None` when it is not one),
     /// within the one before it.
     clips: Vec<Option<Vec<[f64; 2]>>>,
+    collecting_tile_images: bool,
+    pattern_cells: usize,
+    pattern_pixels: u64,
 }
+
+const MAX_PATTERN_CELLS: usize = 512;
+const MAX_PATTERN_PIXELS: u64 = 16_000_000;
 
 impl Collector {
     fn finish_text(&mut self) {
@@ -1037,6 +1056,56 @@ impl Collector {
                 self.texts.push(text);
             }
         }
+    }
+
+    /// Some exporters paint a logo as an image inside a tiling pattern.
+    /// Replay the intersecting cells through the image reader. Leave vector
+    /// pattern artwork to the normal path collector.
+    fn collect_tiled_images<'a>(&mut self, clip: ClipPath, tile: &TilingPattern<'a>) -> bool {
+        if tile.opacity != 1.0 || self.pattern_cells >= MAX_PATTERN_CELLS {
+            return false;
+        }
+        self.push_clip_path(&clip);
+        let before = self.images.len();
+        if let (Some(area), Some(Some(polygon))) = (self.visible.last(), self.clips.last()) {
+            if area.width() > 0.0 && area.height() > 0.0 && polygon.len() >= 3 {
+                let area = tile.matrix.inverse().transform_rect_bbox(*area);
+                let dx = f64::from(tile.x_step.abs());
+                let dy = f64::from(tile.y_step.abs());
+                let copies = |lo: f64, hi: f64, cell_lo: f64, cell_hi: f64, step: f64| {
+                    let first = ((lo - cell_hi) / step).floor() + 1.0;
+                    let last = ((hi - cell_lo) / step).ceil() - 1.0;
+                    (first <= last && first >= f64::from(i32::MIN) && last <= f64::from(i32::MAX))
+                        .then_some(i64::from(first as i32)..=i64::from(last as i32))
+                };
+                let ranges = copies(area.x0, area.x1, tile.bbox.x0, tile.bbox.x1, dx).zip(copies(
+                    area.y0,
+                    area.y1,
+                    tile.bbox.y0,
+                    tile.bbox.y1,
+                    dy,
+                ));
+                if let Some((xs, ys)) = ranges {
+                    let count = |range: &std::ops::RangeInclusive<i64>| {
+                        (*range.end() - *range.start() + 1) as u64
+                    };
+                    let cells = count(&xs).saturating_mul(count(&ys));
+                    if cells <= (MAX_PATTERN_CELLS - self.pattern_cells) as u64 {
+                        self.pattern_cells += cells as usize;
+                        self.collecting_tile_images = true;
+                        for j in ys {
+                            for i in xs.clone() {
+                                let offset = Affine::translate((i as f64 * dx, j as f64 * dy));
+                                tile.interpret(self, tile.matrix * offset, false);
+                            }
+                        }
+                        self.collecting_tile_images = false;
+                    }
+                }
+            }
+        }
+        self.pop_clip();
+        self.images.len() > before
     }
 }
 
@@ -1156,18 +1225,29 @@ fn subpaths(path: &BezPath, transform: Affine) -> (Vec<SubPath>, Vec<SubClose>) 
 }
 
 impl<'a> Device<'a> for Collector {
-    fn set_soft_mask(&mut self, _: Option<SoftMask<'a>>) {}
-    fn set_blend_mode(&mut self, _: BlendMode) {}
-    fn draw_path(
-        &mut self,
-        path: &BezPath,
-        transform: Affine,
-        paint: &Paint<'a>,
-        mode: &PathDrawMode,
-    ) {
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, mode: &DrawMode) {
+        if self.collecting_tile_images {
+            return;
+        }
+        let (transform, paint) = (props.transform, &props.paint);
         // Graphics drawn between glyphs do not end a text run: the next
         // glyph still joins it when it follows on along the baseline.
         self.path_calls.push(None);
+        // Once the raster has been read, the pattern fill path serves only
+        // as its clip. Importing it as a solid would cover the logo.
+        if self.want_images && props.soft_mask.is_none() && props.blend_mode == BlendMode::Normal {
+            if let (Paint::Pattern(pattern), DrawMode::Fill(fill)) = (paint, mode) {
+                if let Pattern::Tiling(tile) = pattern.as_ref() {
+                    let clip = ClipPath {
+                        path: transform * path.clone(),
+                        fill: *fill,
+                    };
+                    if self.collect_tiled_images(clip, tile) {
+                        return;
+                    }
+                }
+            }
+        }
         let (subpaths, closes) = subpaths(path, transform);
         if subpaths.is_empty() {
             return;
@@ -1206,14 +1286,18 @@ impl<'a> Device<'a> for Collector {
                 return;
             }
         }
+        // Width in points: the user-space width through the transform
+        // (which is in inches), back to points.
+        let width =
+            |line_width: f32| line_width as f64 * transform.determinant().abs().sqrt() * 72.0;
+        // The interpreter draws a path that is filled and stroked as a fill,
+        // then a stroke (see `merge_fill_and_stroke`), and sends no paths
+        // in the two other modes.
         let (stroke, fill) = match mode {
-            PathDrawMode::Stroke(props) => {
-                // Width in points: the user-space width through the transform
-                // (which is in inches), back to points.
-                let scale = transform.determinant().abs().sqrt() * 72.0;
-                (Some((rgb(paint), props.line_width as f64 * scale)), None)
+            DrawMode::Stroke(stroke) => (Some((rgb(paint), width(stroke.line_width))), None),
+            DrawMode::Fill(_) | DrawMode::FillAndStroke(..) | DrawMode::Invisible => {
+                (None, Some(rgb(paint)))
             }
-            PathDrawMode::Fill(_) => (None, Some(rgb(paint))),
         };
         if let Some(call) = self.path_calls.last_mut() {
             *call = Some(self.paths.len());
@@ -1243,22 +1327,174 @@ impl<'a> Device<'a> for Collector {
         self.clips.push(polygon);
     }
     fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
-    fn draw_glyph(
-        &mut self,
-        glyph: &Glyph<'a>,
-        transform: Affine,
-        glyph_transform: Affine,
-        paint: &Paint<'a>,
-        mode: &GlyphDrawMode,
-    ) {
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, mode: &DrawMode) {
         // Invisible text (render mode 3, as over a scan) is not drawn.
-        if matches!(mode, GlyphDrawMode::Invisible) {
+        if self.collecting_tile_images || matches!(mode, DrawMode::Invisible) {
             return;
         }
+        for glyph in run.glyphs() {
+            self.glyph(glyph, props.transform * glyph.transform(), &props.paint);
+        }
+    }
+    fn begin_marked_content(
+        &mut self,
+        tag: &[u8],
+        _: Option<&hayro::hayro_syntax::object::Dict<'_>>,
+    ) {
+        if !self.collecting_tile_images && tag == b"OC" {
+            self.oc_sections += 1;
+        }
+    }
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        let transform = props.transform;
+        let Image::Raster(raster) = image else {
+            return;
+        };
+        if !self.want_images {
+            return;
+        }
+        let clip = if self.collecting_tile_images {
+            let Some(Some(clip)) = self.clips.last() else {
+                return;
+            };
+            let bounds = transform.transform_rect_bbox(Rect::new(
+                0.0,
+                0.0,
+                f64::from(raster.width()),
+                f64::from(raster.height()),
+            ));
+            let Some(area) = self.visible.last() else {
+                return;
+            };
+            let overlap = area.intersect(bounds);
+            if clip.len() < 3 || overlap.width() <= 0.0 || overlap.height() <= 0.0 {
+                return;
+            }
+            let pixels = u64::from(raster.width()) * u64::from(raster.height());
+            if pixels > MAX_PATTERN_PIXELS - self.pattern_pixels {
+                return;
+            }
+            self.pattern_pixels += pixels;
+            Some(clip.as_slice())
+        } else {
+            None
+        };
+        let mut decoded: Option<PdfImage> = None;
+        raster.with_rgba(
+            |data, alpha| {
+                use hayro::hayro_interpret::ImageData;
+                let (w, h) = (data.width(), data.height());
+                let pixels = match &data {
+                    ImageData::Rgb(rgb) => RasterPixels::Rgb(&rgb.data),
+                    ImageData::Luma(luma) => RasterPixels::Luma(&luma.data),
+                };
+                let alpha_slice = alpha
+                    .as_ref()
+                    .filter(|a| a.width == w && a.height == h)
+                    .map(|a| a.data.as_slice());
+                let Some(mut rgba) = assemble_rgba(w, h, pixels, alpha_slice) else {
+                    return;
+                };
+                // The transform maps pixel space (y down) onto the page.
+                let at = |x: f64, y: f64| pt(transform * Point::new(x, y));
+                if let Some(clip) = clip {
+                    let mut any_visible = false;
+                    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+                        let x = (i % w as usize) as f64 + 0.5;
+                        let y = (i / w as usize) as f64 + 0.5;
+                        if pixel[3] != 0 && !inside_convex(clip, at(x, y)) {
+                            pixel[3] = 0;
+                        }
+                        any_visible |= pixel[3] != 0;
+                    }
+                    if !any_visible {
+                        return;
+                    }
+                }
+                let (wf, hf) = (w as f64, h as f64);
+                let (o, x1, y1) = (at(0.0, hf), at(wf, hf), at(0.0, 0.0));
+                decoded = Some(PdfImage {
+                    rgba,
+                    width: w,
+                    height: h,
+                    origin: o,
+                    u: [(x1[0] - o[0]) / wf, (x1[1] - o[1]) / wf],
+                    v: [(y1[0] - o[0]) / hf, (y1[1] - o[1]) / hf],
+                });
+            },
+            None,
+        );
+        if let Some(image) = decoded {
+            self.order.push(Drawn::Image(self.images.len()));
+            self.oc_marks.push(self.oc_sections);
+            self.images.push(image);
+        }
+    }
+    fn pop_clip(&mut self) {
+        if self.visible.len() > 1 {
+            self.visible.pop();
+        }
+        self.clips.pop();
+    }
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// Maximum raster pixels accepted for one PDF underlay image (256 MiB RGBA).
+const MAX_PDF_IMAGE_PIXELS: usize = 64 * 1024 * 1024;
+
+enum RasterPixels<'a> {
+    Rgb(&'a [u8]),
+    Luma(&'a [u8]),
+}
+
+fn assemble_rgba(
+    w: u32,
+    h: u32,
+    pixels: RasterPixels<'_>,
+    alpha: Option<&[u8]>,
+) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let n = (w as usize).checked_mul(h as usize)?;
+    if n > MAX_PDF_IMAGE_PIXELS {
+        return None;
+    }
+    let rgba_len = n.checked_mul(4)?;
+    let has_data = match pixels {
+        RasterPixels::Rgb(rgb) => n.checked_mul(3).is_some_and(|need| rgb.len() >= need),
+        RasterPixels::Luma(luma) => luma.len() >= n,
+    };
+    if !has_data {
+        return None;
+    }
+    let mut rgba = vec![255u8; rgba_len];
+    match pixels {
+        RasterPixels::Rgb(rgb) => {
+            for i in 0..n {
+                rgba[i * 4..i * 4 + 3].copy_from_slice(&rgb[i * 3..i * 3 + 3]);
+            }
+        }
+        RasterPixels::Luma(luma) => {
+            for i in 0..n {
+                rgba[i * 4..i * 4 + 3].fill(luma[i]);
+            }
+        }
+    }
+    if let Some(a) = alpha.filter(|a| a.len() >= n) {
+        for i in 0..n {
+            rgba[i * 4 + 3] = a[i];
+        }
+    }
+    Some(rgba)
+}
+
+impl Collector {
+    /// One glyph of a run, at `full` (its transform onto the page).
+    fn glyph(&mut self, glyph: &Glyph<'_>, full: Affine, paint: &Paint<'_>) {
         let Glyph::Outline(outline) = glyph else {
             return;
         };
-        let full = transform * glyph_transform;
         let origin = full * Point::ZERO;
         // Outlines are in 1000 units per em.
         let em_vec = full * Point::new(0.0, 1000.0) - origin;
@@ -1277,7 +1513,7 @@ impl<'a> Device<'a> for Collector {
                 hayro::hayro_interpret::hayro_cmap::BfString::String(s) => s,
             })
             .unwrap_or_default();
-        let key = outline.font_cache_key();
+        let key = font_key(outline);
         if !self.font_order.contains(&key) {
             self.font_order.push(key);
         }
@@ -1327,70 +1563,32 @@ impl<'a> Device<'a> for Collector {
             .sqrt();
         }
     }
-    fn begin_marked_content(&mut self, tag: &[u8], _: Option<i32>) {
-        if tag == b"OC" {
-            self.oc_sections += 1;
+}
+
+/// A key for the font of `glyph`: the content key of its font program.
+///
+/// hayro 0.9 keys a glyph's outline, not its font (0.8 had
+/// `font_cache_key`), and gives a font's data (`font_data`) for embedded
+/// TrueType and CFF fonts only. A glyph's identifier hashes its program's
+/// content key first, as one `u128`, then the glyph, so the first `u128` it
+/// hashes is the font's key. `a_page_with_two_standard_fonts_names_each`
+/// fails if that changes.
+fn font_key(glyph: &hayro::hayro_interpret::font::OutlineGlyph) -> u128 {
+    use std::hash::{Hash, Hasher};
+    #[derive(Default)]
+    struct FirstU128(Option<u128>);
+    impl Hasher for FirstU128 {
+        fn finish(&self) -> u64 {
+            0
+        }
+        fn write(&mut self, _: &[u8]) {}
+        fn write_u128(&mut self, value: u128) {
+            self.0.get_or_insert(value);
         }
     }
-    fn draw_image(&mut self, image: Image<'a, '_>, transform: Affine) {
-        let Image::Raster(raster) = image else {
-            return;
-        };
-        if !self.want_images {
-            return;
-        }
-        let mut decoded: Option<PdfImage> = None;
-        raster.with_rgba(
-            |data, alpha| {
-                use hayro::hayro_interpret::ImageData;
-                let (w, h) = (data.width(), data.height());
-                let n = (w * h) as usize;
-                let mut rgba = vec![255u8; n * 4];
-                match &data {
-                    ImageData::Rgb(rgb) => {
-                        for i in 0..n {
-                            rgba[i * 4..i * 4 + 3].copy_from_slice(&rgb.data[i * 3..i * 3 + 3]);
-                        }
-                    }
-                    ImageData::Luma(luma) => {
-                        for i in 0..n {
-                            rgba[i * 4..i * 4 + 3].fill(luma.data[i]);
-                        }
-                    }
-                }
-                if let Some(a) = alpha.filter(|a| a.width == w && a.height == h) {
-                    for i in 0..n {
-                        rgba[i * 4 + 3] = a.data[i];
-                    }
-                }
-                // The transform maps pixel space (y down) onto the page.
-                let at = |x: f64, y: f64| pt(transform * Point::new(x, y));
-                let (wf, hf) = (w as f64, h as f64);
-                let (o, x1, y1) = (at(0.0, hf), at(wf, hf), at(0.0, 0.0));
-                decoded = Some(PdfImage {
-                    rgba,
-                    width: w,
-                    height: h,
-                    origin: o,
-                    u: [(x1[0] - o[0]) / w as f64, (x1[1] - o[1]) / w as f64],
-                    v: [(y1[0] - o[0]) / h as f64, (y1[1] - o[1]) / h as f64],
-                });
-            },
-            None,
-        );
-        if let Some(image) = decoded {
-            self.order.push(Drawn::Image(self.images.len()));
-            self.oc_marks.push(self.oc_sections);
-            self.images.push(image);
-        }
-    }
-    fn pop_clip_path(&mut self) {
-        if self.visible.len() > 1 {
-            self.visible.pop();
-        }
-        self.clips.pop();
-    }
-    fn pop_transparency_group(&mut self) {}
+    let mut hasher = FirstU128::default();
+    glyph.identifier().hash(&mut hasher);
+    hasher.0.unwrap_or_default()
 }
 
 /// A point of a segment at parameter `t` (0..1).
@@ -2055,6 +2253,38 @@ mod tests {
         assert_eq!(page.order, (0..5).map(Drawn::Text).collect::<Vec<_>>());
     }
 
+    /// Text in two standard fonts (no font data in the file) is named by the
+    /// font of each run, also when the first font comes back.
+    #[test]
+    fn a_page_with_two_standard_fonts_names_each() {
+        let objects = [
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>".to_string(),
+        ];
+        let page = Pdf {
+            content: "BT /F1 12 Tf 72 360 Td (One) Tj ET \
+                      BT /F2 12 Tf 72 216 Td (Two) Tj ET \
+                      BT /F1 12 Tf 72 72 Td (Three) Tj ET",
+            resources: "/Font << /F1 5 0 R /F2 6 0 R >>",
+            objects: &objects,
+            ..Pdf::default()
+        }
+        .read("two-standard-fonts");
+        let fonts: Vec<(&str, &str)> = page
+            .texts
+            .iter()
+            .map(|t| (t.text.as_str(), t.font.as_str()))
+            .collect();
+        assert_eq!(
+            fonts,
+            [
+                ("One", "Helvetica"),
+                ("Two", "Times-Roman"),
+                ("Three", "Helvetica")
+            ]
+        );
+    }
+
     #[test]
     fn an_image_is_read_with_its_pixels_and_placement() {
         // Two grey pixels, black and white, drawn 2 × 1 inches at (1, 1).
@@ -2084,6 +2314,51 @@ mod tests {
     }
 
     #[test]
+    fn a_logo_in_a_tiling_pattern_uses_the_fill_as_its_clip() {
+        let page = Pdf {
+            content: "BT /F1 12 Tf 72 216 Td (Title) Tj ET \
+                      q 1 0 0 1 75 74 cm /Pattern cs /Logo scn 0 0 102 68 re f Q \
+                      72 180 m 216 180 l S",
+            resources: "/Pattern << /Logo 5 0 R >> /Font << /F1 8 0 R >>",
+            objects: &[
+                stream(
+                    "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
+                     /BBox [0 0 144 72] /XStep 144 /YStep 72 /Matrix [1 0 0 1 72 72] \
+                     /Resources << /XObject << /Im1 6 0 R >> >>",
+                    "144 0 0 72 0 0 cm /Im1 Do",
+                ),
+                stream(
+                    "/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceRGB \
+                     /BitsPerComponent 8 /Filter /ASCIIHexDecode /SMask 7 0 R",
+                    "FF9900000000>",
+                ),
+                stream(
+                    "/Type /XObject /Subtype /Image /Width 2 /Height 1 /ColorSpace /DeviceGray \
+                     /BitsPerComponent 8 /Filter /ASCIIHexDecode",
+                    "80FF>",
+                ),
+                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+            ],
+            ..Pdf::default()
+        }
+        .read("clipped-tiled-logo");
+
+        assert_eq!(page.texts[0].text, "Title");
+        assert_eq!(page.paths.len(), 1);
+        assert_eq!(page.images.len(), 1);
+        assert_eq!(
+            page.order,
+            [Drawn::Image(0), Drawn::Path(0), Drawn::Text(0)]
+        );
+        let logo = &page.images[0];
+        assert_eq!((logo.width, logo.height), (2, 1));
+        assert_eq!(logo.rgba, [255, 153, 0, 128, 0, 0, 0, 0]);
+        assert_point(logo.origin, [1.0, 1.0], "image origin");
+        assert_point(logo.u, [1.0, 0.0], "one pixel along");
+        assert_point(logo.v, [0.0, 1.0], "one pixel up");
+    }
+
+    #[test]
     fn a_form_is_read_through_its_matrix() {
         let page = Pdf {
             content: "0 0 1 RG /Fm1 Do 72 144 m 144 144 l S",
@@ -2104,6 +2379,25 @@ mod tests {
         // After the form, the page's own pen again.
         assert_eq!(page.paths[2].stroke, Some(([0, 0, 255], 1.0)));
         assert_eq!(page.paths[2].pen, page.paths[2].stroke);
+    }
+
+    /// A form's own resources hold the colour space of its pen: a pattern,
+    /// so the colour after it does not change the pen.
+    #[test]
+    fn a_form_reads_the_colour_space_of_its_own_resources() {
+        let page = Pdf {
+            content: "/Fm1 Do",
+            resources: "/XObject << /Fm1 5 0 R >>",
+            objects: &[stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 288 216] \
+                 /Resources << /ColorSpace << /CS0 /Pattern >> >>",
+                "/CS0 CS 0.5 0.5 0.5 SC 0 0 36 18 re f",
+            )],
+            ..Pdf::default()
+        }
+        .read("form-resources");
+        assert_eq!(page.paths.len(), 1);
+        assert_eq!(page.paths[0].pen, Some(([0, 0, 0], 1.0)));
     }
 
     /// Two layers, "Walls" and "Doors", both on; a line outside them, then
@@ -2368,5 +2662,75 @@ mod tests {
             }
         }
         assert!(cases > 5_000, "{cases} damaged files");
+    }
+
+    #[test]
+    fn assemble_rgba_guards_dimensions_overflow_and_slices() {
+        assert!(assemble_rgba(0, 4, RasterPixels::Rgb(&[1, 2, 3, 4]), None).is_none());
+        assert!(assemble_rgba(4, 0, RasterPixels::Luma(&[1, 2, 3, 4]), None).is_none());
+        assert!(assemble_rgba(u32::MAX, 2, RasterPixels::Luma(&[]), None).is_none());
+        assert!(assemble_rgba(10_000, 10_000, RasterPixels::Luma(&[]), None).is_none());
+        // Truncated pixel slices must fail closed rather than panic.
+        assert!(assemble_rgba(2, 2, RasterPixels::Rgb(&[10; 11]), None).is_none());
+        assert!(assemble_rgba(2, 2, RasterPixels::Luma(&[10; 3]), None).is_none());
+        // Truncated alpha leaves opaque 255 without out-of-bounds indexing.
+        assert_eq!(
+            assemble_rgba(
+                1,
+                2,
+                RasterPixels::Luma(&[10, 20]),
+                Some(&[99]),
+            ),
+            Some(vec![10, 10, 10, 255, 20, 20, 20, 255]),
+        );
+        assert_eq!(
+            assemble_rgba(
+                1,
+                2,
+                RasterPixels::Rgb(&[1, 2, 3, 4, 5, 6]),
+                Some(&[100, 200]),
+            ),
+            Some(vec![1, 2, 3, 100, 4, 5, 6, 200]),
+        );
+    }
+
+    #[test]
+    fn walk_steps_caps_exponential_form_xobjects() {
+        // 7-level DAG: each level invokes the next 4 times -> 4^7 > 16k without expansion budget.
+        let mut objects = Vec::new();
+        for level in 0..6 {
+            let next_obj = 6 + level;
+            let name = format!("/F{}", level + 2);
+            let res = format!("/Resources << /XObject << {name} {next_obj} 0 R >> >>");
+            let body = format!("{name} Do {name} Do {name} Do {name} Do");
+            objects.push(stream(
+                &format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100] {res}"),
+                &body,
+            ));
+        }
+        objects.push(stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 100 100]",
+            "0 0 m 10 0 l S",
+        ));
+        let bytes = Pdf {
+            content: "/F1 Do /F1 Do /F1 Do /F1 Do",
+            resources: "/XObject << /F1 5 0 R >>",
+            objects: &objects,
+            ..Pdf::default()
+        }
+        .bytes();
+        let pdf = hayro::hayro_syntax::Pdf::new(Arc::new(bytes)).expect("valid DAG pdf");
+        let page = &pdf.pages()[0];
+        let mut form_starts = 0usize;
+        walk_steps(page, &mut |step, _| {
+            if matches!(step, Step::FormStart(_)) {
+                form_starts += 1;
+            }
+        });
+        assert!(form_starts > 0);
+        assert!(
+            form_starts <= MAX_FORM_EXPANSIONS,
+            "form expansions exceeded cap: {form_starts}"
+        );
     }
 }

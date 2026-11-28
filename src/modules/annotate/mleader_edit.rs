@@ -10,12 +10,13 @@ use document::entities::{LeaderLine, MultiLeader};
 use document::types::Vector3;
 use document::{EntityType, Handle};
 use glam::{DVec3, Vec3};
-use kernel::geom2d::{closest_point, Curve, Line};
+use ocs_geom::geom2d::{closest_point, Curve, Line};
 
 use crate::command::{CadCommand, CmdOption, CmdResult, InputKind};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::t;
+pub use crate::command::requests::{MLeaderAlignMode, MLeaderCollectLayout};
 
 // ── MLEADEREDIT ───────────────────────────────────────────────────────────────
 
@@ -309,19 +310,6 @@ pub fn tool_align() -> ToolDef {
         icon: ICON_ALIGN,
         event: ModuleEvent::Command("MLEADERALIGN".to_string()),
     }
-}
-
-/// How MLEADERALIGN spaces the multileaders it lines up.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MLeaderAlignMode {
-    /// Keep each content where it falls along the line (its projection).
-    UseCurrent,
-    /// Spread the contents evenly between two points.
-    Distribute,
-    /// Turn each leader's last segment parallel to the one aligned to.
-    Parallel,
-    /// Stack the contents along the line this far apart.
-    Spacing,
 }
 
 /// The align mode and spacing carry over to the next MLEADERALIGN.
@@ -626,17 +614,6 @@ pub fn tool_collect() -> ToolDef {
     }
 }
 
-/// How MLEADERCOLLECT lays the collected blocks out.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum MLeaderCollectLayout {
-    Horizontal,
-    Vertical,
-    /// Rows no wider than the width (0: one row).
-    Wrap(f64),
-    /// Rows of this many blocks.
-    WrapNumber(u32),
-}
-
 /// The layout carries over to the next MLEADERCOLLECT.
 static COLLECT_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static COLLECT_WRAP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -906,16 +883,12 @@ fn preview_wire(pts: &[Vec3]) -> WireModel {
         geom: std::sync::Arc::new(crate::scene::WireGeom {
             taper_widths: Vec::new(),
             pattern_stations: Vec::new(),
-            pick_tris: Vec::new(),
-            pick_tris_low: Vec::new(),
             text_verts: Vec::new(),
             points: pts.iter().map(|p| [p.x, p.y, p.z]).collect(),
-            points_low: Vec::new(),
+            points_low: Default::default(),
             snap_pts: vec![],
             tangent_geoms: vec![],
             key_vertices: vec![],
-            fill_tris: vec![],
-            fill_tris_low: Vec::new(),
             ..crate::scene::WireGeom::default()
         }),
         ..Default::default()

@@ -21,10 +21,8 @@ use std::sync::Arc;
 /// Original crosshair geometry retained at the default setting values.
 pub const CROSSHAIR_SQ: f32 = 7.5;
 pub const CROSSHAIR_ARM: f32 = 60.0;
-pub(crate) const TRACKING_DASH_PX: [f32; 2] = [6.0, 4.0];
+pub(crate) use crate::command::TRACKING_DASH_PX;
 const DEFAULT_CURSOR_SIZE: i32 = 5;
-const DEFAULT_PICK_BOX: i32 = 3;
-const DEFAULT_PICK_APERTURE: f32 = 8.0;
 const CONSTRAINT_HOVER_MARKER_RADIUS: f32 = 7.0;
 
 use crate::scene::parametric_constraints::{
@@ -75,28 +73,52 @@ fn draw_concentric_constraint_glyph(frame: &mut canvas::Frame, center: Point, co
     frame.stroke(&canvas::Path::circle(center, 2.15), stroke);
 }
 
-/// Strokes a closed four-corner polygon — the outline half of the brush glyph.
-fn stroke_quad(frame: &mut canvas::Frame, corners: [Point; 4], stroke: &canvas::Stroke<'_>) {
-    let path = canvas::Path::new(|p| {
-        p.move_to(corners[0]);
-        p.line_to(corners[1]);
-        p.line_to(corners[2]);
-        p.line_to(corners[3]);
-        p.close();
-    });
-    frame.stroke(&path, *stroke);
+/// Which MATCHPROP glyph rides beside the pickbox. The two prompts must read
+/// apart at a glance: an eyedropper while the source is being picked, a filled
+/// paintbrush once it is taken and destinations are painted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchCursorGlyph {
+    /// MATCHPROP is not running.
+    None,
+    /// "Select source object": eyedropper, hollow pickbox.
+    SourcePick,
+    /// "Select destination object(s)": filled brush, filled pickbox.
+    Destination,
 }
 
-/// MATCHPROP's paintbrush cursor.
+impl MatchCursorGlyph {
+    /// The glyph for the command state: running at all, and still asking for
+    /// the source.
+    pub fn for_state(matchprop_running: bool, asking_source: bool) -> Self {
+        match (matchprop_running, asking_source) {
+            (false, _) => Self::None,
+            (true, true) => Self::SourcePick,
+            (true, false) => Self::Destination,
+        }
+    }
+}
+
+impl CrosshairOptions {
+    /// The MATCHPROP glyph these options ask for.
+    pub fn match_glyph(&self) -> MatchCursorGlyph {
+        MatchCursorGlyph::for_state(self.matchprop_pickbox, self.matchprop_source_pick)
+    }
+}
+
+/// Accent ink of the MATCHPROP glyphs (the pickbox blue).
+const MATCH_ACCENT: Color = Color {
+    r: 0.24,
+    g: 0.52,
+    b: 0.98,
+    a: 1.0,
+};
+
+/// MATCHPROP destination cursor: a filled paintbrush in the accent colour.
 ///
-/// While the user is transferring properties the CAD crosshair is replaced by a
-/// paintbrush whose tip sits exactly on the pick point, as the reference does. The
-/// body leans up-and-right so it never covers the object being picked.
-///
-/// Deliberately monochrome and geometric: the crosshair's own colour, a single
-/// stroke weight and one filled wedge, so the glyph reads as part of the CAD
-/// cursor family rather than clip-art.
-fn draw_match_brush(frame: &mut canvas::Frame, tip: Point, color: Color) {
+/// While the user paints properties onto objects the brush tip sits at the pick
+/// point; the body leans up-and-right so it never covers the object picked.
+/// Bristles, ferrule and handle are all solid so it reads at cursor size.
+fn draw_match_brush(frame: &mut canvas::Frame, tip: Point) {
     let inv = std::f32::consts::FRAC_1_SQRT_2;
     // `along` runs up-and-right (handle direction); `across` is perpendicular.
     let along = (inv, -inv);
@@ -107,36 +129,54 @@ fn draw_match_brush(frame: &mut canvas::Frame, tip: Point, color: Color) {
             tip.y + along.1 * a + across.1 * w,
         )
     };
-    let stroke = canvas::Stroke {
-        width: 1.25,
-        style: canvas::Style::Solid(color),
-        line_join: canvas::LineJoin::Miter,
-        ..Default::default()
+    let fill_quad = |frame: &mut canvas::Frame, q: [Point; 4], color: Color| {
+        let path = canvas::Path::new(|p| {
+            p.move_to(q[0]);
+            p.line_to(q[1]);
+            p.line_to(q[2]);
+            p.line_to(q[3]);
+            p.close();
+        });
+        frame.fill(&path, color);
     };
-
-    // Bristles: the only solid mass, so the working end carries the weight and
-    // the silhouette still reads at cursor size.
     let bristles = canvas::Path::new(|p| {
         p.move_to(at(0.0, 0.0));
-        p.line_to(at(9.0, -3.2));
-        p.line_to(at(12.0, -3.2));
-        p.line_to(at(12.0, 3.2));
-        p.line_to(at(9.0, 3.2));
+        p.line_to(at(10.0, -4.0));
+        p.line_to(at(14.0, -4.0));
+        p.line_to(at(14.0, 4.0));
+        p.line_to(at(10.0, 4.0));
         p.close();
     });
-    frame.fill(&bristles, color);
+    frame.fill(&bristles, MATCH_ACCENT);
+    // Ferrule: light band so bristles and handle separate.
+    fill_quad(
+        frame,
+        [at(14.0, -4.0), at(18.5, -4.0), at(18.5, 4.0), at(14.0, 4.0)],
+        Color::from_rgb(0.85, 0.90, 1.0),
+    );
+    fill_quad(
+        frame,
+        [at(18.5, -2.8), at(36.0, -2.3), at(36.0, 2.3), at(18.5, 2.8)],
+        MATCH_ACCENT,
+    );
+}
 
-    // Ferrule and handle stay outline-only: line work, not clip-art.
-    stroke_quad(
-        frame,
-        [at(12.0, -3.2), at(15.5, -3.2), at(15.5, 3.2), at(12.0, 3.2)],
-        &stroke,
-    );
-    stroke_quad(
-        frame,
-        [at(15.5, -2.3), at(30.0, -1.9), at(30.0, 1.9), at(15.5, 2.3)],
-        &stroke,
-    );
+/// MATCHPROP source cursor: a small eyedropper, tip on the pick point. Outline
+/// tube plus a filled bulb in the cursor ink, distinct from the brush.
+fn draw_match_dropper(frame: &mut canvas::Frame, tip: Point, ink: Color) {
+    let inv = std::f32::consts::FRAC_1_SQRT_2;
+    let along = (inv, -inv);
+    let at = |a: f32| Point::new(tip.x + along.0 * a, tip.y + along.1 * a);
+    let stroke = canvas::Stroke {
+        width: 1.5,
+        style: canvas::Style::Solid(ink),
+        line_cap: canvas::LineCap::Round,
+        ..Default::default()
+    };
+    let tube = canvas::Path::line(at(0.0), at(14.0));
+    frame.stroke(&tube, stroke);
+    let bulb = canvas::Path::circle(at(18.0), 4.0);
+    frame.fill(&bulb, ink);
 }
 
 /// The reference bar's padlock: white with a small orange point marker
@@ -254,29 +294,18 @@ pub(crate) fn crosshair_arm_px(bounds: iced::Rectangle, value: i32) -> f32 {
     CROSSHAIR_ARM + (full - CROSSHAIR_ARM) * scale
 }
 
-/// Convert PICKBOX to the visible half-size while retaining the original
-/// 15 x 15 px center box at the default value.
+/// PICKBOX is the pick box's half-size in screen pixels: an object is picked
+/// within that distance of the pointer, and the square shows that reach
+/// (measured: 2, 5 and 10 pick up to 2.5, 6.25 and 12.5 device pixels at a
+/// 125 % display scale, i.e. PICKBOX interface pixels).
 pub(crate) fn pick_box_half_px(value: i32) -> f32 {
-    let value = value.clamp(0, 50);
-    if value <= DEFAULT_PICK_BOX {
-        return CROSSHAIR_SQ * value as f32 / DEFAULT_PICK_BOX as f32;
-    }
-
-    let scale = (value - DEFAULT_PICK_BOX) as f32 / (50 - DEFAULT_PICK_BOX) as f32;
-    CROSSHAIR_SQ + (50.0 - CROSSHAIR_SQ) * scale
+    value.clamp(0, 50) as f32
 }
 
-/// Convert PICKBOX to the real click/hover aperture. A zero setting hides the
-/// box but retains the one-pixel minimum needed for direct hits.
+/// The click/hover aperture of PICKBOX. A zero setting hides the box but
+/// retains the one-pixel minimum needed for direct hits.
 pub(crate) fn pick_box_aperture_px(value: i32) -> f32 {
-    let value = value.clamp(0, 50);
-    let aperture = if value <= DEFAULT_PICK_BOX {
-        DEFAULT_PICK_APERTURE * value as f32 / DEFAULT_PICK_BOX as f32
-    } else {
-        let scale = (value - DEFAULT_PICK_BOX) as f32 / (50 - DEFAULT_PICK_BOX) as f32;
-        DEFAULT_PICK_APERTURE + (50.0 - DEFAULT_PICK_APERTURE) * scale
-    };
-    aperture.max(1.0)
+    pick_box_half_px(value).max(1.0)
 }
 
 /// What a crosshair paints around the pointer, in canvas pixels.
@@ -285,6 +314,22 @@ pub(super) struct CrosshairMarks {
     pub arms: Vec<[(Point, Point); 2]>,
     pub pickbox: Option<iced::Rectangle>,
     pub dot: Option<Point>,
+}
+
+/// Where the crosshairs are drawn: on a hovered grip; else on a grid snap
+/// point; else, with the AutoSnap Magnet on, on the object snap point; else
+/// at the pointer. A grid snap is SNAP mode, not AutoSnap, so it moves the
+/// crosshairs with the magnet on or off.
+pub(super) fn crosshair_centre(
+    hovered_grip: Option<Point>,
+    snap: Option<(Point, SnapType)>,
+    magnet: bool,
+    pointer: Option<Point>,
+) -> Option<Point> {
+    let snap_point = snap
+        .filter(|&(_, snap_type)| magnet || snap_type == SnapType::Grid)
+        .map(|(point, _)| point);
+    hovered_grip.or(snap_point).or(pointer)
 }
 
 /// The crosshair's marks, all anchored on the pointer it belongs to.
@@ -385,6 +430,8 @@ pub struct CrosshairOptions {
     pub snap_color: Option<[u8; 3]>,
     /// Object-snap marker half-size in pixels (SNAPMARKERSIZE, 1–20).
     pub snap_size: f32,
+    /// The AutoSnap Magnet: draw the crosshairs on the object snap point.
+    pub magnet: bool,
 }
 
 /// Rendering style for the viewport grid.
@@ -647,6 +694,44 @@ pub fn resolve_selection_base_color(
     } else {
         theme_window
     }
+}
+
+// ── Geometry Cleanup markers ──────────────────────────────────────────────
+
+/// A Geometry Cleanup error in the drawing, marked with an X.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CleanupMarker {
+    /// Screen-space position (viewport-relative pixels).
+    pub pos: Point,
+    /// Its menu is open, or its error is picked: drawn larger.
+    pub active: bool,
+}
+
+/// Half the size of a Geometry Cleanup marker, in pixels.
+pub const CLEANUP_MARKER_HALF: f32 = 5.0;
+
+fn draw_cleanup_marker(frame: &mut canvas::Frame, marker: CleanupMarker) {
+    let r = if marker.active {
+        CLEANUP_MARKER_HALF + 2.0
+    } else {
+        CLEANUP_MARKER_HALF
+    };
+    let Point { x, y } = marker.pos;
+    let cross = canvas::Path::new(|b| {
+        b.move_to(Point::new(x - r, y - r));
+        b.line_to(Point::new(x + r, y + r));
+        b.move_to(Point::new(x - r, y + r));
+        b.line_to(Point::new(x + r, y - r));
+    });
+    // A dark edge under the red cross keeps it seen on any background.
+    let edge = canvas::Stroke::default()
+        .with_color(Color::from_rgba(0.0, 0.0, 0.0, 0.6))
+        .with_width(4.0);
+    let red = canvas::Stroke::default()
+        .with_color(Color::from_rgb(0.95, 0.25, 0.2))
+        .with_width(2.0);
+    frame.stroke(&cross, edge);
+    frame.stroke(&cross, red);
 }
 
 // ── Grip marker data ──────────────────────────────────────────────────────
@@ -1344,6 +1429,7 @@ pub fn selection_overlay<'a>(
     ost_points: Vec<OstTrackPoint>,
     otrack_lines: Vec<(Point, Point)>,
     parallel_ref_marker: Option<Point>,
+    cleanup_markers: Vec<CleanupMarker>,
     show_viewcube: bool,
     dividers: Vec<iced::Rectangle>,
     pane_move_rect: Option<iced::Rectangle>,
@@ -1385,6 +1471,7 @@ pub fn selection_overlay<'a>(
         ost_points,
         otrack_lines,
         parallel_ref_marker,
+        cleanup_markers,
         show_viewcube,
         dividers,
         pane_move_rect,
@@ -1465,6 +1552,8 @@ struct SelectionCanvas {
     /// The acquired Parallel-snap reference point (screen), marked with a small
     /// ∥ glyph so the user sees which line is the parallel reference. (#277)
     parallel_ref_marker: Option<Point>,
+    /// The Geometry Cleanup errors in view, each marked with an X.
+    cleanup_markers: Vec<CleanupMarker>,
     show_viewcube: bool,
     /// Divider bars (pixel rects, canvas-relative) between Model panes — drawn
     /// as filled lines and used to suppress the crosshair over a divider.
@@ -2494,46 +2583,45 @@ impl canvas::Program<Message> for SelectionCanvas {
                 );
             }
 
-            if self.selection.borrow().gesture.poly_active
-                && self.selection.borrow().gesture.poly_points.len() > 1
-            {
-                let crossing = self.selection.borrow().gesture.poly_crossing;
+            let state = self.selection.borrow();
+            if state.gesture.poly_active && state.gesture.poly_points.len() > 1 {
+                let crossing = state.gesture.poly_crossing;
+                let fence = state.gesture.poly_fence;
                 let base = resolve_selection_base_color(
-                    crossing,
+                    crossing || fence,
                     theme,
                     &self.selection_visual,
                     self.crosshair_bg,
                 );
                 let canvas_light = crate::ui::style::common::canvas_is_light(self.crosshair_bg);
-                if self.selection_visual.area && self.selection_visual.opacity > 0 {
-                    let alpha =
-                        selection_fill_alpha(self.selection_visual.opacity as f32, canvas_light);
-                    let fill = base.scale_alpha(alpha);
-                    if let Some(cur) = self.selection.borrow().input.last_move_pos {
-                        let start = self.selection.borrow().gesture.poly_points[0];
-                        let fill_path = canvas::Path::new(|p| {
-                            p.move_to(start);
-                            for pt in &self.selection.borrow().gesture.poly_points[1..] {
-                                p.line_to(*pt);
-                            }
-                            p.line_to(cur);
-                            p.line_to(start);
-                        });
-                        frame.fill(&fill_path, fill);
+                let start = state.gesture.poly_points[0];
+                let path = canvas::Path::new(|path| {
+                    path.move_to(start);
+                    for &point in &state.gesture.poly_points[1..] {
+                        path.line_to(point);
                     }
-                }
-                let stroke_alpha = if canvas_light { 0.95 } else { 0.90 };
-                let stroke = base.scale_alpha(stroke_alpha);
-                let path = canvas::Path::new(|p| {
-                    p.move_to(self.selection.borrow().gesture.poly_points[0]);
-                    for pt in &self.selection.borrow().gesture.poly_points[1..] {
-                        p.line_to(*pt);
+                    if let Some(cursor) = state.input.last_move_pos {
+                        if state.gesture.poly_points.last() != Some(&cursor) {
+                            path.line_to(cursor);
+                        }
+                    }
+                    if !fence {
+                        path.close();
                     }
                 });
+                if !fence && self.selection_visual.area && self.selection_visual.opacity > 0 {
+                    let alpha =
+                        selection_fill_alpha(self.selection_visual.opacity as f32, canvas_light);
+                    frame.fill(&path, base.scale_alpha(alpha));
+                }
                 let stroke_style = canvas::Stroke {
                     width: 1.0,
-                    style: canvas::Style::Solid(stroke),
-                    line_dash: if crossing {
+                    style: canvas::Style::Solid(base.scale_alpha(if canvas_light {
+                        0.95
+                    } else {
+                        0.90
+                    })),
+                    line_dash: if crossing || fence {
                         canvas::LineDash {
                             segments: &[4.0, 4.0],
                             offset: 0,
@@ -3146,16 +3234,18 @@ impl canvas::Program<Message> for SelectionCanvas {
                     } else {
                         cp
                     };
-                    draw_match_brush(
-                        frame,
-                        brush_tip,
-                        Color {
-                            r: cr,
-                            g: cg,
-                            b: cb,
-                            a: ca,
-                        },
-                    );
+                    let ink = Color {
+                        r: cr,
+                        g: cg,
+                        b: cb,
+                        a: ca,
+                    };
+                    match self.crosshair.match_glyph() {
+                        MatchCursorGlyph::SourcePick => {
+                            draw_match_dropper(frame, brush_tip, ink)
+                        }
+                        _ => draw_match_brush(frame, brush_tip),
+                    }
                     if self.crosshair.matchprop_pickbox {
                         let half = pickbox_half;
                         let square = canvas::Path::rectangle(
@@ -3201,7 +3291,12 @@ impl canvas::Program<Message> for SelectionCanvas {
                     .iter()
                     .find(|grip| grip.is_hovered)
                     .map(|grip| grip.pos);
-                if let Some(cp) = hovered_grip.or(self.selection.borrow().input.last_move_pos) {
+                if let Some(cp) = crosshair_centre(
+                    hovered_grip,
+                    self.snap,
+                    self.crosshair.magnet,
+                    self.selection.borrow().input.last_move_pos,
+                ) {
                     let [r, g, b, a] = self.crosshair.color.map_or_else(
                         || {
                             crate::scene::view::render::adapt_to_bg(
@@ -3383,6 +3478,9 @@ impl canvas::Program<Message> for SelectionCanvas {
                         frame.stroke(&canvas::Path::line(a, b), dash);
                     }
                 }
+            }
+            for marker in &self.cleanup_markers {
+                draw_cleanup_marker(frame, *marker);
             }
             // The acquired Parallel-snap reference — a small ∥ glyph on its line so
             // the user sees which line the parallel is measured from. (#277)
@@ -3808,13 +3906,21 @@ fn draw_grid(
     // stroke, matching the reference hierarchy without glaring.
     let major_alpha = (alpha * 1.5).clamp(0.03, 1.0);
     let [r, g, b] = style.color;
+    // The web build draws canvas geometry without MSAA, and a stroke thinner
+    // than a pixel then misses the pixel centres along whole rows and columns,
+    // so bands of grid lines vanished (#3671). One pixel always covers them.
+    let (minor_width, major_width) = if cfg!(target_arch = "wasm32") {
+        (1.0, 1.0)
+    } else {
+        (0.5, 0.75)
+    };
     let minor_stroke = canvas::Stroke {
-        width: 0.5,
+        width: minor_width,
         style: canvas::Style::Solid(Color { r, g, b, a: alpha }),
         ..Default::default()
     };
     let major_stroke = canvas::Stroke {
-        width: 0.75,
+        width: major_width,
         style: canvas::Style::Solid(Color {
             r,
             g,
@@ -3898,6 +4004,9 @@ struct GridProjection {
     row_x_norm: f32,
     row_y_norm: f32,
     row_w_norm: f32,
+    /// Line indices of the grid node nearest the eye; `grid_clip_origin` sits
+    /// on that node, so `project_line` values stay small.
+    line_shift: [i32; 2],
     grid_clip_origin: glam::Vec4,
     grid_clip_axis1: glam::Vec4,
     grid_clip_axis2: glam::Vec4,
@@ -3941,7 +4050,23 @@ impl GridProjection {
         // intersect it with the viewport rectangle. This remains valid across the
         // perspective horizon; projecting a finite world-space bounding rectangle
         // is only correct for the perpendicular/top view.
-        let grid_clip_origin = view_rot * (grid_origin - eye).as_vec3().extend(1.0);
+        // In f64, from the grid node nearest the eye: at UTM-scale coordinates
+        // an f32 `i * step` away from the true origin rounds lines off by
+        // pixels, so they no longer meet the (f64) grid snap points (#3240).
+        let rel = eye - grid_origin;
+        let nearest = |axis: Vec3, step: f32| {
+            let k = (rel.dot(axis.as_dvec3()) / f64::from(step)).round();
+            if k.is_finite() {
+                k.clamp(-1e9, 1e9) as i32
+            } else {
+                0
+            }
+        };
+        let line_shift = [nearest(axis1, step_x), nearest(axis2, step_y)];
+        let node = grid_origin
+            + axis1.as_dvec3() * (f64::from(line_shift[0]) * f64::from(step_x))
+            + axis2.as_dvec3() * (f64::from(line_shift[1]) * f64::from(step_y));
+        let grid_clip_origin = view_rot * (node - eye).as_vec3().extend(1.0);
         let grid_clip_axis1 = view_rot * axis1.extend(0.0);
         let grid_clip_axis2 = view_rot * axis2.extend(0.0);
 
@@ -3963,6 +4088,7 @@ impl GridProjection {
             row_x_norm,
             row_y_norm,
             row_w_norm,
+            line_shift,
             grid_clip_origin,
             grid_clip_axis1,
             grid_clip_axis2,
@@ -4580,7 +4706,7 @@ impl GridProjection {
                     let anchor1 = (anchor_world - self.grid_origin).as_vec3().dot(self.axis1);
                     let (start, end) = self.line_range(min1, max1, anchor1, self.step_x);
                     for i in start..=end {
-                        let value = i as f32 * self.step_x;
+                        let value = i.saturating_sub(self.line_shift[0]) as f32 * self.step_x;
                         if let Some((p0, p1)) = self.project_line(0, value) {
                             if self.is_major(i) {
                                 self.trim_line(0, p0, p1, &mut all_major);
@@ -4606,7 +4732,7 @@ impl GridProjection {
                     let anchor2 = (anchor_world - self.grid_origin).as_vec3().dot(self.axis2);
                     let (start, end) = self.line_range(min2, max2, anchor2, self.step_y);
                     for i in start..=end {
-                        let value = i as f32 * self.step_y;
+                        let value = i.saturating_sub(self.line_shift[1]) as f32 * self.step_y;
                         if let Some((p0, p1)) = self.project_line(1, value) {
                             if self.is_major(i) {
                                 self.trim_line(1, p0, p1, &mut all_major);
@@ -5183,6 +5309,14 @@ struct DynInputCanvas {
 }
 
 impl DynInputCanvas {
+    /// The dotted legs a guide draws from the anchor along its axes to the
+    /// cursor. A rectangle draws none: its rubber band is that same box, and
+    /// dotted strokes laid over its edges make them read as dashed. Its
+    /// width and height boxes stay where they were.
+    fn axis_legs(guide: DynGuide, base: Point, corner: Point, cursor: Point) -> Option<[Point; 3]> {
+        (guide == DynGuide::AxisDelta).then_some([base, corner, cursor])
+    }
+
     fn dotted(theme: &Theme) -> canvas::Stroke<'static> {
         canvas::Stroke {
             width: 1.0,
@@ -5534,24 +5668,13 @@ impl DynInputCanvas {
                 }
             }
             DynGuide::AxisDelta | DynGuide::RectSides => {
-                // Dotted legs from the anchor along its axes to the cursor.
-                let legs = canvas::Path::new(|p| {
-                    p.move_to(base);
-                    p.line_to(corner);
-                    p.line_to(cursor);
-                });
-                frame.stroke(&legs, Self::dotted(theme));
-                if self.guide == DynGuide::RectSides {
-                    // Close the rectangle so both side pairs read as a box.
-                    let rest = canvas::Path::new(|p| {
-                        p.move_to(base);
-                        p.line_to(Point {
-                            x: base.x,
-                            y: cursor.y,
-                        });
-                        p.line_to(cursor);
+                if let Some([from, via, to]) = Self::axis_legs(self.guide, base, corner, cursor) {
+                    let legs = canvas::Path::new(|p| {
+                        p.move_to(from);
+                        p.line_to(via);
+                        p.line_to(to);
                     });
-                    frame.stroke(&rest, Self::dotted(theme));
+                    frame.stroke(&legs, Self::dotted(theme));
                 }
             }
             DynGuide::None => {}
@@ -5781,6 +5904,28 @@ impl canvas::Program<Message> for DynInputCanvas {
             (_, Some(base)) => self.draw_guided(&mut frame, bounds, base, theme),
         }
         vec![frame.into_geometry()]
+    }
+}
+
+#[cfg(test)]
+mod dyn_guide_tests {
+    use super::*;
+
+    #[test]
+    fn a_rectangle_guide_strokes_nothing_over_its_rubber_band() {
+        let (base, corner, cursor) = (
+            Point::new(10.0, 10.0),
+            Point::new(60.0, 10.0),
+            Point::new(60.0, 40.0),
+        );
+        assert_eq!(
+            DynInputCanvas::axis_legs(DynGuide::AxisDelta, base, corner, cursor),
+            Some([base, corner, cursor])
+        );
+        assert_eq!(
+            DynInputCanvas::axis_legs(DynGuide::RectSides, base, corner, cursor),
+            None
+        );
     }
 }
 
@@ -7153,7 +7298,7 @@ mod selection_visual_color_tests {
     }
 
     #[test]
-    fn test_selection_fill_alpha_clamping() {
+    fn selection_fill_alpha_clamping() {
         // Dark canvas preserves user opacity directly clamped to [0.0, 1.0]
         assert_eq!(selection_fill_alpha(0.0, false), 0.0);
         assert!((selection_fill_alpha(50.0, false) - 0.5).abs() < 1e-5);
@@ -7474,5 +7619,91 @@ mod crosshair_cursor_tests {
         let marks = crosshair_marks(cp, 7.5, 60.0, [0.0, 90.0], 0.0, false, false, true);
         assert!(marks.arms.is_empty());
         assert!(marks.pickbox.is_some());
+    }
+}
+
+#[cfg(test)]
+mod autosnap_magnet_tests {
+    use super::crosshair_centre;
+    use crate::snap::SnapType;
+    use iced::Point;
+
+    const POINTER: Point = Point::new(400.0, 300.0);
+    const SNAP: Point = Point::new(409.0, 294.0);
+
+    #[test]
+    fn the_magnet_draws_the_crosshairs_on_the_snap_point() {
+        for snap_type in [
+            SnapType::Endpoint,
+            SnapType::Extension,
+            SnapType::Vertex,
+            SnapType::ObjectPick,
+        ] {
+            assert_eq!(
+                crosshair_centre(None, Some((SNAP, snap_type)), true, Some(POINTER)),
+                Some(SNAP),
+                "{snap_type:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_the_magnet_the_crosshairs_stay_at_the_pointer() {
+        let snap = Some((SNAP, SnapType::Endpoint));
+        assert_eq!(
+            crosshair_centre(None, snap, false, Some(POINTER)),
+            Some(POINTER)
+        );
+    }
+
+    #[test]
+    fn a_grid_snap_moves_the_crosshairs() {
+        let snap = Some((SNAP, SnapType::Grid));
+        assert_eq!(
+            crosshair_centre(None, snap, true, Some(POINTER)),
+            Some(SNAP)
+        );
+    }
+
+    #[test]
+    fn a_grid_snap_moves_the_crosshairs_with_the_magnet_off() {
+        let snap = Some((SNAP, SnapType::Grid));
+        assert_eq!(
+            crosshair_centre(None, snap, false, Some(POINTER)),
+            Some(SNAP)
+        );
+    }
+
+    #[test]
+    fn with_no_snap_marker_the_crosshairs_are_at_the_pointer() {
+        assert_eq!(
+            crosshair_centre(None, None, true, Some(POINTER)),
+            Some(POINTER)
+        );
+    }
+
+    #[test]
+    fn a_hovered_grip_keeps_the_crosshairs() {
+        let grip = Point::new(395.0, 305.0);
+        let snap = Some((SNAP, SnapType::Endpoint));
+        assert_eq!(
+            crosshair_centre(Some(grip), snap, true, Some(POINTER)),
+            Some(grip)
+        );
+    }
+}
+
+#[cfg(test)]
+mod match_cursor_glyph_tests {
+    use super::MatchCursorGlyph;
+
+    #[test]
+    fn matchprop_glyph_differs_between_source_and_destination_phase() {
+        let source = MatchCursorGlyph::for_state(true, true);
+        let destination = MatchCursorGlyph::for_state(true, false);
+        assert_eq!(source, MatchCursorGlyph::SourcePick);
+        assert_eq!(destination, MatchCursorGlyph::Destination);
+        assert_ne!(source, destination);
+        assert_eq!(MatchCursorGlyph::for_state(false, true), MatchCursorGlyph::None);
     }
 }

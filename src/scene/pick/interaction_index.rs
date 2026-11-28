@@ -13,7 +13,6 @@ use std::sync::Arc;
 const TARGET_ENTRIES_PER_CELL: usize = 8;
 const MAX_SPAN_CELLS: u64 = 64;
 const MAX_AXIS_CELLS: u32 = 8_192;
-const BVH_LEAF_SIZE: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SegmentRef {
@@ -51,131 +50,136 @@ pub struct GlyphRef {
     pub start: u32,
 }
 
+/// Round coarse boxes outward. Only the bounds are compacted, so a
+/// slightly larger box may add candidates but every hit keeps its precision.
+#[derive(Clone, Copy)]
+struct Bounds3([f32; 6]);
+
+impl Bounds3 {
+    fn new(bounds: [f64; 6]) -> Self {
+        Self(std::array::from_fn(|i| {
+            let value = bounds[i];
+            debug_assert!(value.is_finite());
+            let rounded = value as f32;
+            let decoded = f64::from(rounded);
+            if i < 3 && decoded > value {
+                rounded.next_down()
+            } else if i >= 3 && decoded < value {
+                rounded.next_up()
+            } else {
+                rounded
+            }
+        }))
+    }
+
+    fn at(self, i: usize) -> f64 {
+        // Extreme finite doubles outside the f32 range get the largest
+        // finite bound in this direction, keeping the grid coordinates finite.
+        f64::from(self.0[i]).clamp(-f64::MAX, f64::MAX)
+    }
+
+    fn xyz(self) -> [f64; 6] {
+        std::array::from_fn(|i| self.at(i))
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Entry3<T> {
-    aabb: [f64; 6],
+    aabb: Bounds3,
     value: T,
 }
 
+impl<T> Entry3<T> {
+    fn new(aabb: [f64; 6], value: T) -> Self {
+        Self {
+            aabb: Bounds3::new(aabb),
+            value,
+        }
+    }
+}
+
 fn entry_aabb2<T>(entry: &Entry3<T>) -> [f64; 4] {
-    [entry.aabb[0], entry.aabb[1], entry.aabb[3], entry.aabb[4]]
+    let bounds = entry.aabb;
+    [bounds.at(0), bounds.at(1), bounds.at(3), bounds.at(4)]
 }
 
-#[derive(Clone, Copy)]
-struct BvhNode2 {
-    aabb: [f64; 4],
-    left: u32,
-    right: u32,
-    start: u32,
-    len: u32,
-}
-
+#[derive(Default)]
 struct SpatialBvh2 {
-    nodes: Vec<BvhNode2>,
-    order: Vec<u32>,
+    bvh: parry2d_f64::partitioning::Bvh,
+    /// Entry index of each BVH leaf (leaves are numbered `0..n`).
+    ids: Vec<u32>,
 }
 
 impl SpatialBvh2 {
-    fn build<T>(entries: &[Entry3<T>], mut order: Vec<u32>) -> Self {
-        let mut nodes = Vec::new();
-        if !order.is_empty() {
-            build_bvh2_node(entries, &mut order, 0, &mut nodes);
+    fn build<T>(entries: &[Entry3<T>], order: Vec<u32>) -> Self {
+        use parry2d_f64::bounding_volume::Aabb;
+        use parry2d_f64::math::Vector;
+        use parry2d_f64::partitioning::{Bvh, BvhBuildStrategy};
+
+        if order.is_empty() {
+            return Self::default();
         }
-        Self { nodes, order }
+        // Leaves are numbered 0..n and mapped back to entry indices on query:
+        // parry's `Bvh::from_iter` only builds one- and two-leaf trees whose
+        // leaf ids are 0 / 0 and 1 (other ids panic with "key not present").
+        let leaves = order.iter().enumerate().map(|(leaf, &idx)| {
+            let aabb = entry_aabb2(&entries[idx as usize]);
+            (
+                leaf,
+                Aabb::new(Vector::new(aabb[0], aabb[1]), Vector::new(aabb[2], aabb[3])),
+            )
+        });
+        Self {
+            bvh: Bvh::from_iter(BvhBuildStrategy::Binned, leaves),
+            ids: order,
+        }
     }
 
-    fn query<T>(&self, entries: &[Entry3<T>], query: [f64; 4], out: &mut Vec<u32>) {
-        if self.nodes.is_empty() {
+    fn query<T>(&self, _entries: &[Entry3<T>], query: [f64; 4], out: &mut Vec<u32>) {
+        use parry2d_f64::bounding_volume::Aabb;
+        use parry2d_f64::math::Vector;
+
+        if self.bvh.is_empty() {
             return;
         }
-        let mut stack = vec![0u32];
-        while let Some(node_idx) = stack.pop() {
-            let node = self.nodes[node_idx as usize];
-            if !aabb_overlaps(node.aabb, query) {
-                continue;
-            }
-            if node.left == u32::MAX {
-                for &entry_idx in &self.order[node.start as usize..(node.start + node.len) as usize]
-                {
-                    if aabb_overlaps(entry_aabb2(&entries[entry_idx as usize]), query) {
-                        out.push(entry_idx);
-                    }
-                }
-            } else {
-                stack.push(node.left);
-                stack.push(node.right);
-            }
-        }
+        let query_aabb = Aabb::new(
+            Vector::new(query[0], query[1]),
+            Vector::new(query[2], query[3]),
+        );
+        out.extend(
+            self.bvh
+                .intersect_aabb(&query_aabb)
+                .map(|leaf| self.ids[leaf as usize]),
+        );
     }
-}
-
-fn build_bvh2_node<T>(
-    entries: &[Entry3<T>],
-    order: &mut [u32],
-    base: usize,
-    nodes: &mut Vec<BvhNode2>,
-) -> u32 {
-    let mut bounds = [
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    ];
-    for &idx in order.iter() {
-        let aabb = entry_aabb2(&entries[idx as usize]);
-        bounds[0] = bounds[0].min(aabb[0]);
-        bounds[1] = bounds[1].min(aabb[1]);
-        bounds[2] = bounds[2].max(aabb[2]);
-        bounds[3] = bounds[3].max(aabb[3]);
-    }
-    let node_idx = nodes.len() as u32;
-    nodes.push(BvhNode2 {
-        aabb: bounds,
-        left: u32::MAX,
-        right: u32::MAX,
-        start: base as u32,
-        len: order.len() as u32,
-    });
-    if order.len() <= BVH_LEAF_SIZE {
-        return node_idx;
-    }
-    let axis = usize::from(bounds[3] - bounds[1] > bounds[2] - bounds[0]);
-    let mid = order.len() / 2;
-    order.select_nth_unstable_by(mid, |&a, &b| {
-        let aa = entry_aabb2(&entries[a as usize]);
-        let bb = entry_aabb2(&entries[b as usize]);
-        (aa[axis] + aa[axis + 2]).total_cmp(&(bb[axis] + bb[axis + 2]))
-    });
-    let (left_order, right_order) = order.split_at_mut(mid);
-    let left = build_bvh2_node(entries, left_order, base, nodes);
-    let right = build_bvh2_node(entries, right_order, base + mid, nodes);
-    nodes[node_idx as usize].left = left;
-    nodes[node_idx as usize].right = right;
-    node_idx
-}
-
-#[derive(Clone, Copy)]
-struct BvhNode3 {
-    aabb: [f64; 6],
-    left: u32,
-    right: u32,
-    start: u32,
-    len: u32,
 }
 
 struct SpatialBvh3 {
-    nodes: Vec<BvhNode3>,
-    order: Vec<u32>,
+    bvh: parry3d_f64::partitioning::Bvh,
 }
 
 impl SpatialBvh3 {
     fn build<T>(entries: &[Entry3<T>]) -> Self {
-        let mut order: Vec<u32> = (0..entries.len() as u32).collect();
-        let mut nodes = Vec::new();
-        if !order.is_empty() {
-            build_bvh3_node(entries, &mut order, 0, &mut nodes);
+        use parry3d_f64::bounding_volume::Aabb;
+        use parry3d_f64::math::Vector;
+        use parry3d_f64::partitioning::{Bvh, BvhBuildStrategy};
+
+        if entries.is_empty() {
+            return Self { bvh: Bvh::new() };
         }
-        Self { nodes, order }
+        let leaves = entries.iter().enumerate().map(|(idx, entry)| {
+            let b = entry.aabb.xyz();
+            (
+                idx,
+                Aabb::new(
+                    Vector::new(b[0], b[1], b[2]),
+                    Vector::new(b[3], b[4], b[5]),
+                ),
+            )
+        });
+        Self {
+            bvh: Bvh::from_iter(BvhBuildStrategy::Binned, leaves),
+        }
     }
 
     fn query_screen<T: Copy + Ord>(
@@ -186,85 +190,33 @@ impl SpatialBvh3 {
         eye: DVec3,
         bounds: Rectangle,
     ) -> Vec<T> {
-        if self.nodes.is_empty() {
+        use parry3d_f64::partitioning::TraversalAction;
+
+        if self.bvh.is_empty() {
             return Vec::new();
         }
-        let mut stack = vec![0u32];
+        let frustum = ScreenRectFrustum::new(screen_rect, view_rot, eye, bounds);
         let mut entry_indices = Vec::new();
-        while let Some(node_idx) = stack.pop() {
-            let node = self.nodes[node_idx as usize];
-            if !aabb3_projects_into(node.aabb, screen_rect, view_rot, eye, bounds) {
-                continue;
+        self.bvh.traverse(|node| {
+            let mins = node.mins();
+            let maxs = node.maxs();
+            if !frustum.aabb_intersects(
+                [mins.x, mins.y, mins.z],
+                [maxs.x, maxs.y, maxs.z],
+            ) {
+                return TraversalAction::Prune;
             }
-            if node.left == u32::MAX {
-                for &entry_idx in &self.order[node.start as usize..(node.start + node.len) as usize]
-                {
-                    let entry = entries[entry_idx as usize];
-                    if aabb3_projects_into(entry.aabb, screen_rect, view_rot, eye, bounds) {
-                        entry_indices.push(entry.value);
-                    }
+            if let Some(leaf_id) = node.leaf_data() {
+                if let Some(entry) = entries.get(leaf_id as usize) {
+                    entry_indices.push(entry.value);
                 }
-            } else {
-                stack.push(node.left);
-                stack.push(node.right);
             }
-        }
+            TraversalAction::Continue
+        });
         entry_indices.sort_unstable();
         entry_indices.dedup();
         entry_indices
     }
-}
-
-fn build_bvh3_node<T>(
-    entries: &[Entry3<T>],
-    order: &mut [u32],
-    base: usize,
-    nodes: &mut Vec<BvhNode3>,
-) -> u32 {
-    let mut bounds = [
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    ];
-    for &idx in order.iter() {
-        let aabb = entries[idx as usize].aabb;
-        for axis in 0..3 {
-            bounds[axis] = bounds[axis].min(aabb[axis]);
-            bounds[axis + 3] = bounds[axis + 3].max(aabb[axis + 3]);
-        }
-    }
-    let node_idx = nodes.len() as u32;
-    nodes.push(BvhNode3 {
-        aabb: bounds,
-        left: u32::MAX,
-        right: u32::MAX,
-        start: base as u32,
-        len: order.len() as u32,
-    });
-    if order.len() <= BVH_LEAF_SIZE {
-        return node_idx;
-    }
-    let mut axis = 0;
-    for candidate in 1..3 {
-        if bounds[candidate + 3] - bounds[candidate] > bounds[axis + 3] - bounds[axis] {
-            axis = candidate;
-        }
-    }
-    let mid = order.len() / 2;
-    order.select_nth_unstable_by(mid, |&a, &b| {
-        let aa = entries[a as usize].aabb;
-        let bb = entries[b as usize].aabb;
-        (aa[axis] + aa[axis + 3]).total_cmp(&(bb[axis] + bb[axis + 3]))
-    });
-    let (left_order, right_order) = order.split_at_mut(mid);
-    let left = build_bvh3_node(entries, left_order, base, nodes);
-    let right = build_bvh3_node(entries, right_order, base + mid, nodes);
-    nodes[node_idx as usize].left = left;
-    nodes[node_idx as usize].right = right;
-    node_idx
 }
 
 struct SpatialGrid {
@@ -287,10 +239,7 @@ impl SpatialGrid {
                 rows: 1,
                 cell_offsets: vec![0, 0],
                 cell_entries: Vec::new(),
-                oversized: SpatialBvh2 {
-                    nodes: Vec::new(),
-                    order: Vec::new(),
-                },
+                oversized: SpatialBvh2::default(),
             };
         }
 
@@ -588,7 +537,8 @@ impl<T: Copy + Ord + Sync> SpatialSet<T> {
         }
     }
 
-    fn prepare_screen(&self) {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn prepare_screen(&self) {
         self.xyz.get_or_init(|| SpatialBvh3::build(&self.entries));
     }
 
@@ -605,7 +555,55 @@ impl<T: Copy + Ord + Sync> SpatialSet<T> {
     }
 }
 
+// Keep contiguous tessellation segments together in the broad phase. The
+// exact hit test still evaluates the original world-space segment endpoints.
+const SEGMENTS_PER_RUN: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SegmentRun {
+    wire: u32,
+    start: u32,
+    valid: u8,
+}
+
+struct SegmentSet(SpatialSet<SegmentRun>);
+
+impl SegmentSet {
+    fn expand(runs: Vec<SegmentRun>) -> Vec<SegmentRef> {
+        runs.into_iter()
+            .flat_map(|run| {
+                (0..SEGMENTS_PER_RUN as u32)
+                    .filter(move |offset| run.valid & (1 << offset) != 0)
+                    .map(move |offset| SegmentRef {
+                        wire: run.wire,
+                        start: run.start + offset,
+                    })
+            })
+            .collect()
+    }
+
+    fn query_xy(&self, aabb: [f64; 4]) -> Vec<SegmentRef> {
+        Self::expand(self.0.query_xy(aabb))
+    }
+
+    fn query_xy_selection(&self, aabb: [f64; 4], ordered: bool) -> Vec<SegmentRef> {
+        Self::expand(self.0.query_xy_selection(aabb, ordered))
+    }
+
+    fn query_screen(
+        &self,
+        screen_rect: [f32; 4],
+        view_rot: Mat4,
+        eye: DVec3,
+        bounds: Rectangle,
+    ) -> Vec<SegmentRef> {
+        Self::expand(self.0.query_screen(screen_rect, view_rot, eye, bounds))
+    }
+}
+
 pub struct InteractionIndex {
+    #[cfg(not(target_arch = "wasm32"))]
+    screen_preparing: std::sync::atomic::AtomicBool,
     wires: SpatialSet<u32>,
     box_entities: SpatialSet<u64>,
     box_entity_wires: rustc_hash::FxHashMap<u64, Vec<u32>>,
@@ -619,7 +617,7 @@ pub struct InteractionIndex {
     /// nearby wires from the current resident memo instead of cloning every
     /// wire emitted by a large INSERT.
     wire_ordinals: Vec<Option<u32>>,
-    segments: SpatialSet<SegmentRef>,
+    segments: SegmentSet,
     snap_points: SpatialSet<SnapPointRef>,
     key_vertices: SpatialSet<KeyVertexRef>,
     key_segments: SpatialSet<KeySegmentRef>,
@@ -636,9 +634,9 @@ pub struct InteractionHandleIndex {
     handles: SpatialSet<u64>,
 }
 
-struct WireIndexBatch {
+struct WireIndexEntries {
     wire_entries: Vec<Entry3<u32>>,
-    segments: Vec<Entry3<SegmentRef>>,
+    segments: Vec<Entry3<SegmentRun>>,
     snap_points: Vec<Entry3<SnapPointRef>>,
     key_vertices: Vec<Entry3<KeyVertexRef>>,
     key_segments: Vec<Entry3<KeySegmentRef>>,
@@ -677,9 +675,13 @@ impl SnapQueryCategory {
     }
 }
 
-impl WireIndexBatch {
-    fn with_capacity_for_chunk(chunk: &[WireModel]) -> Self {
-        let total_segs: usize = chunk.iter().map(|w| w.points.len().saturating_sub(1)).sum();
+impl WireIndexEntries {
+    fn with_capacity(chunk: &[WireModel]) -> Self {
+        let total_segs: usize = chunk
+            .iter()
+            .filter(|w| !w.is_display_only() && w.point_marker.is_none() && !w.is_node_marker())
+            .map(|w| w.points.len().saturating_sub(1).div_ceil(SEGMENTS_PER_RUN))
+            .sum();
         let total_snaps: usize = chunk.iter().map(|w| w.snap_pts.len()).sum();
         let total_key_verts: usize = chunk.iter().map(|w| w.key_vertices.len()).sum();
         let total_key_segs: usize = chunk
@@ -707,16 +709,13 @@ impl WireIndexBatch {
     }
 }
 
-fn append_wire_index_entries(wire_idx: u32, wire: &WireModel, batch: &mut WireIndexBatch) {
+fn append_wire_index_entries(wire_idx: u32, wire: &WireModel, batch: &mut WireIndexEntries) {
     // Drawn underlay content: neither picked nor snapped.
     if wire.is_display_only() {
         return;
     }
     if let Some(aabb) = finite_wire_aabb3(wire) {
-        batch.wire_entries.push(Entry3 {
-            aabb,
-            value: wire_idx,
-        });
+        batch.wire_entries.push(Entry3::new(aabb, wire_idx));
     } else if !holds_nothing(wire) {
         // Every query lists a wire with no finite box. A blank slot of the
         // resident set has none either, and nothing to pick or snap.
@@ -737,40 +736,51 @@ fn append_wire_index_entries(wire_idx: u32, wire: &WireModel, batch: &mut WireIn
     }
 
     if wire.point_marker.is_none() && !wire.is_node_marker() {
-        for start in 0..wire.points.len().saturating_sub(1) {
-            let Some(aabb) = points_aabb3([wire_point(wire, start), wire_point(wire, start + 1)])
-            else {
-                continue;
-            };
-            batch.segments.push(Entry3 {
-                aabb,
-                value: SegmentRef {
-                    wire: wire_idx,
-                    start: start as u32,
-                },
-            });
+        let segment_count = wire.points.len().saturating_sub(1);
+        for start in (0..segment_count).step_by(SEGMENTS_PER_RUN) {
+            let end = (start + SEGMENTS_PER_RUN).min(segment_count);
+            let mut bounds = [
+                f64::INFINITY, f64::INFINITY, f64::INFINITY,
+                f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY,
+            ];
+            let mut valid = 0;
+            for i in start..end {
+                if let Some(aabb) = points_aabb3([wire_point(wire, i), wire_point(wire, i + 1)]) {
+                    for axis in 0..3 {
+                        bounds[axis] = bounds[axis].min(aabb[axis]);
+                        bounds[axis + 3] = bounds[axis + 3].max(aabb[axis + 3]);
+                    }
+                    valid |= 1 << (i - start);
+                }
+            }
+            if valid != 0 {
+                batch.segments.push(Entry3::new(
+                    bounds,
+                    SegmentRun { wire: wire_idx, start: start as u32, valid },
+                ));
+            }
         }
     }
     for (index, (point, _)) in wire.snap_pts.iter().enumerate() {
         if point.is_finite() {
-            batch.snap_points.push(Entry3 {
-                aabb: [point.x, point.y, point.z, point.x, point.y, point.z],
-                value: SnapPointRef {
+            batch.snap_points.push(Entry3::new(
+                [point.x, point.y, point.z, point.x, point.y, point.z],
+                SnapPointRef {
                     wire: wire_idx,
                     index: index as u32,
                 },
-            });
+            ));
         }
     }
     for (index, &point) in wire.key_vertices.iter().enumerate() {
         if point.iter().all(|value| value.is_finite()) {
-            batch.key_vertices.push(Entry3 {
-                aabb: [point[0], point[1], point[2], point[0], point[1], point[2]],
-                value: KeyVertexRef {
+            batch.key_vertices.push(Entry3::new(
+                [point[0], point[1], point[2], point[0], point[1], point[2]],
+                KeyVertexRef {
                     wire: wire_idx,
                     index: index as u32,
                 },
-            });
+            ));
         }
     }
     for start in 0..wire.key_vertices.len().saturating_sub(1) {
@@ -778,13 +788,13 @@ fn append_wire_index_entries(wire_idx: u32, wire: &WireModel, batch: &mut WireIn
         else {
             continue;
         };
-        batch.key_segments.push(Entry3 {
+        batch.key_segments.push(Entry3::new(
             aabb,
-            value: KeySegmentRef {
+            KeySegmentRef {
                 wire: wire_idx,
                 start: start as u32,
             },
-        });
+        ));
     }
     append_triangle_entries(
         wire_idx,
@@ -811,13 +821,13 @@ fn append_wire_index_entries(wire_idx: u32, wire: &WireModel, batch: &mut WireIn
         })) else {
             continue;
         };
-        batch.glyphs.push(Entry3 {
+        batch.glyphs.push(Entry3::new(
             aabb,
-            value: GlyphRef {
+            GlyphRef {
                 wire: wire_idx,
                 start: start as u32,
             },
-        });
+        ));
     }
 }
 
@@ -833,7 +843,7 @@ impl InteractionHandleIndex {
                             && aabb[1] <= aabb[4]
                             && aabb[2] <= aabb[5]
                     })
-                    .map(|(value, aabb)| Entry3 { aabb, value })
+                    .map(|(value, aabb)| Entry3::new(aabb, value))
                     .collect(),
             ),
         }
@@ -893,83 +903,30 @@ impl InteractionIndex {
         #[cfg(not(target_arch = "wasm32"))]
         let collect_started = iced::time::Instant::now();
 
-        const CHUNK_SIZE: usize = 256;
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let batches: Vec<WireIndexBatch> = {
-            use crate::par::prelude::*;
-            wires
-                .par_chunks(CHUNK_SIZE)
-                .enumerate()
-                .map(|(chunk_idx, chunk)| {
-                    let mut batch = WireIndexBatch::with_capacity_for_chunk(chunk);
-                    let base_idx = (chunk_idx * CHUNK_SIZE) as u32;
-                    for (i, wire) in chunk.iter().enumerate() {
-                        append_wire_index_entries(base_idx + i as u32, wire, &mut batch);
-                    }
-                    batch
-                })
-                .collect()
-        };
-        #[cfg(target_arch = "wasm32")]
-        let batches: Vec<WireIndexBatch> = wires
-            .chunks(CHUNK_SIZE)
-            .enumerate()
-            .map(|(chunk_idx, chunk)| {
-                let mut batch = WireIndexBatch::with_capacity_for_chunk(chunk);
-                let base_idx = (chunk_idx * CHUNK_SIZE) as u32;
-                for (i, wire) in chunk.iter().enumerate() {
-                    append_wire_index_entries(base_idx + i as u32, wire, &mut batch);
-                }
-                batch
-            })
-            .collect();
-
+        // Write straight into final buffers. Flattening every worker's batch
+        // kept a second copy of almost the entire index alive during open.
+        let mut entries = WireIndexEntries::with_capacity(wires);
+        for (index, wire) in wires.iter().enumerate() {
+            append_wire_index_entries(index as u32, wire, &mut entries);
+        }
+        let WireIndexEntries {
+            wire_entries,
+            segments: segment_entries,
+            snap_points: snap_point_entries,
+            key_vertices: key_vertex_entries,
+            key_segments: key_segment_entries,
+            fill_triangles: fill_triangle_entries,
+            pick_triangles: pick_triangle_entries,
+            glyphs: glyph_entries,
+            unbounded_wires,
+            screen_unbounded_wires,
+            max_line_half_width_px,
+            max_marker_radius_fraction,
+        } = entries;
         #[cfg(not(target_arch = "wasm32"))]
         let collect_elapsed = collect_started.elapsed();
         #[cfg(not(target_arch = "wasm32"))]
-        let flatten_started = iced::time::Instant::now();
-
-        let total_wires: usize = batches.iter().map(|b| b.wire_entries.len()).sum();
-        let total_segments: usize = batches.iter().map(|b| b.segments.len()).sum();
-        let total_snaps: usize = batches.iter().map(|b| b.snap_points.len()).sum();
-        let total_key_verts: usize = batches.iter().map(|b| b.key_vertices.len()).sum();
-        let total_key_segs: usize = batches.iter().map(|b| b.key_segments.len()).sum();
-        let total_fills: usize = batches.iter().map(|b| b.fill_triangles.len()).sum();
-        let total_picks: usize = batches.iter().map(|b| b.pick_triangles.len()).sum();
-        let total_glyphs: usize = batches.iter().map(|b| b.glyphs.len()).sum();
-        let total_unbounded: usize = batches.iter().map(|b| b.unbounded_wires.len()).sum();
-        let total_screen_unbounded: usize =
-            batches.iter().map(|b| b.screen_unbounded_wires.len()).sum();
-
-        let mut wire_entries = Vec::with_capacity(total_wires);
-        let mut segment_entries = Vec::with_capacity(total_segments);
-        let mut snap_point_entries = Vec::with_capacity(total_snaps);
-        let mut key_vertex_entries = Vec::with_capacity(total_key_verts);
-        let mut key_segment_entries = Vec::with_capacity(total_key_segs);
-        let mut fill_triangle_entries = Vec::with_capacity(total_fills);
-        let mut pick_triangle_entries = Vec::with_capacity(total_picks);
-        let mut glyph_entries = Vec::with_capacity(total_glyphs);
-        let mut unbounded_wires = Vec::with_capacity(total_unbounded);
-        let mut screen_unbounded_wires = Vec::with_capacity(total_screen_unbounded);
-        let mut max_line_half_width_px = 0.0f32;
-        let mut max_marker_radius_fraction = 0.0f32;
-
-        for mut batch in batches {
-            max_line_half_width_px = max_line_half_width_px.max(batch.max_line_half_width_px);
-            max_marker_radius_fraction =
-                max_marker_radius_fraction.max(batch.max_marker_radius_fraction);
-            wire_entries.append(&mut batch.wire_entries);
-            segment_entries.append(&mut batch.segments);
-            snap_point_entries.append(&mut batch.snap_points);
-            key_vertex_entries.append(&mut batch.key_vertices);
-            key_segment_entries.append(&mut batch.key_segments);
-            fill_triangle_entries.append(&mut batch.fill_triangles);
-            pick_triangle_entries.append(&mut batch.pick_triangles);
-            glyph_entries.append(&mut batch.glyphs);
-            unbounded_wires.append(&mut batch.unbounded_wires);
-            screen_unbounded_wires.append(&mut batch.screen_unbounded_wires);
-        }
+        let spatial_started = iced::time::Instant::now();
 
         // Window/crossing selection starts with one conservative box per CAD
         // entity. Its wires remain grouped for exact boundary hit tests.
@@ -984,19 +941,14 @@ impl InteractionIndex {
             box_entity_wires.entry(handle).or_default().push(entry.value);
             box_bounds.entry(handle).and_modify(|bounds| {
                 for axis in 0..3 {
-                    bounds[axis] = bounds[axis].min(entry.aabb[axis]);
-                    bounds[axis + 3] = bounds[axis + 3].max(entry.aabb[axis + 3]);
+                    bounds[axis] = bounds[axis].min(entry.aabb.at(axis));
+                    bounds[axis + 3] = bounds[axis + 3].max(entry.aabb.at(axis + 3));
                 }
-            }).or_insert(entry.aabb);
+            }).or_insert_with(|| entry.aabb.xyz());
         }
         let box_entities = SpatialSet::build(box_bounds.into_iter()
-            .map(|(value, aabb)| Entry3 { aabb, value }).collect());
+            .map(|(value, aabb)| Entry3::new(aabb, value)).collect());
         let box_anonymous_wires = SpatialSet::build(box_anonymous);
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let flatten_elapsed = flatten_started.elapsed();
-        #[cfg(not(target_arch = "wasm32"))]
-        let spatial_started = iced::time::Instant::now();
 
         #[cfg(not(target_arch = "wasm32"))]
         let (
@@ -1008,7 +960,7 @@ impl InteractionIndex {
                     || {
                         crate::par::join(
                             || SpatialSet::build(wire_entries),
-                            || SpatialSet::build(segment_entries),
+                            || SegmentSet(SpatialSet::build(segment_entries)),
                         )
                     },
                     || {
@@ -1048,7 +1000,7 @@ impl InteractionIndex {
             glyphs,
         ) = (
             SpatialSet::build(wire_entries),
-            SpatialSet::build(segment_entries),
+            SegmentSet(SpatialSet::build(segment_entries)),
             SpatialSet::build(snap_point_entries),
             SpatialSet::build(key_vertex_entries),
             SpatialSet::build(key_segment_entries),
@@ -1059,16 +1011,17 @@ impl InteractionIndex {
         #[cfg(not(target_arch = "wasm32"))]
         if perf {
             crate::perf_record!(
-                "[perf] interaction-index-detail total={:.1}ms handles={:.1} collect={:.1} flatten={:.1} spatial={:.1}",
+                "[perf] interaction-index-detail total={:.1}ms handles={:.1} collect={:.1} spatial={:.1}",
                 build_started.elapsed().as_secs_f64() * 1000.0,
                 handles_elapsed.as_secs_f64() * 1000.0,
                 collect_elapsed.as_secs_f64() * 1000.0,
-                flatten_elapsed.as_secs_f64() * 1000.0,
                 spatial_started.elapsed().as_secs_f64() * 1000.0,
             );
         }
 
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            screen_preparing: std::sync::atomic::AtomicBool::new(false),
             wires,
             box_entities,
             box_entity_wires,
@@ -1089,17 +1042,37 @@ impl InteractionIndex {
         }
     }
 
-    /// Build every projected 3D broad phase before the index reaches the UI
-    /// thread. Perspective/orbit hover must never pay this one-time cost.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_screen_in_background(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering;
+
+        if self.screen_preparing.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let index = Arc::downgrade(self);
+        if std::thread::Builder::new()
+            .name("ocs-index-screen".into())
+            .spawn(move || {
+                if let Some(index) = index.upgrade() {
+                    index.prepare_screen();
+                }
+            })
+            .is_err()
+        {
+            self.screen_preparing.store(false, Ordering::Relaxed);
+        }
+    }
+
+    /// Prewarm the projected broad phases when entering a 3D view.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn prepare_screen(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
         crate::par::join(
             || {
                 crate::par::join(
                     || {
                         crate::par::join(
                             || self.wires.prepare_screen(),
-                            || self.segments.prepare_screen(),
+                            || self.segments.0.prepare_screen(),
                         )
                     },
                     || {
@@ -1127,17 +1100,6 @@ impl InteractionIndex {
                 )
             },
         );
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.wires.prepare_screen();
-            self.segments.prepare_screen();
-            self.snap_points.prepare_screen();
-            self.key_vertices.prepare_screen();
-            self.key_segments.prepare_screen();
-            self.fill_triangles.prepare_screen();
-            self.pick_triangles.prepare_screen();
-            self.glyphs.prepare_screen();
-        }
     }
 
     pub fn pick_radius_px(
@@ -1946,7 +1908,7 @@ impl std::fmt::Debug for InteractionIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InteractionIndex")
             .field("wires", &self.wire_handles.len())
-            .field("segments", &self.segments.entries.len())
+            .field("segments", &self.segments.0.entries.len())
             .field("fill_triangles", &self.fill_triangles.entries.len())
             .field("pick_triangles", &self.pick_triangles.entries.len())
             .finish()
@@ -3037,7 +2999,7 @@ fn finite_wire_aabb3(wire: &WireModel) -> Option<[f64; 6]> {
 
 fn wire_point(wire: &WireModel, index: usize) -> [f64; 3] {
     let high = wire.points[index];
-    let low = wire.points_low.get(index).copied().unwrap_or([0.0; 3]);
+    let low = wire.points_low.get(index).unwrap_or([0.0; 3]);
     [
         high[0] as f64 + low[0] as f64,
         high[1] as f64 + low[1] as f64,
@@ -3092,54 +3054,141 @@ fn append_triangle_entries(
         else {
             continue;
         };
-        out.push(Entry3 {
+        out.push(Entry3::new(
             aabb,
-            value: TriangleRef {
+            TriangleRef {
                 wire,
                 start: start as u32,
             },
-        });
+        ));
     }
 }
 
-fn aabb3_projects_into(
-    aabb: [f64; 6],
-    screen_rect: [f32; 4],
-    view_rot: Mat4,
+/// Precomputed 4-plane frustum + near-w guard for testing 3D world AABBs
+/// against a 2D screen rectangle without projecting all 8 corners per node.
+#[derive(Clone, Copy)]
+pub(crate) struct ScreenRectFrustum {
     eye: DVec3,
-    bounds: Rectangle,
-) -> bool {
-    let mut projected = [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    ];
-    for x in [aabb[0], aabb[3]] {
-        for y in [aabb[1], aabb[4]] {
-            for z in [aabb[2], aabb[5]] {
-                let clip = view_rot * (DVec3::new(x, y, z) - eye).as_vec3().extend(1.0);
-                if !clip.is_finite() || clip.w <= 1e-6 {
-                    return true;
-                }
-                let ndc = clip.truncate() / clip.w;
-                let sx = (ndc.x + 1.0) * 0.5 * bounds.width;
-                let sy = (1.0 - ndc.y) * 0.5 * bounds.height;
-                projected[0] = projected[0].min(sx);
-                projected[1] = projected[1].min(sy);
-                projected[2] = projected[2].max(sx);
-                projected[3] = projected[3].max(sy);
-            }
+    valid: bool,
+    w_pos: glam::Vec3,
+    w_neg: glam::Vec3,
+    w_d: f32,
+    planes: [(glam::Vec3, glam::Vec3, f32); 4],
+}
+
+impl ScreenRectFrustum {
+    pub(crate) fn new(
+        screen_rect: [f32; 4],
+        view_rot: Mat4,
+        eye: DVec3,
+        bounds: Rectangle,
+    ) -> Self {
+        let valid = bounds.width.is_finite()
+            && bounds.width > 0.0
+            && bounds.height.is_finite()
+            && bounds.height > 0.0
+            && screen_rect.iter().all(|v| v.is_finite())
+            && eye.is_finite();
+        if !valid {
+            return Self {
+                eye,
+                valid: false,
+                w_pos: glam::Vec3::ZERO,
+                w_neg: glam::Vec3::ZERO,
+                w_d: 0.0,
+                planes: [(glam::Vec3::ZERO, glam::Vec3::ZERO, 0.0); 4],
+            };
+        }
+        let r0 = view_rot.row(0);
+        let r1 = view_rot.row(1);
+        let r3 = view_rot.row(3);
+        let nx0 = screen_rect[0] / bounds.width * 2.0 - 1.0;
+        let nx1 = screen_rect[2] / bounds.width * 2.0 - 1.0;
+        let ny0 = 1.0 - screen_rect[3] / bounds.height * 2.0;
+        let ny1 = 1.0 - screen_rect[1] / bounds.height * 2.0;
+
+        let make_plane = |v: glam::Vec4| -> (glam::Vec3, glam::Vec3, f32) {
+            let n = v.truncate();
+            (n.max(glam::Vec3::ZERO), n.min(glam::Vec3::ZERO), v.w)
+        };
+        let r3_n = r3.truncate();
+        Self {
+            eye,
+            valid: true,
+            w_pos: r3_n.max(glam::Vec3::ZERO),
+            w_neg: r3_n.min(glam::Vec3::ZERO),
+            w_d: r3.w,
+            planes: [
+                make_plane(r0 - r3 * nx0),
+                make_plane(r3 * nx1 - r0),
+                make_plane(r1 - r3 * ny0),
+                make_plane(r3 * ny1 - r1),
+            ],
         }
     }
-    projected[2] >= screen_rect[0]
-        && projected[0] <= screen_rect[2]
-        && projected[3] >= screen_rect[1]
-        && projected[1] <= screen_rect[3]
+
+    #[inline]
+    pub(crate) fn aabb_intersects(&self, mins: [f64; 3], maxs: [f64; 3]) -> bool {
+        if !self.valid {
+            return true;
+        }
+        let lo = glam::Vec3::new(
+            (mins[0] - self.eye.x) as f32,
+            (mins[1] - self.eye.y) as f32,
+            (mins[2] - self.eye.z) as f32,
+        );
+        let hi = glam::Vec3::new(
+            (maxs[0] - self.eye.x) as f32,
+            (maxs[1] - self.eye.y) as f32,
+            (maxs[2] - self.eye.z) as f32,
+        );
+        let min_w = self.w_pos.dot(lo) + self.w_neg.dot(hi) + self.w_d;
+        if !min_w.is_finite() || min_w <= 1e-6 {
+            return true;
+        }
+        for &(p_pos, p_neg, d) in &self.planes {
+            let max_val = p_pos.dot(hi) + p_neg.dot(lo) + d;
+            if max_val < -1e-5 * (d.abs() + 1.0) {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 fn aabb_overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
     a[2] >= b[0] && a[0] <= b[2] && a[3] >= b[1] && a[1] <= b[3]
+}
+
+#[cfg(test)]
+mod spatial_bvh2_tests {
+    use super::*;
+
+    fn entry(x: f64, value: u32) -> Entry3<u32> {
+        Entry3::new([x, 0.0, 0.0, x + 1.0, 1.0, 0.0], value)
+    }
+
+    fn hits(bvh: &SpatialBvh2, entries: &[Entry3<u32>], query: [f64; 4]) -> Vec<u32> {
+        let mut out = Vec::new();
+        bvh.query(entries, query, &mut out);
+        out.sort_unstable();
+        out
+    }
+
+    /// One or two oversized entries that are not the first entries used to
+    /// panic inside parry ("key not present"), e.g. a single large table in a
+    /// drawing that otherwise holds only an xref.
+    #[test]
+    fn one_or_two_leaves_with_any_entry_index() {
+        let entries: Vec<_> = (0..5).map(|i| entry(f64::from(i) * 10.0, i)).collect();
+        let one = SpatialBvh2::build(&entries, vec![3]);
+        assert_eq!(hits(&one, &entries, [-100.0, -1.0, 100.0, 2.0]), vec![3]);
+        let two = SpatialBvh2::build(&entries, vec![2, 4]);
+        assert_eq!(hits(&two, &entries, [-100.0, -1.0, 100.0, 2.0]), vec![2, 4]);
+        assert_eq!(hits(&two, &entries, [39.5, 0.2, 40.5, 0.8]), vec![4]);
+        let three = SpatialBvh2::build(&entries, vec![1, 2, 4]);
+        assert_eq!(hits(&three, &entries, [9.5, 0.2, 10.5, 0.8]), vec![1]);
+    }
 }
 
 #[cfg(test)]

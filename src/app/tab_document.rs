@@ -336,6 +336,8 @@ pub(crate) struct DocumentTab {
     pub(super) ole_frames: std::collections::HashMap<u64, crate::entities::ole2frame::FrameState>,
     /// Node graph shown by the command line's graph button.
     pub(super) graph: crate::ui::node_graph::Graph,
+    /// The files that the graph's nodes read, read off the UI thread.
+    pub(super) graph_files: crate::app::node_graph::files::GraphFiles,
     /// Currently active UCS. `None` means WCS (identity transform).
     pub(super) active_ucs: Option<Ucs>,
     /// Open sketch, if CREATESKETCH is in effect. `None` is the normal
@@ -525,10 +527,88 @@ impl DocumentTab {
         }
     }
 
+    /// Take the exact categorized document boundary (API v27): the scene
+    /// journal's coalesced per-handle changes between the last published
+    /// epoch (`plugin_dirty_epoch`) and the tab's current geometry epoch,
+    /// classified into added/modified/deleted, folded with the drained
+    /// legacy region sets. The legacy sets keep their degrade-to-empty
+    /// semantics (`DocumentChangedRegions`, byte-identical stream for pre-27
+    /// plugins); the journal is the delta's honesty source — `None` (a gap,
+    /// eviction past the cap, or a whole-document/`full` bump) forces
+    /// `full_refresh_required` instead of a plausible but incomplete claim.
+    /// `snapshot_failed` (a failed V4 publication at this boundary) likewise
+    /// forces the flag and withdraws the snapshot claim: never cite a
+    /// snapshot that was not published. Desktop-only: the wasm32 build has
+    /// no plugin-host surface, and `ocs_plugin_api::host` does not exist
+    /// there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn take_document_boundary(
+        &mut self,
+        snapshot: Option<ocs_plugin_api::host::DocumentDeltaSnapshot>,
+        snapshot_failed: bool,
+    ) -> crate::plugin::v4_support::DocumentBoundary {
+        // The journal anchor must be captured BEFORE the drain resets it:
+        // these are the changes since the last published boundary.
+        let anchor = self.plugin_dirty_epoch;
+        let replay = self.scene.replay_since(anchor);
+        let (legacy_entities, records) = self.take_plugin_dirty();
+        let (mut added, mut modified, mut deleted) = (Vec::new(), Vec::new(), Vec::new());
+        let mut full_refresh_required = snapshot_failed;
+        match replay {
+            Some(changes) => {
+                for (handle, kind) in changes {
+                    match kind {
+                        crate::scene::ChangeKind::Added => added.push(handle),
+                        crate::scene::ChangeKind::Modified => modified.push(handle),
+                        crate::scene::ChangeKind::Removed => deleted.push(handle),
+                    }
+                }
+                // Deterministic wire shape: ascending handles, deduplicated
+                // (the replay already coalesces per handle; the sort fixes
+                // only the map-iteration order).
+                for list in [&mut added, &mut modified, &mut deleted] {
+                    list.sort_unstable();
+                    list.dedup();
+                }
+            }
+            None => {
+                full_refresh_required = true;
+            }
+        }
+        crate::plugin::v4_support::DocumentBoundary {
+            added,
+            modified,
+            deleted,
+            records,
+            legacy_entities,
+            snapshot: if snapshot_failed { None } else { snapshot },
+            full_refresh_required,
+        }
+    }
+
     /// The active WCS↔UCS converter for this tab — identity when no UCS is set.
     /// Every consumer that needs UCS-relative coordinates goes through this.
     pub(super) fn ucs_xform(&self) -> super::helpers::UcsXform {
         super::helpers::UcsXform::from_active(self.active_ucs.as_ref())
+    }
+
+    /// Rectangle width/height frame `(corner, width_axis, height_axis)` the
+    /// dynamic W/H boxes measure in: a rectangle grip's frame, or a command's
+    /// `RectSides` step whose `ref_point` gives a rotated width direction.
+    pub(super) fn dyn_rect_frame(&self) -> Option<(glam::DVec3, glam::DVec3, glam::DVec3)> {
+        if let Some(grip) = self.active_grip.as_ref() {
+            return grip.rectangle_frame;
+        }
+        if self.dyn_guide != crate::command::DynGuide::RectSides {
+            return None;
+        }
+        let (anchor, reference) = (self.dyn_anchor?, self.dyn_ref?);
+        let width_axis = (reference - anchor).normalize_or_zero();
+        if width_axis == glam::DVec3::ZERO {
+            return None;
+        }
+        let normal = self.ucs_xform().vec_to_wcs(glam::DVec3::Z);
+        Some((anchor, width_axis, normal.cross(width_axis).normalize_or_zero()))
     }
 
     /// World-space UCS origin in full f64 precision (stored f64 in the header /
@@ -818,7 +898,7 @@ impl DocumentTab {
 
     /// The document as a save writes it, with this session's xref load state.
     pub(super) fn document_for_save(&self) -> document::Document {
-        let mut document = self.scene.document_for_save();
+        let mut document = self.scene.document_for_save_with(crate::io::xref::strip_resolved_xref_content);
         self.xref_unloaded.write_flags(&mut document);
         document
     }
@@ -906,6 +986,7 @@ impl DocumentTab {
             props_asym_scale: std::collections::HashSet::new(),
             ole_frames: std::collections::HashMap::new(),
             graph: Default::default(),
+            graph_files: Default::default(),
             active_ucs: None,
             sketch_session: None,
             sketch_count: 0,
@@ -1482,6 +1563,9 @@ pub(super) struct PendingHistorySnapshot {
     /// removes a constraint a plugin created inside its scope.
     pub(super) parametric_constraints_before:
         Vec<crate::scene::parametric_constraints::ParametricConstraintSet>,
+    /// The drawing-wide parameter table when the scope opened. A step that
+    /// changes it (BricsCAD's visibility columns are parameters) puts it back.
+    pub(super) named_parameters_before: crate::scene::named_parameters::ParameterTable,
     /// Opened by a plugin's `push_undo`: while a plugin request runs, the
     /// commands it drives join this scope instead of closing it.
     pub(super) plugin_owned: bool,

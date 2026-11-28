@@ -377,16 +377,56 @@ fn extension_dictionary(
 /// referenced), so this is one evaluation of the fixed point.
 pub fn purge_candidates(document: &Document, open_edits: &[Handle]) -> Vec<String> {
     let dynamic = dynamic_block_handles(document);
+    let (handles, names) = referenced_blocks(document);
     document
         .block_records
         .iter()
         .filter(|record| {
             protected_reason(document, record, &dynamic).is_none()
                 && !open_edits.contains(&record.handle)
-                && references_of(document, &record.name).is_empty()
+                && !handles.contains(&record.handle)
+                && !names.contains(&record.name.to_ascii_uppercase())
+                && dynamic_variant_references(document, record).is_empty()
         })
         .map(|record| record.name.clone())
         .collect()
+}
+
+/// Every block handle and (upper-case) name the drawing references, in one
+/// pass: what [`references_of`] finds for one record, for all of them. A
+/// per-record scan made PURGE quadratic in blocks x entities (#3231).
+fn referenced_blocks(document: &Document) -> (HashSet<Handle>, HashSet<String>) {
+    let mut handles = HashSet::new();
+    let mut names = HashSet::new();
+    for entity in document.entities() {
+        for use_ in entity_block_uses(document, entity, 1.0) {
+            if !use_.block.is_null() {
+                handles.insert(use_.block);
+            }
+            names.insert(use_.insert.block_name.to_ascii_uppercase());
+        }
+    }
+    for style in document.dim_styles.iter() {
+        handles.extend([style.dimblk, style.dimblk1, style.dimblk2, style.dimldrblk]);
+        for name in [&style.dimblk_name, &style.dimblk1_name, &style.dimblk2_name] {
+            names.insert(name.to_ascii_uppercase());
+        }
+    }
+    for object in document.objects.values() {
+        if let ObjectType::MultiLeaderStyle(style) = object {
+            handles.extend(style.arrowhead_handle);
+            handles.extend(style.block_content_handle);
+        }
+    }
+    for line_type in document.line_types.iter() {
+        for symbol in crate::scene::convert::dgn_linestyle::symbol_blocks(document, &line_type.name)
+        {
+            handles.insert(symbol.block);
+        }
+    }
+    handles.remove(&Handle::NULL);
+    names.remove("");
+    (handles, names)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -460,22 +500,40 @@ pub fn delete(
 pub fn erase(scene: &mut Scene, name: &str) -> Option<usize> {
     let stored = scene.document.block_records.get(name.trim())?.name.clone();
     let references = references_of(&scene.document, &stored);
-    Some(erase_definition(scene, &stored, &references))
+    let inserts: Vec<Handle> = references
+        .iter()
+        .filter(|reference| reference.kind == BlockReferenceKind::Insert)
+        .map(|reference| reference.source)
+        .collect();
+    Some(erase_definitions(scene, &[stored], &inserts))
 }
 
-/// Erase the definition named `stored`: its members, both markers and the
-/// referencing INSERTs in `references`. Returns how many entities went.
-fn erase_definition(scene: &mut Scene, stored: &str, references: &[BlockReference]) -> usize {
-    let Some(record) = scene.document.block_records.get(stored) else {
-        return 0;
-    };
-    let mut victims: Vec<Handle> = record.entity_handles.clone();
-    victims.push(record.block_entity_handle);
-    victims.push(record.block_end_handle);
-    for reference in references {
-        if reference.kind == BlockReferenceKind::Insert {
-            victims.push(reference.source);
+/// Erase several definitions [`purge_candidates`] cleared, in one pass over
+/// the drawing (one at a time, PURGE re-scanned it per block, #3231).
+/// Returns how many of the records were there and went.
+pub fn erase_unreferenced(scene: &mut Scene, names: &[String]) -> usize {
+    let stored: Vec<String> = names
+        .iter()
+        .filter_map(|name| scene.document.block_records.get(name.trim()))
+        .map(|record| record.name.clone())
+        .collect();
+    erase_definitions(scene, &stored, &[]);
+    stored.len()
+}
+
+/// Erase the definitions named `stored`: their members, both markers and the
+/// referencing `inserts`. Returns how many entities went.
+fn erase_definitions(scene: &mut Scene, stored: &[String], inserts: &[Handle]) -> usize {
+    let mut victims: Vec<Handle> = inserts.to_vec();
+    for name in stored {
+        if let Some(record) = scene.document.block_records.get(name) {
+            victims.extend_from_slice(&record.entity_handles);
+            victims.push(record.block_entity_handle);
+            victims.push(record.block_end_handle);
         }
+    }
+    if victims.is_empty() && stored.is_empty() {
+        return 0;
     }
     victims.sort_unstable();
     victims.dedup();
@@ -485,6 +543,11 @@ fn erase_definition(scene: &mut Scene, stored: &str, references: &[BlockReferenc
         .filter(|h| scene.document.get_entity(*h).is_some())
         .collect();
     let erased = present.len();
+    let removed_changes: Vec<(Handle, crate::scene::ChangeKind)> = present
+        .iter()
+        .copied()
+        .map(|h| (h, crate::scene::ChangeKind::Removed))
+        .collect();
     scene.erase_entities(&present);
     // `erase_entities` honours layer locks; a member on a locked layer would
     // otherwise dangle against a record that no longer exists.
@@ -494,12 +557,16 @@ fn erase_definition(scene: &mut Scene, stored: &str, references: &[BlockReferenc
         .filter(|h| scene.document.get_entity(*h).is_some())
         .collect();
     for handle in survivors {
+        scene.remove_image_definition_reactor(handle);
         scene.document.remove_entity(handle);
+        scene.clear_derived_caches_for(handle);
     }
-    scene.document.block_records.remove(stored);
+    for name in stored {
+        scene.document.block_records.remove(name);
+    }
     drop_orphaned_draw_order_tables(&mut scene.document);
     scene.invalidate_dependency_index();
-    scene.bump_geometry();
+    scene.bump_entities_restyled_with_block_deps(&removed_changes, &[], stored);
     erased
 }
 
@@ -571,29 +638,42 @@ pub fn rename(
     if let Some(EntityType::Block(block)) = scene.document.get_entity_mut(marker) {
         block.name = new.clone();
     }
-    repoint_name_references(scene, &stored, &new);
+    let (repointed, changed_dim_styles) = repoint_name_references(scene, &stored, &new);
     scene.invalidate_dependency_index();
-    scene.bump_geometry();
+    if !changed_dim_styles.is_empty() {
+        scene.invalidate_dim_style_dependencies_many(&changed_dim_styles);
+    }
+    scene.bump_entities_restyled_with_block_deps(&repointed, &[handle], &[stored, new]);
     Ok(handle)
 }
 
 /// Every name-based reference follows a rename: INSERTs, a dimension's
 /// picture-block name and the dimension styles' arrow-block names.
-fn repoint_name_references(scene: &mut Scene, stored: &str, new: &str) {
+fn repoint_name_references(
+    scene: &mut Scene,
+    stored: &str,
+    new: &str,
+) -> (Vec<(Handle, crate::scene::ChangeKind)>, Vec<String>) {
+    let mut repointed = Vec::new();
     for entity in scene.document.entities_mut() {
         match entity {
             EntityType::Insert(insert) if insert.block_name.eq_ignore_ascii_case(stored) => {
                 insert.block_name = new.to_owned();
+                repointed.push((insert.common.handle, crate::scene::ChangeKind::Modified));
             }
             EntityType::Dimension(dimension)
                 if dimension.base().block_name.eq_ignore_ascii_case(stored) =>
             {
+                let h = dimension.base().common.handle;
                 dimension.base_mut().block_name = new.to_owned();
+                repointed.push((h, crate::scene::ChangeKind::Modified));
             }
             _ => {}
         }
     }
+    let mut changed_dim_styles = Vec::new();
     for style in scene.document.dim_styles.iter_mut() {
+        let mut touched = false;
         for field in [
             &mut style.dimblk_name,
             &mut style.dimblk1_name,
@@ -601,9 +681,14 @@ fn repoint_name_references(scene: &mut Scene, stored: &str, new: &str) {
         ] {
             if field.eq_ignore_ascii_case(stored) {
                 *field = new.to_owned();
+                touched = true;
             }
         }
+        if touched {
+            changed_dim_styles.push(style.name.clone());
+        }
     }
+    (repointed, changed_dim_styles)
 }
 
 fn record_of<'a>(document: &'a Document, name: &str) -> Result<&'a BlockRecord, BlockServiceError> {

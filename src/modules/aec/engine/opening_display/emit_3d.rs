@@ -99,7 +99,7 @@ pub(super) fn opening_native_material_handle(
 
 pub(super) fn emit_opening_solid_3d(
     scene: &mut Scene,
-    body: cadkernel::brep::Body,
+    body: ocs_solid::model::Brep,
     opening_handle: Handle,
     opening_owner_handle: Handle,
     opening_layer: Option<&str>,
@@ -154,7 +154,7 @@ pub(super) fn emit_opening_solid_3d(
 
 pub(super) fn emit_opening_accessory_3d(
     scene: &mut Scene,
-    body: Option<cadkernel::brep::Body>,
+    body: Option<ocs_solid::model::Brep>,
     opening_handle: Handle,
     opening_owner_handle: Handle,
     opening_layer: Option<&str>,
@@ -275,7 +275,7 @@ pub fn build_opening_glazing_3d(
     frame_thickness: f64,
     shape: OpeningShape,
     spring_height: f64,
-) -> Option<cadkernel::brep::Body> {
+) -> Option<ocs_solid::model::Brep> {
     let hw = width * 0.5;
     let ft = frame_thickness.max(0.02).min(hw * 0.45);
     let (_outer, inner) = opening_elevation_loops(shape, width, height, spring_height, ft, false);

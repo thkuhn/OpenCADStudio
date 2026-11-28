@@ -20,12 +20,15 @@ src/ui/properties.rs
 src/ui/command_line.rs
 src/ui/node_graph.rs
 src/ui/window/graphic_attributes.rs
+src/ui/window/gradient_editor.rs
 src/ui/window/browser.rs
 src/ui/window/pc_manager.rs
 src/ui/window/authoring_palettes.rs
 src/ui/window/tool_palettes.rs
 src/ui/window/parameters_manager.rs
 src/ui/window/count_palette.rs
+src/ui/window/bricscad_visibility.rs
+src/ui/window/files_palette.rs
 src/ui/window/layer_walk.rs
 src/ui/window/quick_calc/view.rs
 src/ui/window/quick_calc/variables_view.rs
@@ -36,6 +39,7 @@ src/ui/window/layers.rs
 src/ui/window/sheet_set.rs
 src/ui/window/plugin_panel.rs
 src/ui/window/assistant.rs
+src/ui/interface_settings.rs
 "
 count() {
     # Comments do not count.

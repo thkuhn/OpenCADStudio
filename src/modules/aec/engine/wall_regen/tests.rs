@@ -179,8 +179,8 @@ fn test_build_sloped_layer_solid_stepped_facets() {
     let solid1 = build_sloped_layer_solid_3d(&footprint1, &bulges, &wall, None, 0.0, 3.0).unwrap();
     let solid2 = build_sloped_layer_solid_3d(&footprint2, &bulges, &wall, None, 0.0, 3.0).unwrap();
 
-    assert!(solid1.validate().is_empty());
-    assert!(solid2.validate().is_empty());
+    assert!(solid1.validate().is_ok());
+    assert!(solid2.validate().is_ok());
 
     let (min1, max1) = crate::scene::model::solid_model::extent(&solid1).expect("solid1 extent");
     let (min2, max2) = crate::scene::model::solid_model::extent(&solid2).expect("solid2 extent");
@@ -225,8 +225,8 @@ fn test_build_sloped_layer_solid_partial_facet_fallback() {
     let solid1 = build_sloped_layer_solid_3d(&footprint1, &bulges, &wall, None, 0.0, 2.8).unwrap();
     let solid2 = build_sloped_layer_solid_3d(&footprint2, &bulges, &wall, None, 0.0, 2.8).unwrap();
 
-    assert!(solid1.validate().is_empty());
-    assert!(solid2.validate().is_empty());
+    assert!(solid1.validate().is_ok());
+    assert!(solid2.validate().is_ok());
 
     let (min1, max1) = crate::scene::model::solid_model::extent(&solid1).expect("solid1 extent");
     let (min2, max2) = crate::scene::model::solid_model::extent(&solid2).expect("solid2 extent");
@@ -279,7 +279,7 @@ fn test_partition_and_build_multi_facets_with_uncovered_section() {
     let mut solids = Vec::new();
     for (fp, bulges) in &partitions {
         let s = build_sloped_layer_solid_3d(fp, bulges, &wall, None, 0.0, 2.8).expect("solid build");
-        assert!(s.validate().is_empty());
+        assert!(s.validate().is_ok());
         solids.push((fp.clone(), s));
     }
 

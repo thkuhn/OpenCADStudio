@@ -3,7 +3,7 @@
 //! format on the right, a live preview and the field expression below.
 
 use iced::widget::{
-    button, checkbox, column, container, pick_list, row, scrollable, text, text_input, Space,
+    Space, button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Element, Fill, Length};
 
@@ -140,7 +140,7 @@ pub fn nav_nodes(
     db: &document::sheet_set::SheetSetDatabase,
     views: bool,
 ) -> Vec<(u16, String, String, bool)> {
-    use document::sheet_set::{number_and_title, ComponentKind, Element as SsElement};
+    use document::sheet_set::{ComponentKind, Element as SsElement, number_and_title};
     let set = db.sheet_set();
     let mut out = vec![(0, set.id().to_string(), db.name().to_string(), false)];
     if views {
@@ -203,7 +203,7 @@ pub fn nav_props(
     id: &str,
 ) -> Vec<(String, String, &'static str)> {
     use document::sheet_set::{
-        custom_properties, ComponentKind, CUSTOM_SHEET_PROP, CUSTOM_SHEET_SET_PROP,
+        CUSTOM_SHEET_PROP, CUSTOM_SHEET_SET_PROP, ComponentKind, custom_properties,
     };
     let Some(el) = db.find(id) else {
         return Vec::new();
@@ -566,6 +566,8 @@ pub struct FieldDialogState {
     /// evaluator (`AcObjProp.16.2`); `None` for a new field.
     pub object_versioned: Option<bool>,
     pub formula: String,
+    /// What each `%<…>%` operand of the formula shows as in the formula box.
+    pub operand_labels: Vec<String>,
     /// Indexes into codec FORMULA_FORMATS and FORMULA_PRECISIONS.
     pub formula_format: usize,
     pub formula_precision: usize,
@@ -616,7 +618,43 @@ pub struct FieldDialogState {
     pub examples: Vec<String>,
 }
 
+/// The number format of a formula or object property field. A new field
+/// starts from the one the last numeric field was placed with (#3288).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NumberFormat {
+    format: usize,
+    precision: usize,
+    conversion: String,
+    prefix: String,
+    suffix: String,
+    decimal_separator: usize,
+    thousands_separator: usize,
+}
+
 impl FieldDialogState {
+    /// The number format chosen, or `None` for a field that has none.
+    pub fn number_format(&self) -> Option<NumberFormat> {
+        matches!(self.name, "Formula" | "Object").then(|| NumberFormat {
+            format: self.formula_format,
+            precision: self.formula_precision,
+            conversion: self.conversion.clone(),
+            prefix: self.prefix.clone(),
+            suffix: self.suffix.clone(),
+            decimal_separator: self.decimal_separator,
+            thousands_separator: self.thousands_separator,
+        })
+    }
+
+    pub fn set_number_format(&mut self, format: &NumberFormat) {
+        self.formula_format = format.format;
+        self.formula_precision = format.precision;
+        self.conversion = format.conversion.clone();
+        self.prefix = format.prefix.clone();
+        self.suffix = format.suffix.clone();
+        self.decimal_separator = format.decimal_separator;
+        self.thousands_separator = format.thousands_separator;
+    }
+
     /// The rows of the field list: the category's fields, and under Document
     /// the drawing's custom properties after them, in stored order.
     pub fn entries(&self) -> Vec<(String, bool, FieldDialogMsg)> {
@@ -659,6 +697,7 @@ impl FieldDialogState {
             object_prop: None,
             object_versioned: None,
             formula: String::new(),
+            operand_labels: Vec::new(),
             formula_format: 0,
             formula_precision: 0,
             conversion: String::new(),
@@ -1418,9 +1457,11 @@ fn format_panel<'a>(state: &'a FieldDialogState) -> Element<'a, Message> {
         .spacing(8)
         .into(),
         FieldKind::BlockPlaceholder => match &state.placeholder_block {
-            None => column![text(t!("Only accessible in the block editor"))
-                .size(12)
-                .style(muted_style)]
+            None => column![
+                text(t!("Only accessible in the block editor"))
+                    .size(12)
+                    .style(muted_style)
+            ]
             .into(),
             Some(block) => {
                 let (_, _, format) =
@@ -1868,12 +1909,12 @@ pub fn view<'a>(
             card(
                 t!("Formula").into_owned(),
                 column![
-                    text_input("(12+3)*2", &state.formula)
-                        .size(12)
-                        .padding([8, 8])
-                        .font(iced::Font::MONOSPACE)
-                        .style(field_style)
-                        .on_input(|v| msg(FieldDialogMsg::Formula(v))),
+                    crate::ui::formula_input::formula_input(
+                        &state.formula,
+                        &state.operand_labels,
+                        "(12+3)*2",
+                        |v| msg(FieldDialogMsg::Formula(v)),
+                    ),
                     row![
                         table_button(t!("Average").into_owned(), "Average"),
                         table_button(t!("Sum").into_owned(), "Sum"),

@@ -20,17 +20,11 @@
 
 use super::OpenCADStudio;
 use rustc_hash::FxHashMap;
-mod pgp;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
-
-/// The shipped default alias file, embedded at compile time. Its aliases live in
-/// `assets/ocad.pgp` — not in Rust — so the defaults are just data in the same
-/// format the user edits. On first launch this text is written verbatim to the
-/// user's config folder (comments and all) as the starting `ocad.pgp`; only that
-/// user copy is read thereafter. This embedded copy is the first-run seed /
-/// factory default.
-const DEFAULT_ALIASES_PGP: &str = include_str!("../../assets/ocad.pgp");
+pub(crate) use crate::command::aliases::{
+    default_alias_rows, default_map, parse_pgp, pgp, DEFAULT_ALIASES_PGP,
+};
 
 /// Path to the user's alias file, `<config>/ocad.pgp`. `None` when the platform
 /// config base can't be resolved (headless, no `HOME`).
@@ -86,8 +80,8 @@ const WEB_ALIAS_KEY: &str = "opencadstudio.aliases";
 /// (SPELL); version 14 the multileader set (MLE, LEAD; LE and MLA retargeted,
 /// MLR / MLAL / QL dropped); version 15 TS (TABLESTYLE) and CT (CTABLESTYLE);
 /// version 16 dropped WO (WIPEOUT has no alias); version 17 DDLTYPE
-/// (LINETYPE).
-const DEFAULT_ALIASES_VERSION: u32 = 18;
+/// (LINETYPE); version 19 DST, DDIM and DIMSTY (DIMSTYLE).
+const DEFAULT_ALIASES_VERSION: u32 = 19;
 
 #[cfg(target_arch = "wasm32")]
 const WEB_ALIAS_VERSION_KEY: &str = "opencadstudio.aliases.version";
@@ -126,6 +120,7 @@ fn introduced_at(version: u32) -> &'static [(&'static str, &'static str)] {
         14 => &[("MLE", "MLEADEREDIT"), ("LEAD", "LEADER")],
         15 => &[("TS", "TABLESTYLE"), ("CT", "CTABLESTYLE")],
         17 => &[("DDLTYPE", "LINETYPE")],
+        19 => &[("DST", "DIMSTYLE"), ("DDIM", "DIMSTYLE"), ("DIMSTY", "DIMSTYLE")],
         _ => &[],
     }
 }
@@ -183,13 +178,6 @@ fn migrate_aliases(stored: &mut FxHashMap<String, String>, from_version: u32) ->
     changed
 }
 
-/// Parse `.pgp` text into an `alias → command` map, both uppercased. Skips blank
-/// lines and `;` comments; tolerates a leading `*` on the command and arbitrary
-/// whitespace padding.
-fn parse_pgp(body: &str) -> FxHashMap<String, String> {
-    pgp::parse(body).into_iter().collect()
-}
-
 /// Serialize an `alias → command` map to `.pgp` text with a header and aligned
 /// columns, sorted by alias for a stable, diffable file.
 pub(super) fn to_pgp(map: &FxHashMap<String, String>) -> String {
@@ -204,19 +192,6 @@ pub(super) fn to_pgp(map: &FxHashMap<String, String>) -> String {
         out.push_str(&format!("{:<10}*{}\n", format!("{alias},"), cmd));
     }
     out
-}
-
-/// The built-in defaults, parsed from the embedded `.pgp`. Used when no user
-/// file exists yet (or can't be reached, e.g. wasm).
-fn default_map() -> FxHashMap<String, String> {
-    parse_pgp(DEFAULT_ALIASES_PGP)
-}
-
-/// Sorted factory-default rows for the ALIASEDIT reset action.
-pub(crate) fn default_alias_rows() -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = default_map().into_iter().collect();
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    rows
 }
 
 /// Load the alias table at boot. Native reads `ocad.pgp`; web reads the same
@@ -326,10 +301,40 @@ pub(super) fn save_map(map: &FxHashMap<String, String>) -> std::io::Result<()> {
     }
 }
 
+/// Workbook rows (alias, command) as PGP lines; Export's header row is left out.
+fn alias_rows_as_pgp(rows: &[Vec<String>]) -> String {
+    let header = |cell: &str, english: &str, local: &str| {
+        cell.eq_ignore_ascii_case(english) || cell == local
+    };
+    let (alias, command) = (crate::t!("Alias"), crate::t!("Command"));
+    let mut text = String::new();
+    for (i, row) in rows.iter().enumerate() {
+        let cell = |k: usize| row.get(k).map_or("", |c| c.trim());
+        if i == 0 && header(cell(0), "Alias", &alias) && header(cell(1), "Command", &command) {
+            continue;
+        }
+        text.push_str(&format!("{},*{}\n", cell(0), cell(1)));
+    }
+    text
+}
+
 impl OpenCADStudio {
     /// Merge into the working buffer only. Apply persists; closing can discard.
     pub(super) fn import_alias_pgp(&mut self, bytes: &[u8]) {
-        let parsed = pgp::parse(&pgp::decode(bytes));
+        // A workbook is the two columns Export writes (#3444): read its rows
+        // as PGP lines so they pass the same checks.
+        let text = if bytes.starts_with(b"PK\x03\x04") {
+            match crate::app::annotation_data::workbook_first_sheet_rows(bytes) {
+                Ok(rows) => alias_rows_as_pgp(&rows),
+                Err(error) => {
+                    self.command_line.push_error(&format!("PGP: {error}"));
+                    return;
+                }
+            }
+        } else {
+            pgp::decode(bytes)
+        };
+        let parsed = pgp::parse(&text);
         let known = crate::command::all_registered_command_names();
         let mut rows: FxHashMap<String, String> = self
             .alias_editor_rows

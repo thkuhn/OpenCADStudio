@@ -425,9 +425,54 @@ impl OpenCADStudio {
             sections.extend(object_sections);
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(entity, document::EntityType::Dimension(_)) {
+            let document = &self.tabs[i].scene.document;
+            let count = crate::io::xref::ifc_slice::unresolved(document, Some(handle), None);
+            if count > 0 {
+                sections.push(crate::scene::model::object::PropSection {
+                    title: "IFC XREF".into(),
+                    props: vec![crate::entities::common::ro_prop(
+                        "Unresolved points",
+                        "ifc_xref_unresolved",
+                        format!("{count} (value may be stale). Use DIMREASSOCIATE."),
+                    )],
+                });
+            }
+        }
+
         {
             use crate::entities::common::ro_prop;
-            let xd = &source_entity.common().extended_data;
+            let common = source_entity.common();
+            let xd = &common.extended_data;
+            let ifc_source = crate::ifc_plan::source::read(common);
+            if let Some(source) = &ifc_source {
+                let mut props = Vec::new();
+                if let Some(file) = source.file {
+                    props.push(ro_prop(
+                        &crate::tr!("ifc2plan", "source-file"),
+                        "ifc_file",
+                        file,
+                    ));
+                }
+                for (index, element) in source.elements.iter().enumerate() {
+                    let (field, label) = if element.global_id.is_empty() {
+                        ("ifc_step_id", format!("#{}", element.step_id))
+                    } else {
+                        ("ifc_global_id", element.global_id.to_owned())
+                    };
+                    let title = if source.elements.len() == 1 {
+                        element.ifc_type.to_owned()
+                    } else {
+                        format!("{} {}", index + 1, element.ifc_type)
+                    };
+                    props.push(ro_prop(&title, field, label));
+                }
+                sections.push(crate::scene::model::object::PropSection {
+                    title: crate::tr!("ifc2plan", "source"),
+                    props,
+                });
+            }
             if !xd.is_empty() && !matches!(source_entity, document::EntityType::Ole2Frame(_)) {
                 let mut xd_props = Vec::new();
                 // A hyperlink shows on its own row; inspection data is the
@@ -442,6 +487,7 @@ impl OpenCADStudio {
                             != document::entities::CENTERLINE_XDATA_APPLICATION
                         // A cloud's arc length is its Arc Length row.
                         && rec.application_name != crate::entities::revcloud::APP
+                        && !(ifc_source.is_some() && rec.application_name == crate::ifc_plan::source::APPLICATION)
                 }) {
                     let value_text = rec
                         .values
@@ -1051,6 +1097,15 @@ impl OpenCADStudio {
                     custom_properties.extend(Self::visibility_property(doc, handle));
                 }
                 custom_properties.extend(Self::visible_blocks_property(doc, handle));
+                // A BricsCAD parametric block's states, switched from a list
+                // outside the Block Editor and Test Block.
+                custom_properties.extend(Self::bricscad_visibility_properties(
+                    doc,
+                    self.tabs[i].id,
+                    handle,
+                    self.tabs[i].active_block_edit_session().is_none()
+                        && self.tabs[i].block_test.is_none(),
+                ));
                 if !custom_properties.is_empty() {
                     sections.push(crate::scene::model::object::PropSection {
                         title: t!("Custom").into_owned(),
@@ -2037,17 +2092,36 @@ impl OpenCADStudio {
                     .iter_mut()
                     .find(|row| row.field == height_field)
                 {
+                    let fixed_tooltip = match &row.value {
+                        crate::scene::model::object::PropValue::ReadOnlyWithTooltip {
+                            tooltip,
+                            ..
+                        } => Some(tooltip.clone()),
+                        _ => None,
+                    };
                     let editable = !aligned
                         && !matches!(
                             row.value,
                             crate::scene::model::object::PropValue::ReadOnly(_)
+                                | crate::scene::model::object::PropValue::ReadOnlyWithTooltip { .. }
                         );
-                    *row = crate::entities::common::num_prop(
-                        t!("Paper text height").as_ref(),
-                        height_field,
-                        paper_height,
-                        editable,
-                    );
+                    *row = if let Some(tooltip) = fixed_tooltip {
+                        crate::scene::model::object::Property {
+                            label: t!("Paper text height").into_owned(),
+                            field: height_field,
+                            value: crate::scene::model::object::PropValue::ReadOnlyWithTooltip {
+                                value: crate::entities::common::format_length(paper_height),
+                                tooltip,
+                            },
+                        }
+                    } else {
+                        crate::entities::common::num_prop(
+                            t!("Paper text height").as_ref(),
+                            height_field,
+                            paper_height,
+                            editable,
+                        )
+                    };
                 }
             }
             insert_row_after(
@@ -2329,7 +2403,32 @@ impl OpenCADStudio {
         })
     }
 
-    pub(crate) fn refresh_properties(&mut self) {        // A 186 468-entity selection spends ~112 ms in here. Split it into the
+    /// Selection-commit callers go through this: below the aggregate cap the
+    /// panel rebuilds inline (cheap, and immediate for automation tests); over
+    /// it — where the build can cost ~100 ms on a 186 k-entity selection — the
+    /// rebuild is deferred to the next frame so the committing click or box
+    /// release is not blocked behind it.
+    pub(super) fn queue_properties_refresh(&mut self, i: usize) {
+        if self.tabs[i].scene.selected.len() > MAX_PROP_AGGREGATE {
+            self.properties_refresh_pending = Some(i);
+            return;
+        }
+        self.refresh_properties();
+    }
+
+    /// Runs the deferred Properties rebuild queued by
+    /// [`Self::queue_properties_refresh`].
+    pub(super) fn on_properties_refresh_tick(&mut self) -> iced::Task<super::Message> {
+        if let Some(i) = self.properties_refresh_pending.take() {
+            if i < self.tabs.len() {
+                self.refresh_properties();
+            }
+        }
+        iced::Task::none()
+    }
+
+    pub(crate) fn refresh_properties(&mut self) {
+        // A 186 468-entity selection spends ~112 ms in here. Split it into the
         // three phases that can own that: resolving the selected handles,
         // building the panel, and syncing the ribbon.
         let t_all = crate::perf::enabled().then(iced::time::Instant::now);
@@ -2372,33 +2471,8 @@ impl OpenCADStudio {
             crate::entities::common::set_fixed_text_heights(&self.tabs[i].scene.document);
         }
 
-        let layer_names: Vec<String> = self.tabs[i]
-            .scene
-            .document
-            .layers
-            .iter()
-            .map(|l| l.name.clone())
-            // The reference's hidden system layers (`*ADSK_CONSTRAINTS`) stay out.
-            .filter(|name| !name.starts_with('*'))
-            .collect();
-        let linetype_items: Vec<ui::properties::LinetypeItem> = self.tabs[i]
-            .scene
-            .document
-            .line_types
-            .iter()
-            .map(|lt| {
-                let name = if lt.name.is_empty() {
-                    "ByLayer".to_string()
-                } else {
-                    lt.name.clone()
-                };
-                let art = linetypes::extract_pattern(&lt.description);
-                ui::properties::LinetypeItem { name, art }
-            })
-            .chain(super::layers::catalog_linetype_items(
-                &self.tabs[i].scene.document,
-            ))
-            .collect();
+        let layer_names = property_layer_names(&self.tabs[i].scene.document);
+        let linetype_items = property_linetype_items(&self.tabs[i].scene.document);
         let text_style_names: Vec<String> = self.tabs[i]
             .scene
             .document
@@ -3764,8 +3838,8 @@ handles={handles_ms:.1} panel={:.1} ribbon={ribbon_ms:.1} tail={:.1} selected={}
     /// Drive the Home-ribbon Layer / Color / Linetype / Lineweight dropdowns
     /// from the current entity selection. With no selection the ribbon falls
     /// back to the active creation defaults (per-tab active_layer + ByLayer).
-    /// Mixed selections keep the prior value (we'd need a UI "*Varies*"
-    /// marker to do better).
+    /// A selection on several layers shows *VARIES* in the layer combo; mixed colors,
+    /// linetypes and lineweights keep the prior value.
     pub(super) fn sync_ribbon_from_selection(&mut self) {
         let i = self.active_tab;
         // The Start (welcome) tab has no document — keep the ribbon's
@@ -3851,10 +3925,12 @@ handles={handles_ms:.1} panel={:.1} ribbon={ribbon_ms:.1} tail={:.1} selected={}
                 _ => {}
             }
         }
-        if !layer_mixed {
-            if let Some(l) = layer {
-                self.ribbon.active_layer = l;
-            }
+        if layer_mixed {
+            // Different layers: *VARIES* (as in Properties), not the current
+            // layer's name. A layer name cannot hold '*', so no layer matches.
+            self.ribbon.active_layer = VARIES_LABEL.to_string();
+        } else if let Some(l) = layer {
+            self.ribbon.active_layer = l;
         }
         if !color_mixed {
             if let Some(c) = color {
@@ -3930,11 +4006,16 @@ handles={handles_ms:.1} panel={:.1} ribbon={ribbon_ms:.1} tail={:.1} selected={}
                     .take(limit as usize + 1)
                     .count()
                     > limit as usize;
-            let selected = if over_limit {
+            let mut selected = if over_limit {
                 Vec::new()
             } else {
                 self.tabs[i].scene.selected_entities()
             };
+            // The MTEXT open in the in-place editor shows the editor's frame
+            // and ruler, not its own grips.
+            if let Some(editing) = self.tabs[i].scene.mtext_editor_hidden() {
+                selected.retain(|entry| entry.0 != editing);
+            }
             let single_aec = if over_limit {
                 None
             } else {
@@ -4207,6 +4288,14 @@ handles={handles_ms:.1} panel={:.1} ribbon={ribbon_ms:.1} tail={:.1} selected={}
                 self.tabs[i].scene.annotation_scale,
                 annotation_scale_handle,
             );
+        }
+        if let document::EntityType::MText(mtext) = contextual.as_ref() {
+            if let Some(grips) = crate::entities::mtext::grips_on_drawn_box(
+                mtext,
+                &self.tabs[i].scene.document,
+            ) {
+                entity_grips = grips;
+            }
         }
         if crate::scene::model::solid_history::has_specialized_primitive_properties(
             &self.tabs[i].scene.document,
@@ -4655,7 +4744,9 @@ handles={handles_ms:.1} panel={:.1} ribbon={ribbon_ms:.1} tail={:.1} selected={}
             entity.as_entity_mut().set_layer(layer);
         } else if !preserve_entity_layer {
             // DIMLAYER and MLEADERLAYER put new dimensions and
-            // multileaders on their own layers.
+            // multileaders on their own layers; the other layer variables
+            // put new hatches, external references and the new objects of
+            // REVCLOUD, TABLE and MVIEW on theirs.
             let xref = match &entity {
                 document::EntityType::Insert(insert) => self.tabs[i]
                     .scene
@@ -4673,6 +4764,12 @@ handles={handles_ms:.1} panel={:.1} ribbon={ribbon_ms:.1} tail={:.1} selected={}
                 self.new_variable_layer(i, "HATCHLAYER")
             } else if xref {
                 self.new_variable_layer(i, "XREFLAYER")
+            } else if let Some(name) = self.tabs[i]
+                .active_cmd
+                .as_ref()
+                .and_then(|command| super::commands::command_layer_variable(command.name()))
+            {
+                self.new_variable_layer(i, name)
             } else {
                 self.tabs[i].active_layer.clone()
             };
@@ -5211,23 +5308,44 @@ pub(super) fn aggregate_sections(
                 _ => None,
             })
             .sum::<f64>();
-        for section in result.iter_mut() {
-            if let Some(at) = section.props.iter().position(|p| p.field == "length") {
-                section.props.insert(
-                    at + 1,
-                    crate::scene::model::object::Property {
-                        label: t!("Total length").into_owned(),
-                        field: "total_length",
-                        value: crate::scene::model::object::PropValue::ReadOnly(
-                            crate::entities::common::format_length(total),
-                        ),
-                    },
-                );
-                break;
-            }
-        }
+        insert_total(&mut result, "length", t!("Total length").into_owned(), "total_length", crate::entities::common::format_length(total));
+    }
+    // Several polylines: their summed area and length below each row
+    // (#3528).
+    if selected.len() > 1
+        && selected
+            .iter()
+            .all(|(_, entity)| matches!(entity, document::EntityType::LwPolyline(_)))
+    {
+        use crate::entities::traits::MassPropsCalc;
+        let (area, length) = selected
+            .iter()
+            .filter_map(|(_, entity)| match entity {
+                document::EntityType::LwPolyline(pline) => Some(pline.mass_props()),
+                _ => None,
+            })
+            .fold((0.0, 0.0), |(a, l), mp| (a + mp.area, l + mp.perimeter));
+        insert_total(&mut result, "area", t!("Total area").into_owned(), "total_area", crate::entities::common::format_area(area));
+        insert_total(&mut result, "length", t!("Total length").into_owned(), "total_length", crate::entities::common::format_length(length));
     }
     result
+}
+
+/// Inserts a read-only total row below the first row of `field`.
+fn insert_total(result: &mut [crate::scene::model::object::PropSection], field: &str, label: String, total_field: &'static str, value: String) {
+    for section in result.iter_mut() {
+        if let Some(at) = section.props.iter().position(|p| p.field == field) {
+            section.props.insert(
+                at + 1,
+                crate::scene::model::object::Property {
+                    label,
+                    field: total_field,
+                    value: crate::scene::model::object::PropValue::ReadOnly(value),
+                },
+            );
+            return;
+        }
+    }
 }
 
 fn aggregate_solid_history_sections(
@@ -6002,48 +6120,8 @@ fn dim_lineweight_label(dimlwd: i16) -> String {
     crate::entities::common::lineweight_label(dimlwd)
 }
 
-/// Human-readable INSUNITS name (DXF group 70 unit codes).
-pub(in crate::app) fn insunits_name(code: i16) -> &'static str {
-    match code {
-        1 => "Inches",
-        2 => "Feet",
-        3 => "Miles",
-        4 => "Millimeters",
-        5 => "Centimeters",
-        6 => "Meters",
-        7 => "Kilometers",
-        8 => "Microinches",
-        9 => "Mils",
-        10 => "Yards",
-        11 => "Angstroms",
-        12 => "Nanometers",
-        13 => "Microns",
-        14 => "Decimeters",
-        15 => "Decameters",
-        16 => "Hectometers",
-        17 => "Gigameters",
-        18 => "Astronomical Units",
-        19 => "Light Years",
-        20 => "Parsecs",
-        21 => "US Survey Feet",
-        22 => "US Survey Inches",
-        23 => "US Survey Yards",
-        24 => "US Survey Miles",
-        0 => "Unitless",
-        _ => "Unknown",
-    }
-}
-
-/// Unit-conversion scale for a new INSERT.
-pub(in crate::app) fn insert_unit_scale(host_units: i16, src_units: i16) -> Option<f64> {
-    let host_mm = insunits_to_mm(host_units)?;
-    let src_mm = insunits_to_mm(src_units)?;
-    let ratio = src_mm / host_mm;
-    if !ratio.is_finite() || (ratio - 1.0).abs() <= 1e-9 {
-        return None;
-    }
-    Some(ratio)
-}
+pub(crate) use crate::entities::units::{insunits_name, insunits_to_mm};
+pub(crate) use crate::modules::insert::insert_block::insert_unit_scale;
 
 pub(in crate::app) fn format_unit_factor(factor: f64) -> String {
     let magnitude = factor.abs();
@@ -6052,37 +6130,6 @@ pub(in crate::app) fn format_unit_factor(factor: f64) -> String {
     } else {
         format!("{factor:.4}")
     }
-}
-
-/// Convert INSUNITS (DXF group 70) to millimetres.
-pub(crate) fn insunits_to_mm(code: i16) -> Option<f64> {
-    Some(match code {
-        1 => 25.4,                       // Inches
-        2 => 304.8,                      // Feet
-        3 => 1_609_344.0,                // Miles
-        4 => 1.0,                        // Millimeters
-        5 => 10.0,                       // Centimeters
-        6 => 1_000.0,                    // Meters
-        7 => 1_000_000.0,                // Kilometers
-        8 => 0.000_025_4,                // Microinches
-        9 => 0.025_4,                    // Mils
-        10 => 914.4,                     // Yards
-        11 => 1.0e-7,                    // Angstroms
-        12 => 1.0e-6,                    // Nanometers
-        13 => 0.001,                     // Microns
-        14 => 100.0,                     // Decimeters
-        15 => 10_000.0,                  // Decameters
-        16 => 100_000.0,                 // Hectometers
-        17 => 1.0e12,                    // Gigameters
-        18 => 1.495_978_707e14,          // Astronomical Units
-        19 => 9.460_730_472_580_8e18,    // Light Years
-        20 => 3.085_677_581_491_367e19,  // Parsecs
-        21 => 1_200_000.0 / 3_937.0,     // US Survey Feet
-        22 => 100_000.0 / 3_937.0,       // US Survey Inches
-        23 => 3_600_000.0 / 3_937.0,     // US Survey Yards
-        24 => 6_336_000_000.0 / 3_937.0, // US Survey Miles
-        _ => return None,
-    })
 }
 
 fn apply_insert_unit_scale(ins: &mut document::entities::Insert, ratio: f64) -> bool {
@@ -6666,10 +6713,11 @@ mod chprop_integration_tests {
     /// Converting the site to `apply_property_op` moved the snapshot
     /// to *before* the mutation. This test exercises the command end
     /// to end and asserts that undo actually restores the prior colour.
-    #[ignore = "CLI CHPROP dispatch via run_command_line / automation-run does not mutate the entity in this test setup; the undo-ordering fix in the converted CLI site is covered at the helper level by `apply_property_op_tests::applies_to_each_handle_sets_dirty_and_mutates` and the strengthened `missing_entity_does_not_abort_loop`."]
     #[test]
     fn cli_chprop_undo_restores_previous_state() {
         let mut app = OpenCADStudio::new_for_test();
+        // The command line refuses a command while no drawing is open.
+        let _ = app.automation_op(r#"{"op":"new"}"#);
         let i = app.active_tab;
         let h = line_handle(&mut app);
         let original = app.tabs[i]
@@ -7097,7 +7145,7 @@ mod grip_limit_tests {
         app.show_viewcube = false;
         app.show_ucs_icon = false;
         app.ucs_icon_at_origin = false;
-        app.selection_cycling = true;
+        app.selection_cycling = 2;
 
         let saved = app.current_settings();
         let mut restored = OpenCADStudio::new_for_test();
@@ -7106,7 +7154,7 @@ mod grip_limit_tests {
         assert!(!restored.show_viewcube, "the ViewCube must stay off");
         assert!(!restored.show_ucs_icon);
         assert!(!restored.ucs_icon_at_origin);
-        assert!(restored.selection_cycling);
+        assert_eq!(restored.selection_cycling, 2);
     }
 
     /// The Options card writes these four straight onto the app and relies on
@@ -7117,7 +7165,8 @@ mod grip_limit_tests {
     fn the_selection_settings_survive_a_save_and_load() {
         let mut app = OpenCADStudio::new_for_test();
         app.pick_add = false;
-        app.pick_drag_rect = true;
+        app.pick_drag_mode = 1;
+        app.pick_auto = 1;
         app.pick_box = 11;
         app.grip_object_limit = 0;
 
@@ -7126,7 +7175,8 @@ mod grip_limit_tests {
         restored.apply_settings(&saved);
 
         assert!(!restored.pick_add);
-        assert!(restored.pick_drag_rect);
+        assert_eq!(restored.pick_drag_mode, 1);
+        assert_eq!(restored.pick_auto, 1);
         assert_eq!(restored.pick_box, 11);
         assert_eq!(
             restored.grip_object_limit, 0,
@@ -7229,6 +7279,32 @@ mod aggregation_tests {
         let layer = row(&sections, "layer").expect("a layer row");
         assert!(format!("{:?}", layer.value).contains("WALLS"));
     }
+
+    // Objects on two layers: the toolbar layer combo shows *VARIES* instead of
+    // showing the current layer (0) as if both were on it.
+    #[test]
+    fn a_selection_on_two_layers_shows_varies_in_the_toolbar_layer_combo() {
+        let mut app = crate::app::OpenCADStudio::new_for_test();
+        let _ = app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        assert!(!app.tabs[i].is_start);
+        let a = app.tabs[i].scene.add_entity(line("WALLS", 1));
+        let b = app.tabs[i].scene.add_entity(line("DOORS", 1));
+        app.tabs[i].scene.select_entity(a, true);
+        app.sync_ribbon_from_selection();
+        assert_eq!(app.ribbon.active_layer, "WALLS");
+        app.tabs[i].scene.select_entity(b, false);
+        app.sync_ribbon_from_selection();
+        assert_eq!(app.ribbon.active_layer, "*VARIES*");
+        // Back to one layer, and to nothing selected: the current layer.
+        app.tabs[i].scene.deselect_all();
+        app.tabs[i].scene.select_entity(b, true);
+        app.sync_ribbon_from_selection();
+        assert_eq!(app.ribbon.active_layer, "DOORS");
+        app.tabs[i].scene.deselect_all();
+        app.sync_ribbon_from_selection();
+        assert_eq!(app.ribbon.active_layer, "0");
+    }
 }
 
 #[cfg(test)]
@@ -7313,5 +7389,72 @@ mod custom_class_title_tests {
             .expect("committed line");
         let (_, title) = app.entity_property_sections(i, handle, source, &Vec::new(), None, 0);
         assert_eq!(title, "Line");
+    }
+}
+
+/// The layers a Layer row offers: the reference's hidden system layers
+/// (`*ADSK_CONSTRAINTS`) stay out.
+pub(crate) fn property_layer_names(doc: &document::Document) -> Vec<String> {
+    doc.layers
+        .iter()
+        .map(|l| l.name.clone())
+        .filter(|name| !name.starts_with('*'))
+        .collect()
+}
+
+/// The linetypes a Linetype row offers: the drawing's, then the catalog's.
+pub(crate) fn property_linetype_items(
+    doc: &document::Document,
+) -> Vec<ui::properties::LinetypeItem> {
+    doc.line_types
+        .iter()
+        .map(|lt| {
+            let name = if lt.name.is_empty() {
+                "ByLayer".to_string()
+            } else {
+                lt.name.clone()
+            };
+            let art = linetypes::extract_pattern(&lt.description);
+            ui::properties::LinetypeItem { name, art }
+        })
+        .chain(super::layers::catalog_linetype_items(doc))
+        .collect()
+}
+
+#[cfg(test)]
+mod polyline_total_tests {
+    use super::aggregate_sections;
+    use document::entities::LwPolyline;
+    use document::types::Vector2;
+    use document::{EntityType, Handle};
+
+    fn square(x: f64, side: f64) -> EntityType {
+        let mut pline = LwPolyline::from_points(vec![
+            Vector2::new(x, 0.0),
+            Vector2::new(x + side, 0.0),
+            Vector2::new(x + side, side),
+            Vector2::new(x, side),
+        ]);
+        pline.close();
+        EntityType::LwPolyline(pline)
+    }
+
+    fn row(sections: &[crate::scene::model::object::PropSection], field: &str) -> Option<String> {
+        sections.iter().flat_map(|s| &s.props).find(|p| p.field == field).map(|p| match &p.value {
+            crate::scene::model::object::PropValue::ReadOnly(v) => v.clone(),
+            other => panic!("{field}: {other:?}"),
+        })
+    }
+
+    /// #3528: several polylines show their summed area and length.
+    #[test]
+    fn several_polylines_show_their_total_area_and_length() {
+        let (a, b) = (square(0.0, 2.0), square(10.0, 3.0));
+        let selected = [(Handle::new(1), &a), (Handle::new(2), &b)];
+        let sections = aggregate_sections(&selected, &[], None, None, None);
+        assert_eq!(row(&sections, "total_area"), Some(crate::entities::common::format_area(13.0)));
+        assert_eq!(row(&sections, "total_length"), Some(crate::entities::common::format_length(20.0)));
+        // One polyline has no totals.
+        assert_eq!(row(&aggregate_sections(&selected[..1], &[], None, None, None), "total_area"), None);
     }
 }

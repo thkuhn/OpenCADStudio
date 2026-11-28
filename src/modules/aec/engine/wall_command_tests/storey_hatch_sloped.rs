@@ -464,7 +464,7 @@ fn test_wall_with_multiple_openings_regeneration_performance() {
         if let Some(EntityType::Solid3D(_)) = scene.document.get_entity(*h) {
             solid_count += 1;
             if let Some(body) = scene.solid_models.get(h) {
-                assert!(body.validate().is_empty(), "Derived wall solid must be valid B-Rep");
+                assert!(body.validate().is_ok(), "Derived wall solid must be valid B-Rep");
             }
         }
     }
@@ -477,7 +477,7 @@ fn test_wall_with_multiple_openings_regeneration_performance() {
         let children = crate::modules::aec::engine::opening_display::collect_opening_display_children(&scene, op.handle);
         for ch in children {
             if let Some(body) = scene.solid_models.get(&ch) {
-                assert!(body.validate().is_empty(), "Opening 3D component must be valid B-Rep");
+                assert!(body.validate().is_ok(), "Opening 3D component must be valid B-Rep");
             }
         }
     }
@@ -525,7 +525,7 @@ fn test_sloped_wall_solid_3d_generation() {
     )
     .expect("sloped solid created");
 
-    assert!(body.validate().is_empty(), "Sloped wall solid must be valid closed B-Rep");
+    assert!(body.validate().is_ok(), "Sloped wall solid must be valid closed B-Rep");
 
     let z_start = wall.top_z_at_xy(0.0, 0.0);
     let z_end = wall.top_z_at_xy(10.0, 0.0);
@@ -548,7 +548,7 @@ fn test_sloped_wall_solid_3d_generation() {
     )
     .expect("sloped insulation solid created");
 
-    assert!(ins_body.validate().is_empty(), "Insulation layer solid must be valid closed B-Rep");
+    assert!(ins_body.validate().is_ok(), "Insulation layer solid must be valid closed B-Rep");
 }
 
 #[test]
@@ -588,7 +588,7 @@ fn test_sloped_wall_scene_regeneration() {
         if let Some(EntityType::Solid3D(_)) = scene.document.get_entity(h) {
             solids_found += 1;
             if let Some(body) = scene.solid_models.get(&h) {
-                assert!(body.validate().is_empty(), "Sloped wall solid model must be valid 2-manifold B-Rep");
+                assert!(body.validate().is_ok(), "Sloped wall solid model must be valid 2-manifold B-Rep");
             }
         }
     }
@@ -645,7 +645,7 @@ fn test_sloped_wall_with_opening_regeneration() {
     for h in touched {
         if let Some(EntityType::Solid3D(_)) = scene.document.get_entity(h) {
             if let Some(body) = scene.solid_models.get(&h) {
-                assert!(body.validate().is_empty(), "Rest-wall body must be valid closed B-Rep");
+                assert!(body.validate().is_ok(), "Rest-wall body must be valid closed B-Rep");
                 solid_bodies.push(body);
             }
         }
@@ -769,7 +769,7 @@ fn build_and_export_sloped_walls_dxf_example() {
         for h in touched {
             if let Some(EntityType::Solid3D(_)) = scene.document.get_entity(h) {
                 if let Some(body) = scene.solid_models.get(&h) {
-                    assert!(body.validate().is_empty(), "Solid B-Rep must be watertight and valid");
+                    assert!(body.validate().is_ok(), "Solid B-Rep must be watertight and valid");
                 }
             }
         }

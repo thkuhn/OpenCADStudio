@@ -27,30 +27,7 @@ use crate::command::{CadCommand, CmdOption, CmdResult, InputKind};
 use crate::scene::model::underlay_vector::{
     By, DgnDimLook, DgnDimStyle, DgnElement, DgnGeom, DgnImport, P3,
 };
-
-/// What one import reads and where it goes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct DgnImportRequest {
-    pub path: String,
-    pub model: String,
-    /// Sub units (else master units) become drawing units.
-    pub sub_units: bool,
-    /// Text nodes become one TEXT per line (else one MTEXT).
-    pub explode_text_nodes: bool,
-    /// Into the current drawing (else a new one).
-    pub current_drawing: bool,
-    /// In the current drawing: every imported layer, block and text style
-    /// name gets "<file> - <model>$0$" as prefix (else names the drawing
-    /// already has keep the existing definitions).
-    pub prefix_duplicates: bool,
-    /// What becomes of the model's reference attachments.
-    pub references: ReferenceMode,
-    /// What an earlier translation of a reference already on disk gets.
-    pub existing_reference: ExistingReference,
-    /// The text code page of a V7 file (e.g. 1250 for Czech/Slovak files).
-    /// V7 names no page; `None` keeps the historical 1252 decoding.
-    pub code_page: Option<u16>,
-}
+pub use crate::command::requests::{DgnImportRequest, ExistingReference, ReferenceMode};
 
 /// Named equivalents of the -DGNIMPORT prompt answers. `None` and blank model,
 /// units and mapping answers select the command's defaults. A numeric
@@ -115,29 +92,9 @@ impl std::fmt::Display for DgnImportError {
 
 impl std::error::Error for DgnImportError {}
 
-/// The External DGN references choice: translated into drawings attached
-/// as external references, left out, or attached as DGN underlays.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ReferenceMode {
-    Translate,
-    #[default]
-    Ignore,
-    Underlay,
-}
-
-/// A translated reference drawing that already exists: asked about,
-/// overwritten, or kept.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ExistingReference {
-    #[default]
-    Prompt,
-    Overwrite,
-    Keep,
-}
-
 /// The objects of an import: layers (name, colour), text styles (name, font
 /// file), blocks (name, objects) and the model's objects, in file order.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Converted {
     pub layers: Vec<(String, Color)>,
     /// Layers that come in turned off.
@@ -148,6 +105,140 @@ pub struct Converted {
     pub dim_styles: Vec<(String, Option<DimStyle>)>,
     pub blocks: Vec<(String, Vec<EntityType>)>,
     pub entities: Vec<EntityType>,
+}
+
+/// What an import reads from its files, made off the UI thread
+/// ([`prepare_import`]): the model, its objects converted, and the
+/// reference attachments that are placed.
+#[derive(Clone)]
+pub struct PreparedImport {
+    pub import: DgnImport,
+    pub converted: Converted,
+    pub references: Vec<PreparedReference>,
+}
+
+impl std::fmt::Debug for PreparedImport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedImport")
+            .field("entities", &self.converted.entities.len())
+            .field("references", &self.references.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A reference attachment that is placed: the attachment, the file it
+/// names as found beside the host file, and the model it shows. For a
+/// translation, `converted` is the model to write as "<file>-<model>.dwg";
+/// none when the drawing is already there and is kept. `drawing` is that
+/// drawing written and read on the import's worker, or why it could not
+/// be written; none when nothing read it there yet.
+#[derive(Clone)]
+pub struct PreparedReference {
+    pub reference: crate::scene::model::underlay_vector::DgnReference,
+    pub file: std::path::PathBuf,
+    pub model: String,
+    pub converted: Option<Converted>,
+    pub drawing: Option<Result<crate::io::xref::XrefRead, String>>,
+}
+
+/// The drawing a translated reference is written to, beside its file.
+pub fn reference_drawing(file: &std::path::Path, model: &str) -> std::path::PathBuf {
+    let stem = file
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    // The model name comes from the file: made a plain file name so the
+    // drawing is written in the reference's folder.
+    file.with_file_name(format!("{stem}-{}.dwg", symbol_name(model)))
+}
+
+/// Reads and converts what an import places, without the app: the
+/// request's model, then each reference attachment the request keeps.
+/// This is the part of DGNIMPORT that reads files, so it runs on a worker.
+pub fn prepare_import(request: &DgnImportRequest) -> Result<PreparedImport, DgnImportError> {
+    let Some(import) = crate::scene::model::underlay_vector::dgn_import(
+        &request.path,
+        &request.model,
+        request.code_page,
+    ) else {
+        return Err(DgnImportError::InvalidDgn);
+    };
+    prepare_read(request, import)
+}
+
+/// [`prepare_import`] after the model is read: the model converted, then
+/// its reference attachments.
+fn prepare_read(
+    request: &DgnImportRequest,
+    import: DgnImport,
+) -> Result<PreparedImport, DgnImportError> {
+    let converted = convert(&import, request.sub_units, request.explode_text_nodes);
+    let no_references = request.references == ReferenceMode::Ignore || import.references.is_empty();
+    if converted.entities.is_empty() && no_references {
+        return Err(DgnImportError::EmptyModel);
+    }
+    let references = if request.references == ReferenceMode::Ignore {
+        Vec::new()
+    } else {
+        import
+            .references
+            .iter()
+            .filter_map(|reference| prepare_reference(request, reference))
+            .collect()
+    };
+    Ok(PreparedImport {
+        import,
+        converted,
+        references,
+    })
+}
+
+/// One reference attachment for [`prepare_import`]; none when its file is
+/// not found, names no model, or (for a translation that writes the
+/// drawing) cannot be read.
+fn prepare_reference(
+    request: &DgnImportRequest,
+    reference: &crate::scene::model::underlay_vector::DgnReference,
+) -> Option<PreparedReference> {
+    use crate::scene::model::underlay_vector::{dgn_import, dgn_import_models};
+    let host_dir = std::path::Path::new(&request.path)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
+    // A relative name is beside the host file; failing that, the file
+    // of that name in the host's folder.
+    let named = std::path::Path::new(&reference.file.replace('\\', "/")).to_path_buf();
+    let joined = host_dir.join(&named);
+    let file = if joined.is_file() {
+        joined
+    } else {
+        host_dir.join(named.file_name().unwrap_or_default())
+    };
+    let path = file.to_string_lossy().into_owned();
+    crate::scene::model::pdf_raster::source_bytes(&path)?;
+    let model = if reference.model.is_empty() {
+        dgn_import_models(&path).and_then(|m| m.into_iter().next())?
+    } else {
+        reference.model.clone()
+    };
+    let mut converted = None;
+    if request.references != ReferenceMode::Underlay {
+        // ponytail: "Prompt to overwrite" asks nothing and keeps the existing
+        // drawing, like "Do not overwrite"; add a confirmation if wanted.
+        let write = !reference_drawing(&file, &model).is_file()
+            || request.existing_reference == ExistingReference::Overwrite;
+        if write {
+            let source = dgn_import(&path, &model, request.code_page)?;
+            converted = Some(convert(&source, false, request.explode_text_nodes));
+        }
+    }
+    Some(PreparedReference {
+        reference: reference.clone(),
+        file,
+        model,
+        converted,
+        drawing: None,
+    })
 }
 
 /// A DGN weight (0-31) as a lineweight (1/100 mm), as the Standard mapping
@@ -2051,6 +2142,12 @@ pub fn parse_mapping_token(text: &str) -> Result<(String, Option<u16>), String> 
     parse_mapping(text).map_err(|error| error.to_string())
 }
 
+/// The read of a file named at the -DGNIMPORT prompt: its models, checked
+/// by a read of the first; or the error to report.
+pub fn read_models_for_prompt(path: &str) -> Result<Vec<String>, String> {
+    import_models(path).map_err(|error| error.to_string())
+}
+
 /// Read the same design-model list, and apply the same first-model readability
 /// check, as the command's filename step.
 fn import_models(path: &str) -> Result<Vec<String>, DgnImportError> {
@@ -2165,6 +2262,8 @@ impl DgnImportRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Path,
+    /// The file named at the prompt is read off the UI thread.
+    Reading,
     Model,
     ListModels,
     Conversion,
@@ -2180,6 +2279,8 @@ pub struct DgnImportCommand {
     sub_units: bool,
     /// The effective V7 text code page (None: 1252), resolved at mapping.
     code_page: Option<u16>,
+    /// The file read off the UI thread.
+    reading: Option<String>,
 }
 
 impl Default for DgnImportCommand {
@@ -2197,6 +2298,7 @@ impl DgnImportCommand {
             model: String::new(),
             sub_units: false,
             code_page: None,
+            reading: None,
         }
     }
 
@@ -2205,9 +2307,17 @@ impl DgnImportCommand {
         if path.is_empty() {
             return CmdResult::NeedPoint;
         }
-        let models = match import_models(&path) {
+        self.step = Step::Reading;
+        self.reading = Some(path.clone());
+        CmdResult::ReadDgnForImport(path)
+    }
+
+    /// The command goes on with what the read of the file named at the
+    /// prompt found: the model prompt, or the error.
+    fn take_models(&mut self, path: String, read: Result<Vec<String>, String>) -> CmdResult {
+        let models = match read {
             Ok(models) => models,
-            Err(error) => return CmdResult::ReportError(error.to_string()),
+            Err(error) => return CmdResult::ReportError(error),
         };
         self.path = path;
         self.model = models[0].clone();
@@ -2284,6 +2394,7 @@ impl CadCommand for DgnImportCommand {
     fn prompt(&self) -> String {
         match self.step {
             Step::Path => "Enter filename for DGN import:".to_string(),
+            Step::Reading => "Reading the file…".to_string(),
             Step::Model => format!("Enter name of model or [?] <{}>:", self.models[0]),
             Step::ListModels => "Enter model(s) to list <*>:".to_string(),
             Step::Conversion => "Specify conversion units [Master/Sub] <Master>:".to_string(),
@@ -2302,7 +2413,7 @@ impl CadCommand for DgnImportCommand {
 
     fn input_kind(&self) -> InputKind {
         match self.step {
-            Step::Path | Step::Model => InputKind::FreeText,
+            Step::Path | Step::Reading | Step::Model => InputKind::FreeText,
             _ => InputKind::SingleToken,
         }
     }
@@ -2314,6 +2425,8 @@ impl CadCommand for DgnImportCommand {
     fn on_text_input(&mut self, text: &str) -> Option<CmdResult> {
         Some(match self.step {
             Step::Path => self.accept_path(text),
+            // Input waits until the read ends.
+            Step::Reading => CmdResult::NeedPoint,
             Step::Model => self.accept_model(text),
             Step::ListModels => {
                 let models = self.models.clone();
@@ -2329,6 +2442,24 @@ impl CadCommand for DgnImportCommand {
                 other => other,
             },
         })
+    }
+
+    fn waits_for_read(&self) -> bool {
+        self.reading.is_some()
+    }
+
+    fn on_dgn_import_read(
+        &mut self,
+        path: &str,
+        read: Result<Vec<String>, String>,
+    ) -> Option<CmdResult> {
+        // `reading` is set only with the Reading step, and taken here.
+        if self.reading.as_deref() != Some(path) {
+            return None;
+        }
+        let path = self.reading.take()?;
+        self.step = Step::Path;
+        Some(self.take_models(path, read))
     }
 
     fn on_enter(&mut self) -> CmdResult {
@@ -2729,3 +2860,11 @@ mod cell_color_tests {
         assert!(!line_by_block(&v7(cells)));
     }
 }
+
+#[cfg(test)]
+#[path = "dgn_import_test_files.rs"]
+pub(crate) mod test_files;
+
+#[cfg(test)]
+#[path = "dgn_import_prepare_tests.rs"]
+mod prepare_tests;

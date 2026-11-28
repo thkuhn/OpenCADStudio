@@ -863,7 +863,7 @@ fn test_parametric_3d_solids_for_openings() {
 
     // 1. Frame3D (Rectangle)
     let frame_body = build_opening_frame_3d(width, height, ft, depth, OpeningShape::Rectangle, 0.0).expect("build frame 3d");
-    assert!(frame_body.validate().is_empty(), "Frame B-Rep body must be topologically valid");
+    assert!(frame_body.validate().is_ok(), "Frame B-Rep body must be topologically valid");
     let (min_f, max_f) = crate::scene::model::solid_model::extent(&frame_body).expect("frame extent");
     assert!((max_f[0] - min_f[0] - width).abs() < 1e-3, "Frame width must match 1.20");
     assert!((max_f[2] - min_f[2] - height).abs() < 1e-3, "Frame height must match 1.40");
@@ -871,38 +871,38 @@ fn test_parametric_3d_solids_for_openings() {
 
     // 2. Frame3D (Circle, Arch, Triangle)
     let circle_frame = build_opening_frame_3d(1.0, 1.0, 0.05, depth, OpeningShape::Circle, 0.0).expect("build circle frame");
-    assert!(circle_frame.validate().is_empty(), "Circle Frame B-Rep body must be topologically valid");
+    assert!(circle_frame.validate().is_ok(), "Circle Frame B-Rep body must be topologically valid");
 
     let arch_frame = build_opening_frame_3d(1.0, 1.8, 0.05, depth, OpeningShape::Arch, 1.2).expect("build arch frame");
-    assert!(arch_frame.validate().is_empty(), "Arch Frame B-Rep body must be topologically valid");
+    assert!(arch_frame.validate().is_ok(), "Arch Frame B-Rep body must be topologically valid");
 
     let tri_frame = build_opening_frame_3d(1.2, 1.0, 0.05, depth, OpeningShape::Triangle(TriangleVariant::IsoscelesUp), 0.0).expect("build tri frame");
-    assert!(tri_frame.validate().is_empty(), "Triangle Frame B-Rep body must be topologically valid");
+    assert!(tri_frame.validate().is_ok(), "Triangle Frame B-Rep body must be topologically valid");
 
     // 3. Leaf3D (Window left hinge, Window right hinge, Door left hinge)
     let leaf_body = build_opening_leaf_3d(width, height, ft, 45.0, LeafOperation::left(), SwingSide::Exterior, false, OpeningShape::Rectangle, 0.0)
         .expect("build leaf 3d left");
-    assert!(leaf_body.validate().is_empty(), "Leaf B-Rep body must be topologically valid");
+    assert!(leaf_body.validate().is_ok(), "Leaf B-Rep body must be topologically valid");
 
     let leaf_right = build_opening_leaf_3d(width, height, ft, 30.0, LeafOperation::right(), SwingSide::Exterior, false, OpeningShape::Rectangle, 0.0)
         .expect("build leaf 3d right");
-    assert!(leaf_right.validate().is_empty(), "Right leaf B-Rep body must be topologically valid");
+    assert!(leaf_right.validate().is_ok(), "Right leaf B-Rep body must be topologically valid");
 
     let door_leaf = build_opening_leaf_3d(0.90, 2.10, 0.05, 90.0, LeafOperation::left(), SwingSide::Exterior, true, OpeningShape::Rectangle, 0.0)
         .expect("build door leaf 3d");
-    assert!(door_leaf.validate().is_empty(), "Door leaf B-Rep body must be topologically valid");
+    assert!(door_leaf.validate().is_ok(), "Door leaf B-Rep body must be topologically valid");
 
     // 4. Glazing3D (Rectangle, Circle, Arch)
     let glass_body = build_opening_glazing_3d(width, height, ft, OpeningShape::Rectangle, 0.0).expect("build glass 3d");
-    assert!(glass_body.validate().is_empty(), "Glass B-Rep body must be topologically valid");
+    assert!(glass_body.validate().is_ok(), "Glass B-Rep body must be topologically valid");
     let (min_g, max_g) = crate::scene::model::solid_model::extent(&glass_body).expect("glass extent");
     assert!((max_g[1] - min_g[1] - 0.02).abs() < 1e-3, "Glass pane thickness must be 0.02m (2cm)");
 
     let circle_glass = build_opening_glazing_3d(1.0, 1.0, 0.05, OpeningShape::Circle, 0.0).expect("build circle glass");
-    assert!(circle_glass.validate().is_empty(), "Circle glass B-Rep body must be topologically valid");
+    assert!(circle_glass.validate().is_ok(), "Circle glass B-Rep body must be topologically valid");
 
     let arch_glass = build_opening_glazing_3d(1.0, 1.8, 0.05, OpeningShape::Arch, 1.2).expect("build arch glass");
-    assert!(arch_glass.validate().is_empty(), "Arch glass B-Rep body must be topologically valid");
+    assert!(arch_glass.validate().is_ok(), "Arch glass B-Rep body must be topologically valid");
 }
 
 #[test]

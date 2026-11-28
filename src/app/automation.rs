@@ -13,20 +13,28 @@
 //! - `{"op":"entities"}`                     — summary count by entity type
 //! - `{"op":"save","path":"out.dwg"}`        — write the document (path optional
 //!                                             once opened/saved)
+//! - `{"op":"civil_station_offset",...}`     — the point at an alignment's
+//!                                             station, offset_distance across
+//!                                             it (read)
+//! - `{"op":"civil_surface_stats",...}`      — a TIN surface's elevation
+//!                                             bounds and counts (read)
+//! - `{"op":"civil_surface_mesh",...}`       — a TIN surface's visible mesh,
+//!                                             vertices and triangle indices
+//!                                             (read)
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::io::line_read::{lines_capped, MAX_LINE_BYTES};
+use crate::io::line_read::{MAX_LINE_BYTES, lines_capped};
 use std::collections::{BTreeMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::Write;
 use std::path::PathBuf;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use sha2::{Digest, Sha256};
 
-use super::control::{layout_listing, page_setup_read};
 use super::OpenCADStudio;
+use super::control::{layout_listing, page_setup_read};
 
 impl OpenCADStudio {
     pub(crate) fn is_automation_session(&self) -> bool {
@@ -285,6 +293,16 @@ fn err(msg: impl std::fmt::Display) -> Value {
     json!({ "ok": false, "error": msg.to_string() })
 }
 
+/// One typed table cell, as the automation facade's `plugin_panels` read
+/// exposes it (api v29, S08): the scalar itself, typed by JSON kind.
+fn cell_value_json(value: &ocs_plugin_api::tables::CellValue) -> Value {
+    match value {
+        ocs_plugin_api::tables::CellValue::Text(text) => json!(text),
+        ocs_plugin_api::tables::CellValue::Number(number) => json!(number),
+        ocs_plugin_api::tables::CellValue::Bool(flag) => json!(flag),
+    }
+}
+
 /// The constraints that reference `entity`, as the entity read exposes them:
 /// the kind, every distinct participating handle, and whether the solver is
 /// still honouring it. Built from the live constraint sets — the structure a
@@ -309,8 +327,8 @@ pub(crate) fn constraint_records_json(
                 .iter()
                 .find(|(id, _)| *id == constraint.id)
                 .map(|(_, kind)| match kind {
-                    kernel_constraints::diagnosis::RedundancyKind::Redundant => "Redundant",
-                    kernel_constraints::diagnosis::RedundancyKind::Conflicting => "Conflicting",
+                    ocs_constraints::diagnosis::RedundancyKind::Redundant => "Redundant",
+                    ocs_constraints::diagnosis::RedundancyKind::Conflicting => "Conflicting",
                 });
             // A dimensional constraint's form lives on the dimension it
             // draws; a geometric constraint has none.
@@ -342,8 +360,17 @@ pub(crate) fn entity_type_matches(entity: &document::EntityType, requested: &str
     if record_name != "ENTITY" && record_name.eq_ignore_ascii_case(requested) {
         return true;
     }
+    // A civil / AEC Extended entity's identity is its class record's dxf_name
+    // ("AECC_ALIGNMENT", "AECC_COGO_POINT"), which `dxf_name()` hides behind
+    // the "ENTITY" blacklisted above. Compare the class name too, so scripts
+    // can query these by class instead of only via `where /data/Arch/...`.
+    if let document::EntityType::Extended(extended) = entity {
+        if extended.class_name().eq_ignore_ascii_case(requested) {
+            return true;
+        }
+    }
     // The node library's object names ("Construction Line", "2D Solid").
-    use crate::ui::node_graph::{ObjectKind, OBJECTS};
+    use crate::ui::node_graph::{OBJECTS, ObjectKind};
     OBJECTS.iter().any(|kind| {
         *kind != ObjectKind::Object
             && kind.name().eq_ignore_ascii_case(requested)
@@ -404,19 +431,23 @@ pub(crate) fn entity_json(
             map.insert("knots".into(), json!(spline.knots));
             map.insert(
                 "control_points".into(),
-                json!(spline
-                    .control_points
-                    .iter()
-                    .map(|point| v3(*point))
-                    .collect::<Vec<_>>()),
+                json!(
+                    spline
+                        .control_points
+                        .iter()
+                        .map(|point| v3(*point))
+                        .collect::<Vec<_>>()
+                ),
             );
             map.insert(
                 "fit_points".into(),
-                json!(spline
-                    .fit_points
-                    .iter()
-                    .map(|point| v3(*point))
-                    .collect::<Vec<_>>()),
+                json!(
+                    spline
+                        .fit_points
+                        .iter()
+                        .map(|point| v3(*point))
+                        .collect::<Vec<_>>()
+                ),
             );
             map.insert("weights".into(), json!(spline.weights));
         }
@@ -515,7 +546,9 @@ pub(crate) fn entity_json(
             if !text.is_empty() {
                 map.insert(
                     "text".into(),
-                    json!(crate::entities::text_support::resolve_dxf_special_chars(text)),
+                    json!(crate::entities::text_support::resolve_dxf_special_chars(
+                        text
+                    )),
                 );
             }
         }
@@ -530,13 +563,13 @@ pub(crate) fn entity_json(
                     .edges
                     .iter()
                     .filter_map(|edge| match edge {
-                        document::entities::BoundaryEdge::Polyline(polyline) => {
-                            Some(json!(polyline
+                        document::entities::BoundaryEdge::Polyline(polyline) => Some(json!(
+                            polyline
                                 .vertices
                                 .iter()
                                 .map(|v| [v.x, v.y])
-                                .collect::<Vec<_>>()))
-                        }
+                                .collect::<Vec<_>>()
+                        )),
                         _ => None,
                     })
                     .collect();
@@ -583,7 +616,7 @@ fn request_point(req: &Value, key: &str) -> Option<[f64; 2]> {
     (x.is_finite() && y.is_finite()).then_some([x, y])
 }
 
-fn request_handle(value: &Value) -> Option<document::Handle> {
+pub(super) fn request_handle(value: &Value) -> Option<document::Handle> {
     value
         .as_str()
         .and_then(|value| {
@@ -676,7 +709,7 @@ pub(super) fn requested_save_target(
         Some(value) => {
             return Err(format!(
                 "unsupported target format {value:?}; use dwg or dxf"
-            ))
+            ));
         }
         None => None,
     };
@@ -735,7 +768,7 @@ fn document_manifest(document: &document::Document) -> Value {
 fn sha256_file(path: &std::path::Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     let digest = Sha256::digest(bytes);
-    Ok(format!("{digest:x}"))
+    Ok(crate::io::recovery::hex_digest(digest))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -911,6 +944,7 @@ impl OpenCADStudio {
     pub(crate) fn new_headless(read_only: bool) -> Self {
         let mut app = Self::new();
         app.read_only = read_only;
+        app.control.enabled = true;
         app
     }
 
@@ -939,6 +973,21 @@ impl OpenCADStudio {
     /// Handle one JSON request line and return the JSON response.
     #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn automation_op(&mut self, line: &str) -> Value {
+        // A test build checks that a change of the drawing has an undo step.
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let undo_guard = super::update::undo_record_guard::begin_request(
+            self,
+            "automation",
+            &serde_json::from_str::<Value>(line).unwrap_or(Value::Null),
+        );
+        let response = self.automation_op_unguarded(line);
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        super::update::undo_record_guard::end(self, undo_guard);
+        response
+    }
+
+    #[cfg(any(test, not(target_arch = "wasm32")))]
+    fn automation_op_unguarded(&mut self, line: &str) -> Value {
         // The plugin pump exists only on native targets (the plugins are
         // native processes); on wasm this is a no-op.
         #[cfg(not(target_arch = "wasm32"))]
@@ -979,7 +1028,54 @@ impl OpenCADStudio {
             Ok(v) => v,
             Err(e) => return err(format!("invalid JSON: {e}")),
         };
-        match req["op"].as_str().unwrap_or("") {
+        let op = req["op"].as_str().unwrap_or("");
+        let is_query = matches!(
+            op,
+            "state"
+                | "hello"
+                | "operation"
+                | "events"
+                | "commands"
+                | "properties"
+                | "measure"
+                | "snap"
+                | "grips"
+                | "query"
+                | "civil_station_offset"
+                | "civil_surface_stats"
+                | "records"
+                | "record_schema"
+                | "capabilities"
+                | "tools"
+                | "entities"
+                | "audit"
+                | "layers"
+                | "layouts"
+                | "xrefs"
+                | "page_setup_get"
+                | "header"
+                | "history"
+                | "xdata_get"
+                | "get_selection"
+                | "text_search"
+                | "text_audit"
+                | "blocks"
+                | "block_instances"
+                | "cad_get_blocks"
+                | "cad_extract_block_instances"
+                | "keytips"
+                | "plugins"
+                | "plugin_panels"
+        );
+        if !is_query && !self.control.enabled {
+            return json!({
+                "ok": false,
+                "status": "failed",
+                "code": "disabled",
+                "error": "Automation is stopped. Enable it in OCS.",
+            });
+        }
+        match op {
             "new" => {
                 if self.tabs[self.active_tab].block_test.is_some() {
                     return err("Close Test Block before replacing the drawing.");
@@ -1127,6 +1223,18 @@ impl OpenCADStudio {
             "entities" => self.entity_summary(),
             "audit" => self.document_audit(&req),
             "query" => self.entity_query(self.active_tab, &req),
+            "civil_station_offset" => crate::app::civil_query::civil_station_offset(
+                &self.tabs[self.active_tab].scene.document,
+                &req,
+            ),
+            "civil_surface_stats" => crate::app::civil_query::civil_surface_stats(
+                &self.tabs[self.active_tab].scene.document,
+                &req,
+            ),
+            "civil_surface_mesh" => crate::app::civil_query::civil_surface_mesh(
+                &self.tabs[self.active_tab].scene.document,
+                &req,
+            ),
             "text_search" => self.automation_text_search(&req),
             "text_audit" => self.automation_text_audit(&req),
             "text_replace" => self.automation_text_replace(&req),
@@ -1410,9 +1518,327 @@ impl OpenCADStudio {
                     Err(e) => err(format!("save: {e}")),
                 }
             }
+            "plugin_panels" => self.plugin_panels_read(&req),
+            "plugin_panel_action" => self.plugin_panel_action(&req),
             "" => err("missing \"op\""),
             other => err(format!("unknown op: {other}")),
         }
+    }
+
+    /// Bounded reads of the plugin panel surfaces (api v29, S08): the
+    /// automation facade's `plugin_panels`. Without panel_id: one summary
+    /// line per surface (owner + per-tier revision and counts). With
+    /// panel_id: one tier's detail — scene counts only, widget/table rows
+    /// as keyed pages (`after` cursor + `next` continuation) that never
+    /// materialize more than the page.
+    pub(super) fn plugin_panels_read(&self, req: &Value) -> Value {
+        let Some(panel_id) = req["panel_id"].as_str() else {
+            let panels: Vec<Value> = self
+                .panel_surfaces
+                .surface_summaries()
+                .into_iter()
+                .map(|s| {
+                    let mut entry = json!({
+                        "panel_id": s.panel_id,
+                        "owner": s.owner,
+                    });
+                    if let Some((revision, elements)) = s.scene {
+                        entry["tiers"]["scene"] =
+                            json!({"revision": revision, "elements": elements});
+                    }
+                    if let Some((revision, rows)) = s.widgets {
+                        entry["tiers"]["widgets"] = json!({"revision": revision, "rows": rows});
+                    }
+                    if let Some((revision, rows, columns)) = s.tables {
+                        entry["tiers"]["tables"] =
+                            json!({"revision": revision, "rows": rows, "columns": columns});
+                    }
+                    entry
+                })
+                .collect();
+            return json!({
+                "ok": true,
+                "panels": panels,
+                "next": "Pass panel_id for one surface's bounded detail; plugin_panel_action activates an element.",
+            });
+        };
+        self.plugin_panels_detail(panel_id, req)
+    }
+
+    /// One panel's tier detail (see `plugin_panels_read`).
+    fn plugin_panels_detail(&self, panel_id: &str, req: &Value) -> Value {
+        let tier = req["tier"].as_str().map(|tier| tier.to_ascii_lowercase());
+        let tier = tier.as_deref().or({
+            // Default to the panel's first published tier.
+            if self.panel_surfaces.scene_any_owner(panel_id).is_some() {
+                Some("scene")
+            } else if self.panel_surfaces.widget_any_owner(panel_id).is_some() {
+                Some("widgets")
+            } else if self.panel_surfaces.table_any_owner(panel_id).is_some() {
+                Some("tables")
+            } else {
+                None
+            }
+        });
+        let Some(tier) = tier else {
+            return err(format!("plugin_panels: no surface for panel {panel_id}"));
+        };
+        let rows_limit = req["rows"].as_u64().unwrap_or(50).min(200) as usize;
+        let after = req["after"].as_u64().map(ocs_plugin_api::scene::StableId);
+        match tier {
+            "scene" => {
+                let Some(scene) = self.panel_surfaces.scene_any_owner(panel_id) else {
+                    return err(format!(
+                        "plugin_panels: panel {panel_id} has no scene surface"
+                    ));
+                };
+                let mut by_type = json!({"group": 0, "rect": 0, "path": 0, "text": 0});
+                fn count(element: &ocs_plugin_api::scene::SceneElement, by_type: &mut Value) {
+                    match element {
+                        ocs_plugin_api::scene::SceneElement::Group { children, .. } => {
+                            by_type["group"] = json!(by_type["group"].as_u64().unwrap_or(0) + 1);
+                            for child in children {
+                                count(child, by_type);
+                            }
+                        }
+                        ocs_plugin_api::scene::SceneElement::Rect { .. } => {
+                            by_type["rect"] = json!(by_type["rect"].as_u64().unwrap_or(0) + 1);
+                        }
+                        ocs_plugin_api::scene::SceneElement::Path { .. } => {
+                            by_type["path"] = json!(by_type["path"].as_u64().unwrap_or(0) + 1);
+                        }
+                        ocs_plugin_api::scene::SceneElement::Text { .. } => {
+                            by_type["text"] = json!(by_type["text"].as_u64().unwrap_or(0) + 1);
+                        }
+                    }
+                }
+                for element in &scene.elements {
+                    count(element, &mut by_type);
+                }
+                json!({
+                    "ok": true,
+                    "panel_id": panel_id,
+                    "tier": "scene",
+                    "revision": scene.revision.0,
+                    "elements": scene.elements.len(),
+                    "by_type": by_type,
+                    "note": "Scene surfaces expose counts; activate an element with plugin_panel_action.",
+                })
+            }
+            "widgets" => {
+                let Some(surface) = self.panel_surfaces.widget_any_owner(panel_id) else {
+                    return err(format!(
+                        "plugin_panels: panel {panel_id} has no widget surface"
+                    ));
+                };
+                // Keyed page over the row map in StableId order (the same
+                // order the keyed page installs read back in): never more
+                // than the page, cursor-continuable.
+                let start: std::ops::Bound<ocs_plugin_api::scene::StableId> = match after {
+                    Some(id) => std::ops::Bound::Excluded(id),
+                    None => std::ops::Bound::Unbounded,
+                };
+                let mut rows_json = Vec::with_capacity(rows_limit.min(surface.rows.len()));
+                let mut last: Option<ocs_plugin_api::scene::StableId> = None;
+                let mut more = false;
+                for (id, row) in surface.rows.range::<ocs_plugin_api::scene::StableId, _>((
+                    start,
+                    std::ops::Bound::Unbounded,
+                )) {
+                    if rows_json.len() >= rows_limit {
+                        more = true;
+                        break;
+                    }
+                    let children = match &row.children {
+                        ocs_plugin_api::widget::WidgetChildren::Leaf => json!("leaf"),
+                        ocs_plugin_api::widget::WidgetChildren::Unloaded => json!("unloaded"),
+                        ocs_plugin_api::widget::WidgetChildren::Loaded(children) => {
+                            json!(children.iter().map(|c| c.0).collect::<Vec<u64>>())
+                        }
+                    };
+                    rows_json.push(json!({
+                        "id": id.0,
+                        "label": row.label,
+                        "children": children,
+                        "action": row.action,
+                    }));
+                    last = Some(*id);
+                }
+                json!({
+                    "ok": true,
+                    "panel_id": panel_id,
+                    "tier": "widgets",
+                    "revision": surface.revision.0,
+                    "total_rows": surface.rows.len(),
+                    "rows": rows_json,
+                    "next": last.filter(|_| more).map(|id| json!({
+                        "after": id.0,
+                        "note": "Pass as `after` with the same rows page size."
+                    })).unwrap_or(json!(null)),
+                })
+            }
+            "tables" => {
+                let Some(surface) = self.panel_surfaces.table_any_owner(panel_id) else {
+                    return err(format!(
+                        "plugin_panels: panel {panel_id} has no table surface"
+                    ));
+                };
+                let columns: Vec<Value> = surface
+                    .columns
+                    .iter()
+                    .map(|column| json!({"id": column.id.0, "label": column.label}))
+                    .collect();
+                // Paged rows in the surface's own `order` (positioned
+                // semantics), cursor = the last returned row id.
+                let start_index = match after {
+                    Some(id) => surface
+                        .order
+                        .iter()
+                        .position(|row_id| *row_id == id)
+                        .map_or(surface.order.len(), |index| index + 1),
+                    None => 0,
+                };
+                let page: Vec<&ocs_plugin_api::scene::StableId> = surface
+                    .order
+                    .get(start_index..)
+                    .unwrap_or(&[])
+                    .iter()
+                    .take(rows_limit)
+                    .collect();
+                let mut rows_json = Vec::with_capacity(page.len());
+                for row_id in &page {
+                    let cells = surface
+                        .rows
+                        .get(*row_id)
+                        .map(|cells| cells.iter().map(cell_value_json).collect::<Vec<Value>>())
+                        .unwrap_or_default();
+                    rows_json.push(json!({"id": row_id.0, "cells": cells}));
+                }
+                let remaining = surface.order.len().saturating_sub(start_index);
+                let more = remaining > page.len();
+                let next = page.last().filter(|_| more).map(|id| {
+                    json!({
+                        "after": id.0,
+                        "note": "Pass as `after` with the same rows page size."
+                    })
+                });
+                json!({
+                    "ok": true,
+                    "panel_id": panel_id,
+                    "tier": "tables",
+                    "revision": surface.revision.0,
+                    "total_rows": surface.rows.len(),
+                    "columns": columns,
+                    "rows": rows_json,
+                    "next": next.unwrap_or(json!(null)),
+                })
+            }
+            other => err(format!(
+                "plugin_panels: unknown tier {other} (scene | widgets | tables)"
+            )),
+        }
+    }
+
+    /// Activate one element of a plugin panel surface (api v29, S08): the
+    /// automation facade's `plugin_panel_action`. Routes through the SAME
+    /// [`PanelEventRouter`](crate::app::panel_events::PanelEventRouter)
+    /// constructors the GUI gestures use, then delivers owner-targeted via
+    /// the same `publish_surface_event_to_plugin` — so an MCP-triggered
+    /// activation is the GUI-triggered event, by construction (and by the
+    /// recorded-dispatch equivalence test).
+    pub(super) fn plugin_panel_action(&mut self, req: &Value) -> Value {
+        let Some(panel_id) = req["panel_id"].as_str() else {
+            return err("plugin_panel_action: missing panel_id");
+        };
+        let Some(raw_element) = req["element"].as_u64() else {
+            return err("plugin_panel_action: missing element (stable id)");
+        };
+        let element = ocs_plugin_api::scene::StableId(raw_element);
+        let Some(registered) = self.plugin_panels.get(panel_id) else {
+            return err(format!(
+                "plugin_panel_action: unknown panel {panel_id} (not registered)"
+            ));
+        };
+        let Some(owner) = registered.owner_plugin_id.as_deref() else {
+            return err(format!(
+                "plugin_panel_action: panel {panel_id} has no owning plugin"
+            ));
+        };
+        // The element must exist in the surface the kind addresses, so a
+        // typo activates nothing (and no sequence number burns).
+        let in_widgets = self
+            .panel_surfaces
+            .widget_any_owner(panel_id)
+            .is_some_and(|surface| surface.rows.contains_key(&element));
+        let in_scene = self
+            .panel_surfaces
+            .scene_any_owner(panel_id)
+            .is_some_and(|scene| {
+                scene
+                    .elements
+                    .iter()
+                    .any(|node| node.stable_id() == element)
+            });
+        let requested = req["kind"].as_str().map(|kind| kind.to_ascii_lowercase());
+        let requested = requested.as_deref();
+        let kind = match requested {
+            Some("node_activated") => {
+                if !in_widgets {
+                    return err(format!(
+                        "plugin_panel_action: panel {panel_id} has no widget row {raw_element}"
+                    ));
+                }
+                "node_activated"
+            }
+            Some("element_clicked") => {
+                if !in_scene {
+                    return err(format!(
+                        "plugin_panel_action: panel {panel_id} has no scene element {raw_element}"
+                    ));
+                }
+                "element_clicked"
+            }
+            Some(other) => {
+                return err(format!(
+                    "plugin_panel_action: unknown kind {other} (node_activated | element_clicked)"
+                ));
+            }
+            None => {
+                if in_widgets {
+                    "node_activated"
+                } else if in_scene {
+                    "element_clicked"
+                } else {
+                    return err(format!(
+                        "plugin_panel_action: panel {panel_id} has no surface element {raw_element}"
+                    ));
+                }
+            }
+        };
+        let routed = if kind == "node_activated" {
+            self.panel_event_router.on_node_activated(panel_id, element)
+        } else {
+            self.panel_event_router
+                .on_element_clicked(panel_id, element)
+        };
+        let sequence = routed.sequence;
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::plugin::v4_support::publish_surface_event_to_plugin(
+            owner,
+            routed.panel_id,
+            routed.sequence,
+            routed.event,
+        );
+        #[cfg(target_arch = "wasm32")]
+        let _ = (owner, routed);
+        json!({
+            "ok": true,
+            "panel_id": panel_id,
+            "element": raw_element,
+            "kind": kind,
+            "sequence": sequence,
+            "delivery": "best_effort_owner_targeted",
+        })
     }
 
     /// Run a command line headlessly. Thin wrapper over the shared
@@ -1427,6 +1853,20 @@ impl OpenCADStudio {
     }
 
     pub(super) fn drive_headless_task(
+        &mut self,
+        task: iced::Task<super::Message>,
+    ) -> Result<(), String> {
+        // Driven here to the end, a plugin command cannot wait for the
+        // window to draw: nothing in it defers, and one the line that made
+        // `task` already deferred goes on at once (#3650).
+        let pass = std::mem::replace(&mut self.plugin_frame_pass, true);
+        self.on_plugin_frame_drawn();
+        let driven = self.drive_headless_task_to_end(task);
+        self.plugin_frame_pass = pass;
+        driven
+    }
+
+    fn drive_headless_task_to_end(
         &mut self,
         task: iced::Task<super::Message>,
     ) -> Result<(), String> {
@@ -1460,6 +1900,21 @@ impl OpenCADStudio {
         Ok(())
     }
 
+    /// The first message that `task` gives, not yet given to `update`: a
+    /// test can change what a worker's result meets before it arrives.
+    #[cfg(test)]
+    pub(in crate::app) fn first_task_message(task: iced::Task<super::Message>) -> super::Message {
+        use iced::futures::StreamExt;
+        let mut stream = iced_runtime::task::into_stream(task).expect("a task");
+        loop {
+            match iced::futures::executor::block_on(stream.next()) {
+                Some(iced_runtime::Action::Output(message)) => return message,
+                Some(_) => {}
+                None => panic!("the task ended without a message"),
+            }
+        }
+    }
+
     /// Query entities by identity, metadata and exact plane-curve relationships.
     pub(super) fn entity_query(&self, i: usize, req: &Value) -> Value {
         let tab = &self.tabs[i];
@@ -1485,10 +1940,10 @@ impl OpenCADStudio {
             let Some(second_curve) = crate::entities::curve::entity_curve_xy(second_entity) else {
                 return err("query intersections second entity is not a planar curve");
             };
-            let crossings = kernel::geom2d::intersect(
+            let crossings = ocs_geom::geom2d::intersect(
                 &first_curve,
                 &second_curve,
-                kernel::geom2d::Tolerance::default(),
+                ocs_geom::geom2d::Tolerance::default(),
             );
             return json!({
                 "ok":true,
@@ -1689,10 +2144,10 @@ impl OpenCADStudio {
                 let Some(curve) = curve.as_ref().filter(|curve| curve.is_closed()) else {
                     continue;
                 };
-                if !kernel::geom2d::contains(
+                if !ocs_geom::geom2d::contains(
                     std::slice::from_ref(curve),
                     point,
-                    kernel::geom2d::Tolerance::default(),
+                    ocs_geom::geom2d::Tolerance::default(),
                 ) {
                     continue;
                 }
@@ -1700,7 +2155,7 @@ impl OpenCADStudio {
             let nearest = near.and_then(|point| {
                 curve
                     .as_ref()
-                    .map(|curve| kernel::geom2d::closest_point(curve, point))
+                    .map(|curve| ocs_geom::geom2d::closest_point(curve, point))
             });
             if near.is_some() && nearest.is_none() {
                 continue;
@@ -2173,8 +2628,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn plugin_edit_publication_is_not_repeated_at_message_boundary() {
-        use document::entities::Point;
         use document::EntityType;
+        use document::entities::Point;
 
         let mut app = super::OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -2200,11 +2655,223 @@ mod tests {
         crate::plugin::v4_support::take_test_dispatch_log()
     }
 
+    // ── Plugin-panel surface facade (api v29, S08) ───────────────────────
+    //
+    // The MCP facade must produce the SAME event the GUI gesture produces:
+    // both routes run through the one PanelEventRouter and the one
+    // owner-targeted delivery, and the recorded dispatch log proves it.
+
+    fn register_widget_panel(app: &mut super::OpenCADStudio, panel_id: &str) {
+        // The reaper keeps surfaces only for VISIBLE owners; an in-process
+        // test sink makes "acme.widgetpack" visible without a process.
+        crate::plugin::grip_points::install_in_process_sink("acme.widgetpack", |_host, _event| {
+            ocs_plugin_api::host::CustomGripResponse::default()
+        });
+        let panel = ocs_plugin_api::dialog::PanelDef::new(panel_id, "Tree");
+        let mut state = crate::ui::window::plugin_panel::PluginPanelState::from_def(panel);
+        state.owner_plugin_id = Some("acme.widgetpack".into());
+        app.plugin_panels.insert(panel_id.to_string(), state);
+        let mut surface =
+            ocs_plugin_api::widget::WidgetSurface::new(ocs_plugin_api::widget::WidgetRevision(1));
+        surface.rows.insert(
+            ocs_plugin_api::scene::StableId(7),
+            ocs_plugin_api::widget::WidgetRow {
+                label: "Run".to_owned(),
+                children: ocs_plugin_api::widget::WidgetChildren::Leaf,
+                action: Some("run".to_owned()),
+            },
+        );
+        surface.roots = vec![ocs_plugin_api::scene::StableId(7)];
+        app.panel_surfaces
+            .publish_widget("acme.widgetpack", panel_id, surface)
+            .expect("widget surface publishes");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn mcp_panel_action_routes_the_same_event_as_the_gui_gesture() {
+        let mut app = super::OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        register_widget_panel(&mut app, "acme:tree");
+
+        // GUI path: the message the native widget renderer sends on
+        // activation (button row = the user pressed the button). Drain the
+        // log first: setup dispatches (new drawing etc.) must not count.
+        let _ = plugin_dispatch_log();
+        let _ = app.update(crate::app::Message::PanelWidgetNodeActivated {
+            owner: "acme.widgetpack".into(),
+            panel: "acme:tree".into(),
+            node: ocs_plugin_api::scene::StableId(7),
+        });
+        let gui_log = plugin_dispatch_log();
+        assert_eq!(
+            gui_log.len(),
+            1,
+            "GUI activation dispatches exactly one event"
+        );
+
+        // MCP path: the SAME activation through the facade.
+        let result = app.automation_op(
+            r#"{"op":"plugin_panel_action","panel_id":"acme:tree","element":7,"kind":"node_activated"}"#,
+        );
+        assert_eq!(result["ok"], true, "facade result: {result}");
+        let mcp_log = plugin_dispatch_log();
+        assert_eq!(
+            mcp_log.len(),
+            1,
+            "facade activation dispatches exactly one event"
+        );
+
+        // Equivalence: same panel + same event; the per-surface sequence
+        // advanced by exactly one (identity is the sequence, not content).
+        let gui = gui_log[0].clone();
+        let mcp = mcp_log[0].clone();
+        assert!(
+            gui.starts_with("PanelSurfaceEvent(acme:tree, seq 1, "),
+            "gui: {gui}"
+        );
+        assert!(
+            mcp.starts_with("PanelSurfaceEvent(acme:tree, seq 2, "),
+            "mcp: {mcp}"
+        );
+        let event_part = |entry: &str| {
+            let (_seq, event) = entry
+                .split_once(", seq ")
+                .map(|(head, rest)| rest.split_once(", ").map_or((rest, ""), |parts| parts))
+                .expect("seq split");
+            event.to_string()
+        };
+        assert_eq!(
+            event_part(&mcp),
+            event_part(&gui),
+            "identical event payloads"
+        );
+        assert_eq!(result["sequence"], 2);
+        assert_eq!(result["kind"], "node_activated");
+    }
+
+    #[test]
+    fn plugin_panels_overview_and_paged_rows_stay_bounded() {
+        let mut app = super::OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        register_widget_panel(&mut app, "acme:tree");
+
+        let overview = app.automation_op(r#"{"op":"plugin_panels"}"#);
+        assert_eq!(overview["ok"], true);
+        assert_eq!(overview["panels"][0]["panel_id"], "acme:tree");
+        assert_eq!(overview["panels"][0]["owner"], "acme.widgetpack");
+        assert_eq!(overview["panels"][0]["tiers"]["widgets"]["rows"], 1);
+
+        let detail =
+            app.automation_op(r#"{"op":"plugin_panels","panel_id":"acme:tree","tier":"widgets"}"#);
+        assert_eq!(detail["ok"], true);
+        assert_eq!(detail["rows"][0]["id"], 7);
+        assert_eq!(detail["rows"][0]["action"], "run");
+        assert_eq!(detail["rows"][0]["children"], "leaf");
+        assert!(detail["next"].is_null(), "single row has no next cursor");
+
+        // Unknown elements/panels refuse without dispatching any SURFACE
+        // event (the automation wrapper's post-op document notifications
+        // are the ordinary broadcast law, not the surface tier).
+        let surface_events = |log: &[String]| {
+            log.iter()
+                .filter(|e| e.starts_with("PanelSurfaceEvent"))
+                .count()
+        };
+        let before = surface_events(&plugin_dispatch_log());
+        let missing = app
+            .automation_op(r#"{"op":"plugin_panel_action","panel_id":"acme:tree","element":99}"#);
+        assert_eq!(missing["ok"], false);
+        let unknown = app
+            .automation_op(r#"{"op":"plugin_panel_action","panel_id":"nobody:here","element":7}"#);
+        assert_eq!(unknown["ok"], false);
+        assert_eq!(
+            surface_events(&plugin_dispatch_log()),
+            before,
+            "refusals dispatch no surface events"
+        );
+    }
+
+    #[test]
+    fn plugin_panels_pages_a_10k_row_surface_without_materializing_it() {
+        let mut app = super::OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        // Same visibility law as the helper: an in-process test sink keeps
+        // the owner's surface alive across the pump's reaper sweep.
+        crate::plugin::grip_points::install_in_process_sink("acme.widgetpack", |_host, _event| {
+            ocs_plugin_api::host::CustomGripResponse::default()
+        });
+        let panel = ocs_plugin_api::dialog::PanelDef::new("acme:big", "Big");
+        let mut state = crate::ui::window::plugin_panel::PluginPanelState::from_def(panel);
+        state.owner_plugin_id = Some("acme.widgetpack".into());
+        app.plugin_panels.insert("acme:big".into(), state);
+        let mut surface =
+            ocs_plugin_api::widget::WidgetSurface::new(ocs_plugin_api::widget::WidgetRevision(1));
+        for id in 1..=10_000u64 {
+            surface.rows.insert(
+                ocs_plugin_api::scene::StableId(id),
+                ocs_plugin_api::widget::WidgetRow {
+                    label: format!("row {id}"),
+                    children: ocs_plugin_api::widget::WidgetChildren::Leaf,
+                    action: None,
+                },
+            );
+        }
+        surface.roots = (1..=10_000u64)
+            .map(ocs_plugin_api::scene::StableId)
+            .collect();
+        app.panel_surfaces
+            .publish_widget("acme.widgetpack", "acme:big", surface)
+            .expect("10k-row surface publishes (at the budget cap)");
+
+        let detail = app.automation_op(
+            r#"{"op":"plugin_panels","panel_id":"acme:big","tier":"widgets","rows":200}"#,
+        );
+        assert_eq!(detail["total_rows"], 10_000);
+        assert_eq!(detail["rows"].as_array().map(Vec::len), Some(200));
+
+        // Walk the cursor to the end: 50 pages of 200, ids strictly
+        // increasing, every row seen exactly once.
+        let mut seen = Vec::new();
+        let mut after: Option<u64> = None;
+        for _ in 0..1_000 {
+            let mut request = json!({
+                "op":"plugin_panels",
+                "panel_id":"acme:big",
+                "tier":"widgets",
+                "rows":200,
+            });
+            if let Some(after) = after {
+                request["after"] = json!(after);
+            }
+            let page = app.automation_op(&request.to_string());
+            assert_eq!(page["ok"], true);
+            let rows = page["rows"].as_array().cloned().unwrap_or_default();
+            let empty = rows.is_empty();
+            for row in &rows {
+                seen.push(row["id"].as_u64().expect("row id"));
+            }
+            match page["next"]["after"].as_u64() {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+            if empty {
+                panic!("empty page with a next cursor");
+            }
+        }
+        assert_eq!(seen.len(), 10_000, "every row paged exactly once");
+        let mut sorted = seen.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, seen, "pages are strictly increasing");
+        assert_eq!(seen.first(), Some(&1));
+        assert_eq!(seen.last(), Some(&10_000));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn an_edit_dispatches_document_changed_once_per_epoch() {
-        use document::entities::Point;
         use document::EntityType;
+        use document::entities::Point;
 
         let mut app = super::OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -2359,8 +3026,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn idempotent_designation_remarks_cannot_loop_the_dispatch() {
-        use document::entities::Point;
         use document::EntityType;
+        use document::entities::Point;
 
         // Models the consumer plugin's re-mark handler: on DocumentChanged it
         // re-marks its entities through the plugin host API. The write goes
@@ -2403,8 +3070,8 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn history_replay_emits_no_plugin_notifications_itself() {
-        use document::entities::Point;
         use document::EntityType;
+        use document::entities::Point;
 
         // Undo/redo replay never publishes: the notification boundary is the
         // only channel, so replaying history steps in isolation is silent.
@@ -2470,7 +3137,7 @@ mod tests {
         );
     }
     use crate::app::{Message, OpenCADStudio};
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     #[test]
     fn audit_rejects_an_undeclared_entity_layer() {
@@ -2646,10 +3313,12 @@ mod tests {
         let ordinary =
             app.automation_op(&serde_json::json!({"op":"save", "path":path}).to_string());
         assert_eq!(ordinary["ok"], true, "{ordinary}");
-        assert!(!ordinary["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("changed outside"));
+        assert!(
+            !ordinary["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("changed outside")
+        );
         let _ = std::fs::remove_file(path);
     }
 
@@ -4579,8 +5248,14 @@ DEAD
             .scene
             .replay_since(geometry_before)
             .expect("targeted block invalidation");
-        assert!(changes.contains(&(line, crate::scene::ChangeKind::Modified)), "{changes:?}");
-        assert!(changes.contains(&(insert, crate::scene::ChangeKind::Modified)), "{changes:?}");
+        assert!(
+            changes.contains(&(line, crate::scene::ChangeKind::Modified)),
+            "{changes:?}"
+        );
+        assert!(
+            changes.contains(&(insert, crate::scene::ChangeKind::Modified)),
+            "{changes:?}"
+        );
         app.undo_active_tab();
         assert_eq!(
             app.tabs[i]
@@ -4802,15 +5477,69 @@ DEAD
     }
 
     #[test]
+    fn entities_delete_counts_what_is_gone_and_lists_what_stays() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        app.automation_op(r#"{"op":"run","cmd":"LINE 0,0 10,10"}"#);
+        let q = app.automation_op(r#"{"op":"query","type":"Line","detail":"summary"}"#);
+        let handle = q["entities"][0]["handle"].as_str().unwrap().to_owned();
+        let tab = app.active_tab;
+        app.tabs[tab]
+            .scene
+            .document
+            .layers
+            .get_mut("0")
+            .unwrap()
+            .flags
+            .locked = true;
+        app.tabs[tab].dirty = false;
+
+        // On a locked layer the line stays; listed twice, it is one object.
+        let r = mutate(
+            &mut app,
+            &format!(
+                r#"{{"protocol":1,"op":"entities_delete","request_id":"d0","document_id":{{doc}},"handles":["{handle}","{handle}"]}}"#
+            ),
+        );
+        assert_eq!(r["ok"], true, "{}", r["error"]);
+        assert_eq!(r["result"]["erased"], 0);
+        assert_eq!(
+            r["result"]["skipped"],
+            json!([{ "handle": handle, "reason": "locked" }])
+        );
+        assert_eq!(count_type(&mut app, "Line"), 1);
+        assert!(!app.tabs[tab].dirty, "nothing was erased");
+
+        app.tabs[tab]
+            .scene
+            .document
+            .layers
+            .get_mut("0")
+            .unwrap()
+            .flags
+            .locked = false;
+        let r = mutate(
+            &mut app,
+            &format!(
+                r#"{{"protocol":1,"op":"entities_delete","request_id":"d1","document_id":{{doc}},"handles":["{handle}","{handle}"]}}"#
+            ),
+        );
+        assert_eq!(r["result"]["erased"], 1);
+        assert_eq!(r["result"]["skipped"], json!([]));
+        assert_eq!(count_type(&mut app, "Line"), 0);
+    }
+
+    #[test]
     fn entities_transform_moves_and_copies() {
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         app.automation_op(r#"{"op":"run","cmd":"LINE 0,0 10,0"}"#);
-        let handle = app.automation_op(r#"{"op":"query","type":"Line","detail":"summary"}"#)
-            ["entities"][0]["handle"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let handle =
+            app.automation_op(r#"{"op":"query","type":"Line","detail":"summary"}"#)["entities"][0]
+                ["handle"]
+                .as_str()
+                .unwrap()
+                .to_owned();
 
         let r = mutate(
             &mut app,
@@ -4873,11 +5602,12 @@ DEAD
             r#"{{"protocol":1,"op":"block_define","request_id":"rb1","document_id":{doc},"name":"READBOX","base":[0,0,0],"handles":[{joined}]}}"#
         ));
         assert_eq!(defined["ok"], true, "{defined}");
-        let insert = app.automation_op(r#"{"op":"query","type":"Insert","detail":"summary"}"#)
-            ["entities"][0]["handle"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let insert =
+            app.automation_op(r#"{"op":"query","type":"Insert","detail":"summary"}"#)["entities"]
+                [0]["handle"]
+                .as_str()
+                .unwrap()
+                .to_owned();
 
         let scaled = mutate(
             &mut app,
@@ -4916,11 +5646,12 @@ DEAD
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         app.automation_op(r#"{"op":"run","cmd":"LINE 10,0 20,0"}"#);
-        let handle = app.automation_op(r#"{"op":"query","type":"Line","detail":"summary"}"#)
-            ["entities"][0]["handle"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let handle =
+            app.automation_op(r#"{"op":"query","type":"Line","detail":"summary"}"#)["entities"][0]
+                ["handle"]
+                .as_str()
+                .unwrap()
+                .to_owned();
         let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
 
         // Rotate 90° CCW about the origin: (10,0)→(0,10), (20,0)→(0,20).
@@ -4980,11 +5711,12 @@ DEAD
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         app.automation_op(r#"{"op":"run","cmd":"CIRCLE 0,0 1"}"#);
-        let handle = app.automation_op(r#"{"op":"query","type":"Circle","detail":"summary"}"#)
-            ["entities"][0]["handle"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let handle =
+            app.automation_op(r#"{"op":"query","type":"Circle","detail":"summary"}"#)["entities"]
+                [0]["handle"]
+                .as_str()
+                .unwrap()
+                .to_owned();
         let r = mutate(
             &mut app,
             &format!(
@@ -5015,11 +5747,12 @@ DEAD
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         app.automation_op(r#"{"op":"run","cmd":"CIRCLE 5,5 2"}"#);
-        let handle = app.automation_op(r#"{"op":"query","type":"Circle","detail":"summary"}"#)
-            ["entities"][0]["handle"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let handle =
+            app.automation_op(r#"{"op":"query","type":"Circle","detail":"summary"}"#)["entities"]
+                [0]["handle"]
+                .as_str()
+                .unwrap()
+                .to_owned();
 
         let r = mutate(
             &mut app,
@@ -5391,11 +6124,12 @@ DEAD
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         app.automation_op(r#"{"op":"run","cmd":"CIRCLE 5,5 2"}"#);
-        let handle = app.automation_op(r#"{"op":"query","type":"Circle","detail":"summary"}"#)
-            ["entities"][0]["handle"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let handle =
+            app.automation_op(r#"{"op":"query","type":"Circle","detail":"summary"}"#)["entities"]
+                [0]["handle"]
+                .as_str()
+                .unwrap()
+                .to_owned();
         let r = mutate(
             &mut app,
             &format!(
@@ -5640,20 +6374,16 @@ DEAD
         }
     }
 
-    /// PICKADD / PICKDRAG (#226): the command flips the live flag both via the
-    /// inline form and the two-step ValuePrompt flow.
     #[test]
     fn lasso_press_drag_selects() {
-        // Press-drag lasso must select crossed entities — regression probe
-        // for the #226 PICKDRAG work (both PICKDRAG modes complete through
-        // the poly path).
         use crate::app::Message;
         for (add, rect) in [(true, false), (true, true), (false, false), (false, true)] {
             let mut app = OpenCADStudio::new_for_test();
             app.automation_op(r#"{"op":"new"}"#);
             let i = app.active_tab;
             app.pick_add = add;
-            app.pick_drag_rect = rect;
+            app.pick_drag_mode = if rect { 1 } else { 2 };
+            app.pick_auto = if rect { 1 } else { 5 };
             let _ = app.run_command_line("LINE 0,0 10,10");
             app.tabs[i].scene.selection.borrow_mut().view.vp_size = (800.0, 600.0);
             let _ = app.run_command_line("ZOOM EXTENTS");
@@ -5695,9 +6425,8 @@ DEAD
                 path[0].0, path[0].1,
             )));
             let _ = app.update(Message::ViewportLeftPress);
-            // Deterministically simulate an intentional hold-to-lasso.
-            // A fast click+move must no longer activate a lasso just
-            // because the cursor crossed the old 24 px shortcut.
+            // An intentional hold-to-lasso: a fast click and move alone must
+            // not start a lasso while a click can also arm a window.
             let held_since = iced::time::Instant::now() - std::time::Duration::from_millis(260);
             app.tabs[i]
                 .scene
@@ -5739,13 +6468,13 @@ DEAD
     }
 
     #[test]
-    fn fast_click_move_release_arms_a_box_at_the_actual_press_location() {
+    fn click_only_mode_arms_a_box_at_the_actual_press_location() {
         use crate::app::Message;
 
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         let i = app.active_tab;
-        app.pick_drag_rect = false;
+        app.pick_drag_mode = 0;
         app.tabs[i].scene.selection.borrow_mut().view.vp_size = (800.0, 600.0);
 
         let pressed = iced::Point::new(100.0, 180.0);
@@ -5757,7 +6486,7 @@ DEAD
             let sel = app.tabs[i].scene.selection.borrow();
             assert!(
                 !sel.input.left_dragging,
-                "fast first click must win over lasso"
+                "the click-only mode keeps the press classified as a click"
             );
             assert!(!sel.gesture.poly_active, "the lasso must not arm");
         }
@@ -5774,26 +6503,22 @@ DEAD
         app.automation_op(r#"{"op":"new"}"#);
         // The boot path may have restored a persisted value — normalize.
         app.pick_add = true;
-        app.pick_drag_rect = false;
+        app.pick_drag_mode = 0;
         let _ = app.run_command_line("PICKADD 0");
         assert!(!app.pick_add, "PICKADD 0 must switch to replace mode");
         let _ = app.run_command_line("PICKADD 1");
         assert!(app.pick_add);
-        // Two-step: bare command then the value, like typing 1 + Enter
-        // (feed_active_cmd is the same path the GUI submit offers first).
         let _ = app.run_command_line("PICKDRAG");
-        assert!(
-            app.tabs[app.active_tab].active_cmd.is_some(),
-            "prompt must open"
-        );
-        let _ = app.feed_active_cmd("1");
-        assert!(app.pick_drag_rect, "PICKDRAG 1 via the prompt must switch");
+        assert_eq!(app.pending_setvar.as_deref(), Some("PICKDRAG"));
+        app.command_line.input = "1".into();
+        let _ = app.update(crate::app::Message::CommandSubmit);
+        assert_eq!(app.pick_drag_mode, 1);
     }
 
     #[test]
     fn matchprop_uses_single_preselected_source_for_successive_destinations() {
         use crate::command::StepInput;
-        use document::{entities::Line, types::Vector3, EntityType};
+        use document::{EntityType, entities::Line, types::Vector3};
 
         for command in ["MA", "MATCHPROP"] {
             let mut app = OpenCADStudio::new_for_test();
@@ -5899,7 +6624,7 @@ DEAD
     #[test]
     fn matchprop_requests_source_without_a_single_preselected_object() {
         use crate::command::StepInput;
-        use document::{entities::Line, EntityType};
+        use document::{EntityType, entities::Line};
 
         for preselect in [false, true] {
             let mut app = OpenCADStudio::new_for_test();
@@ -6015,7 +6740,7 @@ DEAD
     #[test]
     fn matchprop_source_glow_survives_preview_refresh_and_destination_apply() {
         use crate::command::StepInput;
-        use document::{entities::Line, types::Vector3, EntityType};
+        use document::{EntityType, entities::Line, types::Vector3};
 
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -6281,7 +7006,7 @@ DEAD
         let stale = document::Handle::from(9999);
         app.tabs[app.active_tab].scene.solid_models.insert(
             stale,
-            kernel::brep::make::cuboid([0.0; 3], [1.0; 3]).unwrap(),
+            ocs_solid::model::make_box([0.0; 3], [1.0; 3]).unwrap(),
         );
         let path = std::env::temp_dir().join(format!(
             "ocs_automation_finalize_test_{}.dxf",
@@ -6315,7 +7040,7 @@ DEAD
 
         app.tabs[i].scene.solid_models.insert(
             stale,
-            kernel::brep::make::cuboid([0.0; 3], [1.0; 3]).unwrap(),
+            ocs_solid::model::make_box([0.0; 3], [1.0; 3]).unwrap(),
         );
         assert_eq!(app.automation_op(r#"{"op":"new"}"#)["ok"], true);
         assert!(app.tabs[i].scene.solid_models.is_empty());
@@ -6326,79 +7051,7 @@ DEAD
     }
 
     #[test]
-    fn test_pline_line_then_arc() {
-        std::thread::Builder::new()
-            .stack_size(8 * 1024 * 1024)
-            .spawn(|| {
-                use crate::app::Message;
-                let mut app = OpenCADStudio::new_for_test();
-                app.automation_op(r#"{"op":"new"}"#);
-                {
-                    app.tabs[0].scene.selection.borrow_mut().view.vp_size = (1920.0, 1080.0);
-                    app.tabs[0].scene.sync_tiles_from_panes(1920.0, 1080.0);
-                }
-
-                // Start PLINE
-                let _ = app.update(Message::CommandInput("PLINE".to_string()));
-                let _ = app.update(Message::CommandSubmit);
-
-                // Click first point (100, 100)
-                let _ = app.update(Message::ViewportMove(iced::Point::new(100.0, 100.0)));
-                let _ = app.update(Message::ViewportLeftPress);
-                let _ = app.update(Message::ViewportLeftRelease);
-
-                // Move to (200, 100) and click second point (draw line)
-                let _ = app.update(Message::ViewportMove(iced::Point::new(200.0, 100.0)));
-                let _ = app.update(Message::ViewportLeftPress);
-                let _ = app.update(Message::ViewportLeftRelease);
-
-                let wid = app.main_window.unwrap_or_else(iced::window::Id::unique);
-
-                // Switch to arc: Option 1 - CommandOptionPick("A")
-                let _ = app.update(Message::CommandOptionPick("A".to_string()));
-                let _ = app.view(wid);
-                println!(
-                    "ENTITIES: {}",
-                    app.tabs[0].scene.document.entities().count()
-                );
-                println!(
-                    "CMD: {:?}",
-                    app.tabs[0].active_cmd.as_ref().map(|c| c.name())
-                );
-
-                // Move mouse!
-                let _ = app.update(Message::ViewportMove(iced::Point::new(200.0, 100.0)));
-                let _ = app.view(wid);
-                let _ = app.update(Message::ViewportMove(iced::Point::new(201.0, 100.0)));
-                let _ = app.view(wid);
-                let _ = app.update(Message::ViewportMove(iced::Point::new(200.0, 150.0)));
-                let _ = app.view(wid);
-                let _ = app.update(Message::ViewportMove(iced::Point::new(150.0, 150.0)));
-                let _ = app.view(wid);
-
-                // Click arc point
-                let _ = app.update(Message::ViewportLeftPress);
-                let _ = app.update(Message::ViewportLeftRelease);
-
-                // Move mouse again
-                let _ = app.update(Message::ViewportMove(iced::Point::new(150.0, 160.0)));
-
-                // Switch to line
-                let _ = app.update(Message::CommandOptionPick("L".to_string()));
-
-                // Move mouse again
-                let _ = app.update(Message::ViewportMove(iced::Point::new(100.0, 150.0)));
-
-                // Finish
-                let _ = app.update(Message::CommandOptionPick(String::new()));
-            })
-            .unwrap()
-            .join()
-            .unwrap();
-    }
-
-    #[test]
-    fn test_mtp_in_line_command() {
+    fn mtp_in_line_command() {
         use crate::app::Message;
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -6474,7 +7127,7 @@ DEAD
     }
 
     #[test]
-    fn test_mtp_escape_restores_parent() {
+    fn mtp_escape_restores_parent() {
         use crate::app::Message;
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -6510,7 +7163,7 @@ DEAD
     }
 
     #[test]
-    fn test_mtp_typing_routing_with_dyn_input() {
+    fn mtp_typing_routing_with_dyn_input() {
         use crate::app::Message;
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -6609,12 +7262,14 @@ DEAD
                 Some("LINE")
             );
             assert_eq!(app.tabs[0].active_cmd.as_ref().unwrap().prompt(), prompt);
-            assert!(app.tabs[0]
-                .active_cmd
-                .as_ref()
-                .unwrap()
-                .resolved_anchor()
-                .is_none());
+            assert!(
+                app.tabs[0]
+                    .active_cmd
+                    .as_ref()
+                    .unwrap()
+                    .resolved_anchor()
+                    .is_none()
+            );
             assert_eq!(app.last_point, previous);
             assert!(app.tabs[0].suspended_cmd.is_none());
             assert!(app.tabs[0].scene.document.entities().next().is_none());
@@ -6670,6 +7325,84 @@ DEAD
         }
     }
 
+    /// A point filter typed at LINE's first point: the filtered axes come
+    /// from the first point, the others from the second.
+    #[test]
+    fn point_filters_combine_two_typed_points() {
+        for (filter, expected) in [
+            (".X", glam::DVec3::new(10.0, 40.0, 7.0)),
+            (".Y", glam::DVec3::new(30.0, 20.0, 7.0)),
+            (".Z", glam::DVec3::new(30.0, 40.0, 5.0)),
+            (".XY", glam::DVec3::new(10.0, 20.0, 7.0)),
+            (".XZ", glam::DVec3::new(10.0, 40.0, 5.0)),
+            (".yz", glam::DVec3::new(30.0, 20.0, 5.0)),
+        ] {
+            let mut app = from_line_test_app();
+            for token in [filter, "10,20,5", "30,40,7"] {
+                from_submit(&mut app, token);
+            }
+            let line = app.tabs[0].active_cmd.as_ref().unwrap();
+            assert_eq!(line.name(), "LINE", "{filter}");
+            assert_eq!(line.resolved_anchor(), Some(expected), "{filter}");
+            assert_eq!(app.last_point, Some(expected), "{filter}");
+            assert!(app.tabs[0].suspended_cmd.is_none(), "{filter}");
+        }
+    }
+
+    /// A script's point filter takes the axes of the active UCS.
+    #[test]
+    fn point_filter_script_uses_rotated_ucs() {
+        let mut app = from_line_test_app();
+        let mut ucs = document::tables::Ucs::new("FILTER-test");
+        ucs.origin = document::types::Vector3::new(100.0, 200.0, 0.0);
+        ucs.x_axis = document::types::Vector3::new(0.0, 1.0, 0.0);
+        ucs.y_axis = document::types::Vector3::new(-1.0, 0.0, 0.0);
+        app.tabs[0].active_ucs = Some(ucs);
+        for token in [".X", "3,4", "6,8"] {
+            let _ = app.feed_active_cmd(token);
+        }
+        // UCS (3, 8): 3 along the UCS X axis (WCS +Y), 8 along its Y axis
+        // (WCS -X).
+        assert_eq!(
+            app.tabs[0].active_cmd.as_ref().unwrap().resolved_anchor(),
+            Some(glam::DVec3::new(92.0, 203.0, 0.0))
+        );
+    }
+
+    #[test]
+    fn point_filter_cancel_restores_the_line_prompt() {
+        for enter in [false, true] {
+            let mut app = from_line_test_app();
+            from_submit(&mut app, "3,4");
+            let prompt = app.tabs[0].active_cmd.as_ref().unwrap().prompt();
+            for token in [".X", "10,10"] {
+                from_submit(&mut app, token);
+            }
+            if enter {
+                from_submit(&mut app, "");
+            } else {
+                let _ = app.update(Message::CommandEscape);
+            }
+            let line = app.tabs[0].active_cmd.as_ref().unwrap();
+            assert_eq!(line.name(), "LINE");
+            assert_eq!(line.prompt(), prompt);
+            assert_eq!(app.last_point, Some(glam::DVec3::new(3.0, 4.0, 0.0)));
+            assert!(app.tabs[0].suspended_cmd.is_none());
+            assert!(app.tabs[0].scene.document.entities().next().is_none());
+        }
+    }
+
+    /// At a prompt that reads a name, `.X` is the name, not a filter.
+    #[test]
+    fn point_filter_is_text_at_a_name_prompt() {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        for token in ["-LAYOUT", "N", ".X"] {
+            from_submit(&mut app, token);
+        }
+        assert!(app.tabs[0].scene.layout_names().contains(&".X".to_string()));
+    }
+
     fn from_submit(app: &mut OpenCADStudio, token: &str) {
         let _ = app.update(Message::CommandInput(token.to_string()));
         let _ = app.update(Message::CommandSubmit);
@@ -6685,7 +7418,7 @@ DEAD
     }
 
     #[test]
-    fn test_snap_override_typed_in_line_command() {
+    fn snap_override_typed_in_line_command() {
         use crate::app::Message;
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -6718,10 +7451,11 @@ DEAD
         // Snapper is now forced on with only Midpoint enabled
         assert!(app.snapper.snap_enabled);
         assert_eq!(app.snapper.enabled.len(), 1);
-        assert!(app
-            .snapper
-            .enabled
-            .contains(&crate::snap::SnapType::Midpoint));
+        assert!(
+            app.snapper
+                .enabled
+                .contains(&crate::snap::SnapType::Midpoint)
+        );
 
         // Submit first point (0,0)
         let _ = app.update(Message::CommandInput("0,0".to_string()));
@@ -6734,10 +7468,11 @@ DEAD
         let _ = app.update(Message::CommandInput("END".to_string()));
         let _ = app.update(Message::CommandSubmit);
         assert!(app.snapper.snap_enabled);
-        assert!(app
-            .snapper
-            .enabled
-            .contains(&crate::snap::SnapType::Endpoint));
+        assert!(
+            app.snapper
+                .enabled
+                .contains(&crate::snap::SnapType::Endpoint)
+        );
 
         // Escape cancels LINE and clears unconsumed snap override
         let _ = app.update(Message::CommandEscape);
@@ -6746,7 +7481,7 @@ DEAD
     }
 
     #[test]
-    fn test_snap_override_feed_token() {
+    fn snap_override_feed_token() {
         use crate::app::Message;
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -6765,17 +7500,6 @@ DEAD
         let _ = app.update(Message::CommandEscape);
     }
 
-    #[test]
-    fn test_open_color_dropdown() {
-        use crate::app::Message;
-        let mut app = OpenCADStudio::new_for_test();
-        app.automation_op(r#"{"op":"new"}"#);
-        let wid = app.main_window.unwrap_or_else(iced::window::Id::unique);
-        let _ = app.view(wid);
-        let _ = app.update(Message::ToggleRibbonDropdown("PROP_COLOR".to_string()));
-        let _ = app.view(wid);
-    }
-
     /// A JSON-lines client streaming one endless line must not be buffered
     /// (or processed) without bound: `BufRead::lines` grows its `String` by
     /// doubling until the allocation aborts the process — an abort nobody
@@ -6785,8 +7509,8 @@ DEAD
     fn serve_socket_drops_a_client_streaming_an_oversize_line() {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpStream;
-        use std::sync::atomic::{AtomicU16, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicU16, Ordering};
 
         let bound = Arc::new(AtomicU16::new(0));
         let listen_bound = bound.clone();
@@ -6852,8 +7576,8 @@ DEAD
     fn serve_socket_drops_an_idle_client_and_keeps_serving() {
         use std::io::{BufRead, BufReader};
         use std::net::TcpStream;
-        use std::sync::atomic::{AtomicU16, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicU16, Ordering};
         use std::time::Duration;
 
         let bound = Arc::new(AtomicU16::new(0));
@@ -7154,5 +7878,43 @@ mod type_name_tests {
         assert!(super::entity_type_matches(&xline, "XLine"));
         assert!(!super::entity_type_matches(&xline, "Line"));
         assert!(!super::entity_type_matches(&xline, "Object"));
+    }
+
+    fn civil_entity(dxf_name: &str) -> document::EntityType {
+        document::EntityType::Extended(Box::new(document::entities::ExtendedEntity {
+            common: document::entities::EntityCommon::new(),
+            data: document::entities::ExtendedEntityData::Arch(
+                document::classes::arch::ArchEntityData::from_parts(dxf_name, "", None),
+            ),
+        }))
+    }
+
+    /// R3.2: a civil entity is findable by its class name, not only as
+    /// "Extended Entity" or through `where /data/Arch/dxf_name`.
+    #[test]
+    fn civil_class_names_find_extended_entities() {
+        let alignment = civil_entity("AECC_ALIGNMENT");
+        assert!(super::entity_type_matches(&alignment, "AECC_ALIGNMENT"));
+        // Case-insensitive, like every other name comparison here.
+        assert!(super::entity_type_matches(&alignment, "aecc_alignment"));
+        // The registered-class arm reports its dxf_name through `class_name`
+        // too; a class the query did not ask for still does not match.
+        let point = civil_entity("AECC_COGO_POINT");
+        assert!(super::entity_type_matches(&point, "AECC_COGO_POINT"));
+        assert!(!super::entity_type_matches(&point, "AECC_ALIGNMENT"));
+        assert!(!super::entity_type_matches(&alignment, "AECC_COGO_POINT"));
+    }
+
+    /// Existing behavior is untouched: the UI name still matches, and the
+    /// "ENTITY" placeholder stays blacklisted.
+    #[test]
+    fn extended_entities_keep_their_ui_name_and_entity_blacklist() {
+        let point = civil_entity("AECC_COGO_POINT");
+        assert!(super::entity_type_matches(&point, "Extended Entity"));
+        assert!(!super::entity_type_matches(&point, "ENTITY"));
+        // A native entity does not start matching civil class names.
+        let line = document::EntityType::Line(Default::default());
+        assert!(super::entity_type_matches(&line, "Line"));
+        assert!(!super::entity_type_matches(&line, "AECC_ALIGNMENT"));
     }
 }
