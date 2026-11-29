@@ -380,6 +380,13 @@ pub(crate) fn is_wall_display_child_entity(entity: &EntityType) -> bool {
     )
 }
 
+/// True for derived wall/opening display solids, which never need the
+/// (costly) mass-property estimate when their mesh is prepared.
+pub(crate) fn is_derived_display_solid(entity: &EntityType) -> bool {
+    is_wall_display_child_entity(entity)
+        || engine::opening_display::opening_rep_owner_from_entity(entity).is_some()
+}
+
 /// Remove `wall` from every peer's `JOINED_PEERS` list and clear its own.
 pub fn unlink_all_wall_peers(scene: &mut Scene, wall: Handle) {
     let peers = engine::owner_index::peers_of(&scene.document, wall);

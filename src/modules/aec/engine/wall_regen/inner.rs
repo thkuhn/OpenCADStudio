@@ -414,6 +414,7 @@ fn emit_layer_3d(
                 if let Some(e) = scene.document.get_entity_mut(solid_handle) {
                     e.as_entity_mut().set_layer(prefixed_layer);
                 }
+                write_wall_display_tag(scene, solid_handle, wall_handle, WALL_REP_ROLE_SOLID);
                 if let Some(mut display_geom) = scene.prepare_solid_model_display(solid_handle, &body) {
                     let mut miter_seams = Vec::new();
                     let total_thick: f64 = layers.iter().map(|l| l.thickness).sum();
@@ -468,7 +469,6 @@ fn emit_layer_3d(
                         e.as_entity_mut().set_color(color);
                     }
                 }
-                write_wall_display_tag(scene, solid_handle, wall_handle, WALL_REP_ROLE_SOLID);
                 new_derived.push(solid_handle);
             }
         }
@@ -508,6 +508,12 @@ fn emit_layer_3d(
                     if let Some(e) = scene.document.get_entity_mut(solid_handle) {
                         e.as_entity_mut().set_layer(prefixed_layer);
                     }
+                    write_wall_display_tag(
+                        scene,
+                        solid_handle,
+                        wall_handle,
+                        WALL_REP_ROLE_SOLID,
+                    );
                     if let Some(mut display_geom) = scene.prepare_solid_model_display(solid_handle, &body) {
                         filter_opening_surface_edges(
                             &mut display_geom.0,
@@ -525,12 +531,6 @@ fn emit_layer_3d(
                             e.as_entity_mut().set_color(color);
                         }
                     }
-                    write_wall_display_tag(
-                        scene,
-                        solid_handle,
-                        wall_handle,
-                        WALL_REP_ROLE_SOLID,
-                    );
                     new_derived.push(solid_handle);
                 }
             }

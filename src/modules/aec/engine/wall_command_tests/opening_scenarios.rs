@@ -1544,3 +1544,220 @@ fn test_manager_save_vs_save_and_apply_decoupling() {
     }
     assert!(found_hatch, "Hatch must reflect updated material after Apply");
 }
+
+/// Builds a 8 m wall (3 m high) with one window and returns the scene,
+/// the wall handle and the window handle.
+fn wall_with_window(
+    sill: f64,
+    height: f64,
+) -> (crate::scene::Scene, acadrust::Handle, acadrust::Handle) {
+    wall_with_window_ext(sill, height, 0.0, vec![wl("Beton", 0.24, "Structural")])
+}
+
+fn wall_with_window_ext(
+    sill: f64,
+    height: f64,
+    elevation: f64,
+    layers: Vec<crate::modules::aec::engine::wall::WallLayer>,
+) -> (crate::scene::Scene, acadrust::Handle, acadrust::Handle) {
+    use crate::modules::aec::engine::opening_xdata::{
+        openings_for_host_wall, place_wall_opening, write_opening_instance,
+    };
+    use crate::modules::aec::engine::openings::OpeningKind;
+    use crate::modules::aec::engine::wall::Wall;
+    use crate::modules::aec::engine::wall_package::resolve_wall_package;
+    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::modules::aec::engine::xdata::AEC_APPID;
+    use acadrust::entities::{LwPolyline, LwVertex};
+    use acadrust::types::Vector2;
+    use acadrust::xdata::ExtendedDataRecord;
+    use acadrust::EntityType;
+    use glam::DVec3;
+
+    let mut scene = crate::scene::Scene::new();
+    let mut pl = LwPolyline::new();
+    pl.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
+    pl.add_vertex(LwVertex::new(Vector2::new(8.0, 0.0)));
+    pl.elevation = elevation;
+    let mut wall = Wall::new("Standard", 3.0, 0);
+    wall.layers = layers;
+    wall.base_origin = [0.0, 0.0, elevation];
+    wall.top_origin = [0.0, 0.0, elevation + 3.0];
+    let mut ent = EntityType::LwPolyline(pl);
+    let mut rec = ExtendedDataRecord::new(AEC_APPID);
+    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    ent.common_mut().extended_data.add_record(rec);
+    let wall_h = scene.add_entity(ent);
+    regenerate_wall_representation(&mut scene, wall_h, None).expect("regen wall");
+    let (win_h, _) = place_wall_opening(
+        &mut scene,
+        wall_h,
+        DVec3::new(3.0, 0.0, 0.0),
+        OpeningKind::Window,
+        None,
+        None,
+        None,
+    )
+    .expect("place window");
+    let mut opening = openings_for_host_wall(&scene, wall_h)
+        .into_iter()
+        .find(|o| o.handle == win_h)
+        .expect("window opening");
+    opening.sill_height = sill;
+    opening.height = height;
+    opening.width = 1.20;
+    write_opening_instance(&mut scene, &opening);
+    let pkg = resolve_wall_package(&scene, wall_h);
+    regenerate_wall_representation(&mut scene, pkg, None).expect("regen wall with window");
+    (scene, wall_h, win_h)
+}
+
+#[test]
+fn test_wall_solids_leave_hole_between_sill_and_lintel() {
+    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
+    let (scene, _wall_h, win_h) = wall_with_window(0.90, 1.30);
+    let children = collect_opening_display_children(&scene, win_h);
+    let mut wall_solids = 0;
+    for (handle, body) in &scene.solid_models {
+        if children.contains(handle) {
+            continue;
+        }
+        wall_solids += 1;
+        let (min, max) = crate::scene::model::solid_model::extent(body).expect("extent");
+        let covers_x = min[0] < 3.0 - 1e-3 && max[0] > 3.0 + 1e-3;
+        let covers_z = min[2] < 1.5 && max[2] > 1.5;
+        assert!(
+            !(covers_x && covers_z),
+            "wall solid fills the window hole: min {min:?} max {max:?}"
+        );
+    }
+    assert!(wall_solids >= 3, "expected rest wall, sill and head solids, got {wall_solids}");
+}
+
+#[test]
+fn test_wall_edges_dump() {
+    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
+    let (scene, _wall_h, win_h) = wall_with_window_ext(
+        0.90,
+        1.30,
+        2.8,
+        vec![wl("Beton", 0.24, "Structural"), wl("Putz", 0.02, "Finish")],
+    );
+    let children = collect_opening_display_children(&scene, win_h);
+    for (handle, _) in &scene.solid_models {
+        if children.contains(handle) {
+            continue;
+        }
+        if let Some(acadrust::EntityType::Solid3D(s)) = scene.document.get_entity(*handle) {
+            for w in &s.wires {
+                for p in w.points.windows(2) {
+                    eprintln!("EDGE {:?}: ({:.3},{:.3},{:.3})-({:.3},{:.3},{:.3})", handle.value(), p[0].x, p[0].y, p[0].z, p[1].x, p[1].y, p[1].z);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_toggle_2d_3d_with_openings_is_fast() {
+    use crate::modules::aec::engine::display_apply::apply_display_config_to_scene_with_representation;
+    use crate::modules::aec::engine::display_component::RepresentationMode;
+    use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+    use std::time::Instant;
+
+    let (mut scene, _wall_h, _win_h) = wall_with_window(0.90, 1.30);
+    let cfg = DisplayConfig::new(
+        "Plan".to_string(),
+        "Architektur".to_string(),
+        PlanningStage::Design,
+        ViewType::FloorPlan,
+    );
+    for mode in [RepresentationMode::TwoD, RepresentationMode::ThreeD, RepresentationMode::All] {
+        let t = Instant::now();
+        apply_display_config_to_scene_with_representation(&mut scene, &cfg, None, Some(mode));
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(5),
+            "switching to {mode:?} took {:?}",
+            t.elapsed()
+        );
+    }
+}
+
+#[test]
+fn test_grid_style_window_leaves_hole_in_wall() {
+    use crate::modules::aec::engine::construction_grid::{ConstructionGrid, GridCell, GridTrack, TrackMeasure};
+    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
+    use crate::modules::aec::engine::opening_style::SEED_WINDOW_STYLE_ID;
+    use crate::modules::aec::engine::opening_xdata::{
+        openings_for_host_wall, place_wall_opening, write_opening_instance,
+    };
+    use crate::modules::aec::engine::openings::OpeningKind;
+    use crate::modules::aec::engine::wall::Wall;
+    use crate::modules::aec::engine::wall_package::resolve_wall_package;
+    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::modules::aec::engine::xdata::AEC_APPID;
+    use acadrust::entities::{LwPolyline, LwVertex};
+    use acadrust::types::Vector2;
+    use acadrust::xdata::ExtendedDataRecord;
+    use acadrust::EntityType;
+    use glam::DVec3;
+
+    let mut lib = crate::modules::aec::engine::library::seed_default_library();
+    let style = lib
+        .opening_styles
+        .iter_mut()
+        .find(|s| s.style.id == SEED_WINDOW_STYLE_ID)
+        .expect("seed window style");
+    let fraction = GridTrack { measure: TrackMeasure::Fraction(1.0), ..GridTrack::default() };
+    style.grid = ConstructionGrid {
+        columns: vec![fraction.clone(), fraction],
+        cells: vec![
+            GridCell { ..GridCell::default() },
+            GridCell { column: 1, ..GridCell::default() },
+        ],
+        ..ConstructionGrid::default()
+    };
+
+    let mut scene = crate::scene::Scene::new();
+    let mut pl = LwPolyline::new();
+    pl.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
+    pl.add_vertex(LwVertex::new(Vector2::new(8.0, 0.0)));
+    let mut wall = Wall::new("Standard", 3.0, 0);
+    wall.layers = vec![wl("Beton", 0.24, "Structural")];
+    wall.base_origin = [0.0, 0.0, 0.0];
+    wall.top_origin = [0.0, 0.0, 3.0];
+    let mut ent = EntityType::LwPolyline(pl);
+    let mut rec = ExtendedDataRecord::new(AEC_APPID);
+    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    ent.common_mut().extended_data.add_record(rec);
+    let wall_h = scene.add_entity(ent);
+    regenerate_wall_representation(&mut scene, wall_h, Some(&lib)).expect("regen");
+    let (win_h, _) = place_wall_opening(
+        &mut scene, wall_h, DVec3::new(3.0, 0.0, 0.0), OpeningKind::Window, Some(&lib), None, None,
+    )
+    .expect("place");
+    let mut opening = openings_for_host_wall(&scene, wall_h)
+        .into_iter()
+        .find(|o| o.handle == win_h)
+        .expect("opening");
+    opening.sill_height = 0.90;
+    opening.height = 1.30;
+    opening.width = 1.20;
+    write_opening_instance(&mut scene, &opening);
+    let pkg = resolve_wall_package(&scene, wall_h);
+    regenerate_wall_representation(&mut scene, pkg, Some(&lib)).expect("regen2");
+
+    let children = collect_opening_display_children(&scene, win_h);
+    let mut wall_solids = 0;
+    for (handle, body) in &scene.solid_models {
+        if children.contains(handle) {
+            continue;
+        }
+        wall_solids += 1;
+        let (min, max) = crate::scene::model::solid_model::extent(body).expect("extent");
+        let covers_x = min[0] < 3.0 - 1e-3 && max[0] > 3.0 + 1e-3;
+        let covers_z = min[2] < 1.5 && max[2] > 1.5;
+        assert!(!(covers_x && covers_z), "wall solid fills window hole");
+    }
+    assert_eq!(wall_solids, 4, "left, right, one sill and one head (no split at the leaf border)");
+}

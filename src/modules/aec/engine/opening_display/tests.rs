@@ -1625,3 +1625,45 @@ fn leaf_motion_depends_on_leaf_operation() {
         LeafMotion::Still
     );
 }
+
+fn fixed_plus_leaf_grid() -> ConstructionGrid {
+    use crate::modules::aec::engine::construction_grid::{CellFill, GridCell, GridTrack, TrackMeasure};
+    let fraction = GridTrack {
+        measure: TrackMeasure::Fraction(1.0),
+        ..GridTrack::default()
+    };
+    ConstructionGrid {
+        columns: vec![fraction.clone(), fraction],
+        cells: vec![
+            GridCell {
+                fill: CellFill::Fixed,
+                ..GridCell::default()
+            },
+            GridCell {
+                column: 1,
+                fill: CellFill::Glass,
+                operation: Some(LeafOperation::right()),
+                ..GridCell::default()
+            },
+        ],
+        ..ConstructionGrid::default()
+    }
+}
+
+#[test]
+fn swing_symbol_is_drawn_per_leaf_not_for_fixed_cells_in_plan() {
+    let grid = fixed_plus_leaf_grid();
+    let params = params(1.2, OpeningKind::Window, LeafOperation::left());
+    let paths = bake_grid_swing_glyphs(&grid, params, SwingGlyph::Triangle);
+    assert_eq!(paths.len(), 1, "only the operable leaf gets a swing symbol: {paths:?}");
+    assert!(paths[0].points.iter().all(|p| p.0 >= -1e-9), "symbol belongs to the right cell");
+}
+
+#[test]
+fn swing_symbol_is_drawn_per_leaf_not_for_fixed_cells_in_elevation() {
+    let grid = fixed_plus_leaf_grid();
+    let params = params(1.2, OpeningKind::Window, LeafOperation::left());
+    let paths = bake_grid_elevation_schema(&grid, params, 0.0);
+    assert_eq!(paths.len(), 1, "only the operable leaf gets a swing symbol: {paths:?}");
+    assert!(paths[0].points.iter().all(|p| p.0 >= -1e-9), "symbol belongs to the right cell");
+}

@@ -125,20 +125,47 @@ fn holes_in_zone(opening: &Opening, zone_s0: f64) -> Vec<Vec<(f64, f64)>> {
         opening.spring_height,
     );
     let clip = ensure_ccw(shape);
+    // An inconsistent grid must never leave the wall closed: cut the whole
+    // opening outline instead.
     let Ok(cells) = grid.layout(opening.width, opening.height, opening.kind) else {
-        return Vec::new();
+        return hole_in_zone(opening, zone_s0).into_iter().collect();
     };
-    cells
+    // Neighbouring cells of equal height form one hole: a cut per cell would
+    // split sill and head (and their 3D solids) at every leaf border.
+    let mut rects: Vec<(f64, f64, f64, f64)> = cells
         .into_iter()
-        .filter_map(|cell| {
-            let left = cell.left + opening.width * 0.5;
-            let right = cell.right + opening.width * 0.5;
-            let rect = vec![
-                (left, cell.bottom),
-                (right, cell.bottom),
-                (right, cell.top),
-                (left, cell.top),
-            ];
+        .map(|cell| {
+            (
+                cell.left + opening.width * 0.5,
+                cell.right + opening.width * 0.5,
+                cell.bottom,
+                cell.top,
+            )
+        })
+        .collect();
+    rects.sort_by(|a, b| {
+        a.2.partial_cmp(&b.2)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal))
+            .then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let mut merged: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for rect in rects {
+        match merged.last_mut() {
+            Some(last)
+                if (last.2 - rect.2).abs() <= EPS
+                    && (last.3 - rect.3).abs() <= EPS
+                    && (last.1 - rect.0).abs() <= EPS =>
+            {
+                last.1 = rect.1;
+            }
+            _ => merged.push(rect),
+        }
+    }
+    merged
+        .into_iter()
+        .filter_map(|(left, right, bottom, top)| {
+            let rect = vec![(left, bottom), (right, bottom), (right, top), (left, top)];
             let mut polygon = clip_convex_polygon(rect, &clip);
             if polygon.len() < 3 || area(&polygon) <= EPS {
                 return None;
@@ -869,6 +896,24 @@ mod tests {
             .unwrap();
         assert!(approx(max_below, sill), "sill top {max_below}");
         assert!(approx(min_above, sill + height), "head bottom {min_above}");
+    }
+
+    #[test]
+    fn grid_cells_of_equal_height_share_one_hole() {
+        let mut opening = dummy(2.0, 1.2, 1.3, 0.9, OpeningShape::Rectangle, 0.0);
+        opening.division_override = Some(construction_from_division(
+            &DivisionGrid {
+                vertical: vec![0.5, 0.5],
+                cells: vec![OpeningCell::default(), OpeningCell::default()],
+                ..DivisionGrid::default()
+            },
+            1.2,
+            1.3,
+        ));
+        let zones = opening_zones(&[opening]);
+        assert_eq!(zones[0].holes.len(), 1, "{:?}", zones[0].holes);
+        let rings = cut_elevation(1.2, 0.0, 3.0, &zones[0].holes);
+        assert_eq!(rings.len(), 2, "sill + head only, got {rings:?}");
     }
 
     #[test]

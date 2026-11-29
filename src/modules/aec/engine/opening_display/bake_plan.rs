@@ -809,6 +809,13 @@ pub(super) fn bake_grid_swing_glyphs(
         if chained.contains(&(cell.column, cell.row)) {
             continue;
         }
+        if matches!(
+            cell.cell.kind,
+            crate::modules::aec::engine::opening_style::OpeningCellKind::Fixed
+                | crate::modules::aec::engine::opening_style::OpeningCellKind::Opaque
+        ) {
+            continue;
+        }
         let hinge = cell.cell.hinge.unwrap_or(params.hinge);
         let source = resolved
             .cells
@@ -835,7 +842,7 @@ pub(super) fn bake_grid_swing_glyphs(
                 && (root_cell.bottom - cell.bottom).abs() < 1e-6
                 && (root_cell.top - cell.top).abs() < 1e-6
         });
-        if is_root {
+        if is_root || !cell_fill_is_leaf(&cell.cell.fill) {
             continue;
         }
         let hinge = cell.cell.operation.unwrap_or(params.hinge);
@@ -894,6 +901,23 @@ pub(super) fn cell_operation(cell: &crate::modules::aec::engine::construction_gr
     cell.cell.operation.unwrap_or(fallback)
 }
 
+/// Only glazed or door cells carry a leaf; fixed and opaque cells get no
+/// swing, slide or fold symbol.
+pub(super) fn cell_fill_is_leaf(fill: &crate::modules::aec::engine::construction_grid::CellFill) -> bool {
+    use crate::modules::aec::engine::construction_grid::CellFill;
+    !matches!(fill, CellFill::Fixed | CellFill::Opaque)
+}
+
+fn cell_slide_or_fold(
+    cell: &crate::modules::aec::engine::construction_grid::ResolvedCell,
+    fallback: LeafOperation,
+) -> Option<LeafOperation> {
+    if !cell_fill_is_leaf(&cell.cell.fill) {
+        return None;
+    }
+    slide_or_fold(cell_operation(cell, fallback))
+}
+
 pub(super) fn slide_or_fold(operation: LeafOperation) -> Option<LeafOperation> {
     match operation {
         LeafOperation::Slide { .. } | LeafOperation::Fold { .. } => Some(operation),
@@ -919,8 +943,7 @@ pub(super) fn chain_runs(
             left.row == cell.row
                 && cell.column == left.column + 1
                 && (cell.left - left.right).abs() < 1e-6
-                && slide_or_fold(cell_operation(left, fallback))
-                    == slide_or_fold(cell_operation(cell, fallback))
+                && cell_slide_or_fold(left, fallback) == cell_slide_or_fold(cell, fallback)
                 && resolved
                     .columns
                     .get(left.column)
@@ -932,7 +955,7 @@ pub(super) fn chain_runs(
             }
             current = Vec::new();
         }
-        if slide_or_fold(cell_operation(cell, fallback)).is_some() {
+        if cell_slide_or_fold(cell, fallback).is_some() {
             current.push(index);
         } else if !current.is_empty() {
             if current.len() >= 2 {
@@ -1109,7 +1132,8 @@ pub(super) fn bake_grid_elevation_schema(
                 && (bounds.1 - cell.right).abs() < 1e-6
                 && (bounds.2 - cell.bottom).abs() < 1e-6
                 && (bounds.3 - cell.top).abs() < 1e-6
-        }) {
+        }) || !cell_fill_is_leaf(&cell.cell.fill)
+        {
             continue;
         }
         let hinge = cell.cell.operation.unwrap_or(params.hinge);

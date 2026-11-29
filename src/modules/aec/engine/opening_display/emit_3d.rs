@@ -145,10 +145,10 @@ pub(super) fn emit_opening_solid_3d(
         common.material_handle = Some(material_handle);
     }
     let handle = scene.add_entity(entity);
+    write_opening_display_tag(scene, handle, opening_handle, slot);
     if let Some(display) = scene.prepare_solid_model_display(handle, &world_body) {
         scene.register_prepared_solid_model(handle, world_body, display);
     }
-    write_opening_display_tag(scene, handle, opening_handle, slot);
     engine::owner_index::add_child(&mut scene.document, opening_handle, handle);
 }
 

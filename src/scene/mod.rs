@@ -4304,13 +4304,18 @@ impl Scene {
                 None,
             ),
         };
-        let (mut set, wires, center) = crate::scene::model::solid_model::display_from_solid(
+        let with_mass = !self
+            .document
+            .get_entity(handle)
+            .is_some_and(crate::modules::aec::engine::wall_package::is_derived_display_solid);
+        let (mut set, wires, center) = crate::scene::model::solid_model::display_from_solid_with_mass(
             solid,
             color,
             facet_resolution,
             chordal_deflection,
             isolines,
             planar_isolines,
+            with_mass,
         )?;
         let name = handle.value().to_string();
         for mesh in &mut set.lods {

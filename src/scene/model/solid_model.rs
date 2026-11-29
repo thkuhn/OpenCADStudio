@@ -539,6 +539,20 @@ pub fn display_from_solid(
     isolines: [usize; 2],
     planar_isolines: Option<bool>,
 ) -> Option<(MeshLodSet, Vec<document::entities::Wire>, [f64; 3])> {
+    display_from_solid_with_mass(body, color, facet_resolution, chordal_deflection, isolines, planar_isolines, true)
+}
+
+/// Like [`display_from_solid`]; `with_mass == false` skips the mass-property
+/// estimate (only needed for MASSPROP-style queries, costly per body).
+pub fn display_from_solid_with_mass(
+    body: &Brep,
+    color: [f32; 4],
+    facet_resolution: f64,
+    chordal_deflection: Option<f64>,
+    isolines: [usize; 2],
+    planar_isolines: Option<bool>,
+    with_mass: bool,
+) -> Option<(MeshLodSet, Vec<document::entities::Wire>, [f64; 3])> {
     use document::types::Vector3;
     let tessellation = display_tessellation(body, facet_resolution, chordal_deflection, isolines, planar_isolines)?;
     let (low, high) = bounds_of(&tessellation.positions)?;
@@ -549,7 +563,7 @@ pub fn display_from_solid(
         .map(|(_, points)| document::entities::Wire::from_points(points.iter().map(|p| Vector3::new(p[0], p[1], p[2])).collect()))
         .collect();
     let mut mesh = mesh_from_tessellation(tessellation, color)?;
-    if model::is_solid(body) {
+    if with_mass && model::is_solid(body) {
         if let Ok(estimate) = model::mass_properties(body) {
             mesh.apply_mass_properties(MassProperties::from_estimate(&estimate));
         }
