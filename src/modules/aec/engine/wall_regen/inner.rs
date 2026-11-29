@@ -33,6 +33,28 @@ struct WallLayerCtx<'a> {
     layer_hatch_visible: bool,
     contour_hatch_visible: bool,
     solid_visible: bool,
+    /// Existing 3D solids are kept (shown again); no new ones are emitted.
+    skip_solids: bool,
+}
+
+thread_local! {
+    /// Identity of the display configuration being applied; `Some` only while
+    /// a whole-document display switch runs.
+    static SOLID_REUSE_TOKEN: std::cell::Cell<Option<u64>> = std::cell::Cell::new(None);
+    /// Per wall: token under which its current 3D solids were created.
+    static SOLID_INFO: std::cell::RefCell<HashMap<Handle, u64>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// Sets (or clears) the token that lets wall regeneration hide 3D solids
+/// instead of erasing them, and show them again instead of rebuilding.
+pub(crate) fn set_solid_reuse_token(token: Option<u64>) {
+    SOLID_REUSE_TOKEN.with(|t| t.set(token));
+}
+
+/// Token of the display switch currently running, if any.
+pub(crate) fn solid_reuse_token() -> Option<u64> {
+    SOLID_REUSE_TOKEN.with(|t| t.get())
 }
 
 /// Values computed once per wall layer and shared by its 2D and 3D phases.
@@ -298,6 +320,57 @@ fn emit_layer_2d(
     }
 }
 
+/// Upper bound of cached extrusions; the cache is dropped when it is reached.
+const EXTRUDE_CACHE_LIMIT: usize = 4096;
+
+thread_local! {
+    /// Extruded wall-layer bodies by footprint, base and height. Switching
+    /// 2D/3D rebuilds every wall solid with identical input, and the kernel
+    /// extrusion dominates that cost.
+    static EXTRUDE_CACHE: std::cell::RefCell<HashMap<u64, Vec<(Vec<u64>, ocs_solid::model::Brep)>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// [`crate::scene::model::sweep_model::extruded`] with a cache keyed on the
+/// exact footprint ring, bulges, base elevation and height.
+fn extruded_cached(
+    footprint: &[(f64, f64)],
+    bulges: &[f64],
+    base: f64,
+    height: f64,
+    entity: &EntityType,
+) -> Option<ocs_solid::model::Brep> {
+    use std::hash::{Hash, Hasher};
+    let mut key: Vec<u64> = Vec::with_capacity(footprint.len() * 3 + 2);
+    key.push(base.to_bits());
+    key.push(height.to_bits());
+    for (idx, &(x, y)) in footprint.iter().enumerate() {
+        key.push(x.to_bits());
+        key.push(y.to_bits());
+        key.push(bulges.get(idx).copied().unwrap_or(0.0).to_bits());
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let hash = hasher.finish();
+    let hit = EXTRUDE_CACHE.with(|c| {
+        c.borrow()
+            .get(&hash)
+            .and_then(|bucket| bucket.iter().find(|(k, _)| *k == key).map(|(_, b)| b.clone()))
+    });
+    if hit.is_some() {
+        return hit;
+    }
+    let body = crate::scene::model::sweep_model::extruded(entity, height)?;
+    EXTRUDE_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= EXTRUDE_CACHE_LIMIT {
+            c.clear();
+        }
+        c.entry(hash).or_default().push((key, body.clone()));
+    });
+    Some(body)
+}
+
 /// 3D solids (rest-wall and opening-zone remainders) of one wall layer.
 fn emit_layer_3d(
     scene: &mut Scene,
@@ -305,6 +378,9 @@ fn emit_layer_3d(
     lc: LayerCtx<'_>,
     new_derived: &mut Vec<Handle>,
 ) {
+    if ctx.skip_solids {
+        return;
+    }
     let WallLayerCtx {
         layers,
         display,
@@ -394,7 +470,7 @@ fn emit_layer_3d(
                     solid_height,
                 )
             } else {
-                crate::scene::model::sweep_model::extruded(entity_to_use, solid_height)
+                extruded_cached(footprint, footprint_bulges, solid_base, solid_height, entity_to_use)
             };
 
             if let Some(body) = body {
@@ -1188,11 +1264,45 @@ pub(crate) fn regenerate_wall_representation_inner(
     let stale = collect_wall_display_children(scene, wall_handle);
     let mut reusable_contours: Vec<Handle> = Vec::new();
     let mut erase_now: Vec<Handle> = Vec::new();
+    let mut stale_solids: Vec<Handle> = Vec::new();
     for h in stale {
         match scene.document.get_entity(h) {
             Some(EntityType::LwPolyline(_)) => reusable_contours.push(h),
+            Some(EntityType::Solid3D(_)) => stale_solids.push(h),
             _ => erase_now.push(h),
         }
+    }
+    // Switching 2D/3D only hides the solids and shows them again: they are
+    // kept while the display configuration is unchanged, otherwise rebuilt.
+    // Walls inside block definitions (xrefs) keep rebuilding: their solids
+    // live in the block mesh cache, which does not honour the hidden flag.
+    let reuse_token = SOLID_REUSE_TOKEN.with(|t| t.get()).filter(|_| {
+        wall_owner_handle.is_null() || wall_owner_handle == scene.document.header.model_space_block_handle
+    });
+    let solids_match = reuse_token.is_some()
+        && !stale_solids.is_empty()
+        && SOLID_INFO.with(|m| m.borrow().get(&wall_handle).copied()) == reuse_token;
+    let mut kept_solids: Vec<Handle> = Vec::new();
+    if solids_match {
+        let invisible = !solid_visible;
+        let mut changed = Vec::new();
+        for &h in &stale_solids {
+            if let Some(e) = scene.document.get_entity_mut(h) {
+                if e.common().invisible != invisible {
+                    e.common_mut().invisible = invisible;
+                    changed.push((h, crate::scene::ChangeKind::Modified));
+                }
+            }
+        }
+        if !changed.is_empty() {
+            scene.bump_entities(&changed);
+        }
+        kept_solids = std::mem::take(&mut stale_solids);
+    } else {
+        erase_now.append(&mut stale_solids);
+        SOLID_INFO.with(|m| {
+            m.borrow_mut().remove(&wall_handle);
+        });
     }
     if !erase_now.is_empty() {
         scene.erase_entities(&erase_now);
@@ -1383,8 +1493,28 @@ pub(crate) fn regenerate_wall_representation_inner(
         layer_hatch_visible: layer_hatch_visible,
         contour_hatch_visible: contour_hatch_visible,
         solid_visible: solid_visible,
+        skip_solids: !kept_solids.is_empty(),
     };
     emit_wall_layers(scene, &ctx, &mut reusable_contours, &mut new_derived);
+    if kept_solids.is_empty() {
+        if solid_visible {
+            SOLID_INFO.with(|m| {
+                let mut m = m.borrow_mut();
+                match reuse_token {
+                    Some(t) if new_derived.iter().any(|h| {
+                        matches!(scene.document.get_entity(*h), Some(EntityType::Solid3D(_)))
+                    }) => {
+                        m.insert(wall_handle, t);
+                    }
+                    _ => {
+                        m.remove(&wall_handle);
+                    }
+                }
+            });
+        }
+    } else {
+        new_derived.extend(kept_solids);
+    }
 
     if !reusable_contours.is_empty() {
         scene.erase_entities(&reusable_contours);

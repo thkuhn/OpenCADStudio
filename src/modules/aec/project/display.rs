@@ -242,7 +242,7 @@ impl OpenCADStudio {
             session,
         );
         self.tabs[tab_index].scene.bump_geometry();
-        self.post_ref_op(tab_index);
+        self.post_display_switch(tab_index);
     }
 
     /// Regenerates a single wall's representation the same way

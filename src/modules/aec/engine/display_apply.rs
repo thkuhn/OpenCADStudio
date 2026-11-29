@@ -301,6 +301,16 @@ pub fn apply_display_config_to_scene_with_representation(
         |l| l.clone(),
     );
     let library_override = Some(&owned_lib);
+    // Wall 3D solids built under this exact config and library are only
+    // hidden/shown by a 2D/3D switch instead of being rebuilt.
+    let reuse_token = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        format!("{config:?}").hash(&mut hasher);
+        format!("{owned_lib:?}").hash(&mut hasher);
+        hasher.finish()
+    };
+    super::wall_regen::set_solid_reuse_token(Some(reuse_token));
     let mut touched = Vec::new();
     for wall_handle in all_wall_axis_handles(scene) {
         let Some(entity) = scene.document.get_entity(wall_handle) else {
@@ -350,6 +360,8 @@ pub fn apply_display_config_to_scene_with_representation(
             touched.extend(handles);
         }
     }
+
+    super::wall_regen::set_solid_reuse_token(None);
 
     // Regenerates every slab under the active DisplayConfig / representation mode.
     for slab_handle in super::slab_package::all_slab_carrier_handles(scene) {

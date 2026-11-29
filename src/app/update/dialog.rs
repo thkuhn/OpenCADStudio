@@ -837,6 +837,17 @@ impl OpenCADStudio {
         self.post_ref_op(i);
     }
 
+    /// Light tail for display switches that only regenerate/hide derived
+    /// entities: the scene caches are already maintained entity by entity, so
+    /// the full mesh/hatch/image repopulation of [`post_ref_op`] is skipped.
+    pub(crate) fn post_display_switch(&mut self, i: usize) {
+        self.refresh_layer_panel();
+        self.tabs[i].dirty = true;
+        if i == self.active_tab {
+            self.refresh_properties();
+        }
+    }
+
     pub(crate) fn post_ref_op(&mut self, i: usize) {
         if let Some(session) = &self.tabs[i].ifccad_session {
             session.invalidate_source_generation();

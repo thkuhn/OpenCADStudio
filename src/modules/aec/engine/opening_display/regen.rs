@@ -35,6 +35,12 @@ impl RegenCtx<'_> {
 }
 
 
+thread_local! {
+    /// Per opening: token under which its current 3D solids were created.
+    static OPENING_SOLID_INFO: std::cell::RefCell<HashMap<Handle, u64>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
 /// Recreate `OPENING_REP` children for one opening.
 pub fn regenerate_opening_display(
     scene: &mut Scene,
@@ -57,7 +63,18 @@ pub fn regenerate_opening_display(
     if axis.len() >= 2 {
         sync_opening_point_to_axis(scene, &opening, &axis, wall_base_z);
     }
-    let stale = collect_opening_display_children(scene, opening_handle);
+    let mut stale = collect_opening_display_children(scene, opening_handle);
+    // 3D solids are split off: a display switch hides/shows them instead of
+    // rebuilding (decided below once the 3D visibility is known).
+    let mut stale_solids: Vec<Handle> = Vec::new();
+    stale.retain(|h| {
+        if matches!(scene.document.get_entity(*h), Some(EntityType::Solid3D(_))) {
+            stale_solids.push(*h);
+            false
+        } else {
+            true
+        }
+    });
     let retained_label_scale = stale.iter().find_map(|handle| {
         let entity = scene.document.get_entity(*handle)?;
         if !matches!(entity, EntityType::MText(_))
@@ -159,7 +176,55 @@ pub fn regenerate_opening_display(
     };
     emit_plan_and_elevation(scene, &ctx, local);
     emit_label_2d(scene, &ctx);
+    let reuse_token = engine::wall_regen::solid_reuse_token().filter(|_| {
+        opening_owner_handle.is_null()
+            || opening_owner_handle == scene.document.header.model_space_block_handle
+    });
+    let solids_match = reuse_token.is_some()
+        && !stale_solids.is_empty()
+        && OPENING_SOLID_INFO.with(|m| m.borrow().get(&opening_handle).copied()) == reuse_token;
+    if solids_match {
+        let invisible = !body_3d_visible(&ctx);
+        let mut changed = Vec::new();
+        for &h in &stale_solids {
+            if let Some(e) = scene.document.get_entity_mut(h) {
+                if e.common().invisible != invisible {
+                    e.common_mut().invisible = invisible;
+                    changed.push((h, crate::scene::ChangeKind::Modified));
+                }
+            }
+        }
+        if !changed.is_empty() {
+            scene.bump_entities(&changed);
+        }
+        return;
+    }
+    if !stale_solids.is_empty() {
+        scene.erase_entities(&stale_solids);
+        for h in &stale_solids {
+            engine::owner_index::remove_child(&mut scene.document, opening_handle, *h);
+        }
+    }
     emit_3d_bodies(scene, &ctx);
+    let built_solids = engine::owner_index::children_of(&scene.document, opening_handle)
+        .into_iter()
+        .any(|h| matches!(scene.document.get_entity(h), Some(EntityType::Solid3D(_))));
+    OPENING_SOLID_INFO.with(|m| {
+        let mut m = m.borrow_mut();
+        match reuse_token {
+            Some(t) if built_solids => {
+                m.insert(opening_handle, t);
+            }
+            _ => {
+                m.remove(&opening_handle);
+            }
+        }
+    });
+}
+
+fn body_3d_visible(ctx: &RegenCtx) -> bool {
+    let b = Body3d::new(ctx);
+    b.frame_3d_vis || b.leaf_component_visible || b.glazing_3d_vis || b.accessories_3d_vis
 }
 
 

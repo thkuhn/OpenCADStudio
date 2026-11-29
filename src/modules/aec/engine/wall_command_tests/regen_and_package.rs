@@ -522,6 +522,69 @@ fn regenerating_many_walls_completes_quickly() {
 }
 
 #[test]
+fn toggling_2d_3d_with_many_walls_completes_quickly() {
+    use crate::modules::aec::engine::display_apply::apply_display_config_to_scene_with_representation;
+    use crate::modules::aec::engine::display_component::RepresentationMode;
+    use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+    use std::time::Instant;
+
+    let mut scene = Scene::new();
+    const WALL_COUNT: usize = 60;
+    for i in 0..WALL_COUNT {
+        let x0 = i as f64 * 6.0;
+        let mut pl = LwPolyline::new();
+        pl.add_vertex(LwVertex::new(Vector2::new(x0, 0.0)));
+        pl.add_vertex(LwVertex::new(Vector2::new(x0 + 5.0, 0.0)));
+        let mut entity = EntityType::LwPolyline(pl);
+        let layers = wls(&[("Concrete", 0.2, "Structural"), ("Insulation", 0.05, "Insulation")]);
+        let mut record = ExtendedDataRecord::new(AEC_APPID);
+        record.values =
+            wall_record("style1", 3.0, 0, &layers, &[], WallJustification::Center, PlanPhase::New, None);
+        entity.common_mut().extended_data.add_record(record);
+        let h = scene.add_entity(entity);
+        regenerate_wall_representation(&mut scene, h, None).expect("regen");
+    }
+    let cfg = DisplayConfig::new(
+        "Plan".to_string(),
+        "Architektur".to_string(),
+        PlanningStage::Design,
+        ViewType::FloorPlan,
+    );
+    let solids = |scene: &Scene| -> Vec<(Handle, bool)> {
+        let mut v: Vec<(Handle, bool)> = scene
+            .document
+            .entities()
+            .filter(|e| matches!(e, EntityType::Solid3D(_)))
+            .map(|e| (e.common().handle, e.common().invisible))
+            .collect();
+        v.sort_by_key(|(h, _)| h.value());
+        v
+    };
+    let apply = |scene: &mut Scene, mode: RepresentationMode| {
+        let t = Instant::now();
+        apply_display_config_to_scene_with_representation(scene, &cfg, None, Some(mode));
+        let elapsed = t.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "switching {WALL_COUNT} walls to {mode:?} took {elapsed:?}"
+        );
+    };
+    apply(&mut scene, RepresentationMode::ThreeD);
+    let built = solids(&scene);
+    assert!(!built.is_empty());
+    assert!(built.iter().all(|(_, inv)| !inv));
+    // 2D hides the very same solids; 3D shows them again without rebuilding.
+    apply(&mut scene, RepresentationMode::TwoD);
+    let hidden = solids(&scene);
+    assert_eq!(hidden.len(), built.len());
+    assert!(hidden.iter().all(|(_, inv)| *inv));
+    apply(&mut scene, RepresentationMode::ThreeD);
+    assert_eq!(solids(&scene), built, "solids must be reused, not rebuilt");
+    apply(&mut scene, RepresentationMode::All);
+    assert_eq!(solids(&scene), built);
+}
+
+#[test]
 fn tessellate_ring_with_bulges_is_a_noop_for_straight_rings() {
     let ring = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0)];
     let bulges = vec![0.0; 4];
