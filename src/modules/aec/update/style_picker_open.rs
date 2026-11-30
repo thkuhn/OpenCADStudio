@@ -5,6 +5,16 @@ use iced::Task;
 use crate::app::{AecModalKind, Message, OpenCADStudio};
 use crate::modules::aec::message::AecMessage;
 
+/// Picker target for the style button of the live command panel: slab
+/// drawing lists slab styles, every other command lists wall styles.
+pub(crate) fn active_command_picker_target(is_slab_command: bool) -> crate::app::StylePickerTarget {
+    if is_slab_command {
+        crate::app::StylePickerTarget::SlabPropertiesStyle
+    } else {
+        crate::app::StylePickerTarget::ActiveCommand
+    }
+}
+
 impl OpenCADStudio {
     pub(crate) fn update_aec_style_picker_open(&mut self, msg: AecMessage) -> Task<Message> {
         match msg {
@@ -152,12 +162,24 @@ impl OpenCADStudio {
                 // Pre-select/highlight the style currently set on the
                 // in-progress wall (if any) instead of always starting with
                 // nothing highlighted.
-                self.aec.aec_style_picker_selection = self.tabs[self.active_tab]
+                let slab_id = self.tabs[self.active_tab]
                     .active_cmd
                     .as_ref()
-                    .and_then(|c| c.live_property_id("wall_style"));
+                    .and_then(|c| c.live_property_id("slab_style"));
+                let target = active_command_picker_target(slab_id.is_some());
+                self.aec.aec_style_picker_selection = if slab_id.is_some() {
+                    slab_id
+                } else {
+                    self.tabs[self.active_tab]
+                        .active_cmd
+                        .as_ref()
+                        .and_then(|c| c.live_property_id("wall_style"))
+                };
+                // Slab drawing has no selected entities: the confirm step
+                // applies the choice to the running command instead.
+                self.aec.aec_style_picker_wall_handles.clear();
                 self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker {
-                    target: crate::app::StylePickerTarget::ActiveCommand,
+                    target,
                 }));
                 Task::none()
             }
@@ -226,5 +248,32 @@ impl OpenCADStudio {
             }
             _ => Task::none(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::CadCommand;
+
+    #[test]
+    fn slab_drawing_uses_slab_style_picker_target() {
+        assert!(matches!(
+            active_command_picker_target(true),
+            crate::app::StylePickerTarget::SlabPropertiesStyle
+        ));
+        assert!(matches!(
+            active_command_picker_target(false),
+            crate::app::StylePickerTarget::ActiveCommand
+        ));
+    }
+
+    #[test]
+    fn slab_command_exposes_slab_style_id_not_wall_style() {
+        let cmd = crate::modules::aec::slabs::slab::SlabCommand::new_with_library(Some(
+            crate::modules::aec::engine::library::seed_default_library(),
+        ));
+        assert!(cmd.live_property_id("wall_style").is_none());
+        assert!(cmd.live_property_id("slab_style").is_some());
     }
 }

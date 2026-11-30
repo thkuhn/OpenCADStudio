@@ -203,6 +203,51 @@ mod tests {
     }
 
     #[test]
+    fn changing_top_plane_moves_the_3d_solids() {
+        let mut project = ProjectFile::default();
+        let mut building = Building::new("Haus");
+        let mut eg = StoreyRef::new_with_height("EG", 0.0, 2.80, "eg.dwg");
+        eg.control_planes.push(ControlPlane::horizontal("Low", 0.0));
+        eg.control_planes.push(ControlPlane::horizontal("High", 3.0));
+        building.storeys.push(eg);
+        project.buildings.push(building);
+
+        let mut scene = Scene::new();
+        let mut slab = Slab::new("standard_slab", 0);
+        slab.layers = vec![SlabLayer::new("Concrete", 0.20, LayerFunction::Structural)];
+        let mut poly = LwPolyline::new();
+        poly.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
+        poly.add_vertex(LwVertex::new(Vector2::new(5.0, 0.0)));
+        poly.add_vertex(LwVertex::new(Vector2::new(5.0, 5.0)));
+        poly.add_vertex(LwVertex::new(Vector2::new(0.0, 5.0)));
+        poly.is_closed = true;
+        let handle = scene.add_entity(acadrust::EntityType::LwPolyline(poly));
+        write_slab_model(&mut scene, handle, &slab);
+
+        let solid_z_range = |scene: &Scene| -> Vec<(f64, f64)> {
+            scene
+                .solid_models
+                .values()
+                .filter_map(|b| ocs_solid::model::aabb(b))
+                .map(|bb| (bb.min[2], bb.max[2]))
+                .collect()
+        };
+
+        assert!(apply_slab_plane_choice(&mut scene, Some(&project), handle, false, "Low", None, None));
+        let low = solid_z_range(&scene);
+        assert!(!low.is_empty(), "slab should have 3D solids");
+        assert!(low.iter().all(|r| r.1 <= 0.01), "solids at Z=0: {low:?}");
+
+        assert!(apply_slab_plane_choice(&mut scene, Some(&project), handle, false, "High", None, None));
+        let high = solid_z_range(&scene);
+        assert!(!high.is_empty(), "slab should still have 3D solids");
+        assert!(
+            high.iter().all(|r| r.0 > 2.5 && r.1 <= 3.01),
+            "solids must follow the plane to Z=3: {high:?}"
+        );
+    }
+
+    #[test]
     fn test_apply_slab_plane_choice_stores_pure_name_in_xdata() {
         let mut project = ProjectFile::default();
         let mut building = Building::new("Haus");

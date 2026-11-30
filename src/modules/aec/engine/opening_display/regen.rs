@@ -109,7 +109,8 @@ pub fn regenerate_opening_display(
     let plan = rules.map(|r| &r.opening_profiles);
     let (slots, style) = resolved_slots_for_plan(&opening, library, plan);
     let style = style.unwrap_or_else(|| default_style_for_kind(opening.kind));
-    let grid = opening.division_override.as_ref().unwrap_or(&style.grid);
+    let oriented_grid = opening.oriented_grid(&style);
+    let grid = oriented_grid.as_ref();
     let projected = project_division_sized(grid, opening.width, opening.height);
     let params = OpeningBakeParams::from_opening(&opening, thickness, Some(&style))
         .with_wall_bounds(wall_y_min, wall_y_max);

@@ -364,26 +364,32 @@ impl OpenCADStudio {
             rules.as_ref(),
         );
         if ok {
-            let package = crate::modules::aec::engine::slab_package::slab_package_handles(
-                &self.tabs[tab_index].scene,
-                slab_owner,
-            );
-            let changes: Vec<_> = package
-                .into_iter()
-                .filter(|h| {
-                    self.tabs[tab_index]
-                        .scene
-                        .document
-                        .get_entity(*h)
-                        .is_some()
-                })
-                .map(|handle| (handle, crate::scene::ChangeKind::Modified))
-                .collect();
-            if !changes.is_empty() {
-                self.tabs[tab_index].scene.bump_entities(&changes);
-            }
+            self.bump_slab_package(tab_index, slab_owner);
         }
         ok
+    }
+
+    /// Tells the scene that every entity of a regenerated slab package changed, so the
+    /// 3D bodies and hatches follow the new geometry.
+    pub(crate) fn bump_slab_package(&mut self, tab_index: usize, slab_owner: acadrust::Handle) {
+        let package = crate::modules::aec::engine::slab_package::slab_package_handles(
+            &self.tabs[tab_index].scene,
+            slab_owner,
+        );
+        let changes: Vec<_> = package
+            .into_iter()
+            .filter(|h| {
+                self.tabs[tab_index]
+                    .scene
+                    .document
+                    .get_entity(*h)
+                    .is_some()
+            })
+            .map(|handle| (handle, crate::scene::ChangeKind::Modified))
+            .collect();
+        if !changes.is_empty() {
+            self.tabs[tab_index].scene.bump_entities(&changes);
+        }
     }
 
     /// Regenerates all AEC packages (Slabs, Slab Openings, Rooms, Walls) associated with the given handles.
@@ -425,12 +431,21 @@ impl OpenCADStudio {
                         self.aec.aec_project_explorer_file.as_ref(),
                     );
                     let rules = self.resolve_active_display_config_slab_rules(tab_index, None);
-                    crate::modules::aec::engine::slab_regen::regenerate_slab_opening_representation(
+                    crate::modules::aec::slabs::slab_grip::sync_slab_opening_after_grip_edit(
                         &mut self.tabs[tab_index].scene,
                         op_owner,
                         Some(&style_library),
                         rules.as_ref(),
                     );
+                    let host = self.tabs[tab_index]
+                        .scene
+                        .document
+                        .get_entity(op_owner)
+                        .and_then(crate::modules::aec::engine::slab_xdata::slab_opening_from_entity)
+                        .map(|op| op.host_slab);
+                    if let Some(host) = host {
+                        self.bump_slab_package(tab_index, host);
+                    }
                     reselected.push(op_owner);
                 }
             }
@@ -707,6 +722,7 @@ impl OpenCADStudio {
                 None,
                 None,
             );
+            self.bump_slab_package(tab_index, host_slab);
         }
     }
 

@@ -359,6 +359,23 @@ impl Opening {
         self.swing_side = self.swing_side.flipped();
     }
 
+    /// The grid used to draw this opening. Cell operations and swing sides are relative
+    /// to the style's default orientation, so an opening flipped along or through the
+    /// wall turns all its cells with it.
+    pub fn oriented_grid<'a>(
+        &'a self,
+        style: &'a crate::modules::aec::engine::opening_style::OpeningStyle,
+    ) -> std::borrow::Cow<'a, crate::modules::aec::engine::construction_grid::ConstructionGrid> {
+        let base = self.division_override.as_ref().unwrap_or(&style.grid);
+        let mirror_hinge = self.hinge != style.hinge && self.hinge == style.hinge.mirrored();
+        let flip_swing = self.swing_side != style.swing_side;
+        if mirror_hinge || flip_swing {
+            std::borrow::Cow::Owned(base.reoriented(mirror_hinge, flip_swing))
+        } else {
+            std::borrow::Cow::Borrowed(base)
+        }
+    }
+
     pub fn has_plane_binding(&self) -> bool {
         self.sill_plane_id.is_some() || self.head_plane_id.is_some()
     }

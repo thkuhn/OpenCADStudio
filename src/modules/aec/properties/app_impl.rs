@@ -443,7 +443,7 @@ impl crate::app::OpenCADStudio {
                         );
                     let rules =
                         self.resolve_active_display_config_slab_rules(tab, Some(slab_owner));
-                    crate::modules::aec::project::slab_planes::apply_slab_plane_choice(
+                    let ok = crate::modules::aec::project::slab_planes::apply_slab_plane_choice(
                         &mut self.tabs[tab].scene,
                         self.aec.aec_project_explorer_file.as_ref(),
                         slab_owner,
@@ -452,6 +452,9 @@ impl crate::app::OpenCADStudio {
                         Some(&style_library),
                         rules.as_ref(),
                     );
+                    if ok {
+                        self.bump_slab_package(tab, slab_owner);
+                    }
                 }
                 "slab_structural_style" => {
                     let trimmed = val.trim();

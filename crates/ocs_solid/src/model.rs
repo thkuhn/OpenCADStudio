@@ -878,23 +878,32 @@ pub fn aabb(brep: &Brep) -> Option<crate::geometry::Aabb> {
 /// A closed polyhedron: `faces` polygons (vertex indices running counter-clockwise seen from
 /// outside) on `vertices`, assembled into a solid.
 pub fn faceted_solid(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> Option<Brep> {
+    let faces: Vec<Vec<Vec<usize>>> = faces.iter().map(|f| vec![f.clone()]).collect();
+    faceted(vertices, &faces, solidcore_step::assembly::Kind::Solid)
+}
+
+/// Like [`faceted_solid`], but each face is a list of loops: the first is the outer boundary
+/// (counter-clockwise seen from outside), the rest are holes (clockwise seen from outside).
+pub fn faceted_solid_with_holes(vertices: &[[f64; 3]], faces: &[Vec<Vec<usize>>]) -> Option<Brep> {
     faceted(vertices, faces, solidcore_step::assembly::Kind::Solid)
 }
 
 /// A surface model of planar `faces` on `vertices`, open or closed.
 pub fn faceted_sheet(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> Option<Brep> {
-    faceted(vertices, faces, solidcore_step::assembly::Kind::Model)
+    let faces: Vec<Vec<Vec<usize>>> = faces.iter().map(|f| vec![f.clone()]).collect();
+    faceted(vertices, &faces, solidcore_step::assembly::Kind::Model)
 }
 
-fn faceted(vertices: &[[f64; 3]], faces: &[Vec<usize>], kind: solidcore_step::assembly::Kind) -> Option<Brep> {
+fn faceted(vertices: &[[f64; 3]], faces: &[Vec<Vec<usize>>], kind: solidcore_step::assembly::Kind) -> Option<Brep> {
     use solidcore_step::assembly::{Assembly, Bound};
     static TRACED: crate::geometry::Traced = crate::geometry::Traced;
     let mut assembly = Assembly::new(1e-6, Some(&TRACED));
     let ids: Vec<u32> = vertices.iter().map(|p| assembly.add_vertex(*p).ok()).collect::<Option<_>>()?;
     let mut edges: std::collections::HashMap<(usize, usize), u32> = std::collections::HashMap::new();
     let mut shell = Vec::with_capacity(faces.len());
-    for (index, face) in faces.iter().enumerate() {
-        if face.len() < 3 {
+    for (index, loops) in faces.iter().enumerate() {
+        let face = loops.first()?;
+        if loops.iter().any(|l| l.len() < 3) {
             return None;
         }
         let points: Vec<[f64; 3]> = face.iter().map(|v| vertices.get(*v).copied()).collect::<Option<_>>()?;
@@ -904,23 +913,27 @@ fn faceted(vertices: &[[f64; 3]], faces: &[Vec<usize>], kind: solidcore_step::as
             [n[0] + (a[1] - b[1]) * (a[2] + b[2]), n[1] + (a[2] - b[2]) * (a[0] + b[0]), n[2] + (a[0] - b[0]) * (a[1] + b[1])]
         });
         let f = crate::geometry::frame(points[0], crate::geometry::sub(points[1], points[0]), normal)?;
-        let mut uses = Vec::with_capacity(face.len());
-        for i in 0..face.len() {
-            let (a, b) = (face[i], face[(i + 1) % face.len()]);
-            let key = (a.min(b), a.max(b));
-            let edge = match edges.get(&key) {
-                Some(edge) => *edge,
-                None => {
-                    let curve = r::Curve::Line { start: vertices[key.0], end: vertices[key.1] };
-                    let (edge, _) = assembly.add_edge(index as u64, curve, [0.0, 1.0], [ids[key.0], ids[key.1]]).ok()?;
-                    edges.insert(key, edge);
-                    edge
-                }
-            };
-            uses.push((edge, a == key.0));
+        let mut bounds = Vec::with_capacity(loops.len());
+        for ring in loops {
+            let mut uses = Vec::with_capacity(ring.len());
+            for i in 0..ring.len() {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                let key = (a.min(b), a.max(b));
+                let edge = match edges.get(&key) {
+                    Some(edge) => *edge,
+                    None => {
+                        let curve = r::Curve::Line { start: *vertices.get(key.0)?, end: *vertices.get(key.1)? };
+                        let (edge, _) = assembly.add_edge(index as u64, curve, [0.0, 1.0], [ids[key.0], ids[key.1]]).ok()?;
+                        edges.insert(key, edge);
+                        edge
+                    }
+                };
+                uses.push((edge, a == key.0));
+            }
+            bounds.push(Bound::Edges(uses));
         }
         let surface = r::Surface::Plane { origin: f.origin, u_axis: f.x_axis, v_axis: f.y_axis };
-        let added = assembly.add_face(index as u64, surface, vec![Bound::Edges(uses)], Some(0), true).ok()?;
+        let added = assembly.add_face(index as u64, surface, bounds, Some(0), true).ok()?;
         shell.push((added, true));
     }
     assembly.finish(0, String::new(), vec![shell], kind).ok().map(|solid| solid.brep)

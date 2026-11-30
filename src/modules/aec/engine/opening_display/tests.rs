@@ -178,16 +178,61 @@ fn unstyled_opening_resolves_to_standard_style_parts() {
 }
 
 #[test]
-fn opening_style_swing_is_the_fallback_for_cell_overrides() {
-    let opening = Opening::window(
+fn opening_swing_side_wins_over_style_default() {
+    let mut opening = Opening::window(
         acadrust::Handle::new(1),
         acadrust::Handle::new(2),
         1.2,
     );
     let mut style = OpeningStyle::standard_window();
-    style.swing_side = SwingSide::Interior;
+    style.swing_side = SwingSide::Exterior;
+    opening.swing_side = SwingSide::Interior;
     let params = OpeningBakeParams::from_opening(&opening, 0.3, Some(&style));
     assert_eq!(params.swing_side, SwingSide::Interior);
+    opening.swing_side = SwingSide::Exterior;
+    style.swing_side = SwingSide::Interior;
+    let params = OpeningBakeParams::from_opening(&opening, 0.3, Some(&style));
+    assert_eq!(params.swing_side, SwingSide::Exterior);
+}
+
+#[test]
+fn flipping_opening_mirrors_grid_cells_relative_to_style() {
+    let mut style = OpeningStyle::standard_window();
+    style.grid = crate::modules::aec::engine::construction_grid::division_preset(
+        "double",
+        crate::modules::aec::engine::construction_grid::CellFill::Glass,
+    )
+    .unwrap();
+    let mut opening = Opening::window(acadrust::Handle::new(1), acadrust::Handle::new(2), 1.2);
+    opening.hinge = style.hinge;
+    opening.swing_side = style.swing_side;
+    let base = opening.oriented_grid(&style).into_owned();
+    assert_eq!(base, style.grid);
+
+    opening.hinge = style.hinge.mirrored();
+    let mirrored = opening.oriented_grid(&style).into_owned();
+    assert_eq!(
+        mirrored.cells[0].operation,
+        style.grid.cells[0].operation.map(LeafOperation::mirrored)
+    );
+
+    opening.swing_side = style.swing_side.flipped();
+    let mut with_swing = style.grid.clone();
+    for cell in &mut with_swing.cells {
+        cell.swing = Some(style.swing_side.flipped());
+    }
+    style.grid.cells[0].swing = Some(style.swing_side);
+    let flipped = opening.oriented_grid(&style).into_owned();
+    assert_eq!(flipped.cells[0].swing, Some(style.swing_side.flipped()));
+}
+
+#[test]
+fn opening_hinge_flows_into_bake_params() {
+    let mut opening = Opening::door(acadrust::Handle::new(1), acadrust::Handle::new(2), 1.2);
+    let style = OpeningStyle::standard_window();
+    opening.hinge = LeafOperation::right();
+    let params = OpeningBakeParams::from_opening(&opening, 0.3, Some(&style));
+    assert_eq!(params.hinge, LeafOperation::right());
 }
 
 #[test]

@@ -275,6 +275,31 @@ pub struct ConstructionGrid {
     pub muntin_profile_id: Option<String>,
 }
 
+impl ConstructionGrid {
+    /// Cell operations and swing sides are stored relative to the style's default
+    /// orientation. Mirrors them (including nested grids) for an opening that was
+    /// flipped along the wall (`mirror_hinge`) or through it (`flip_swing`).
+    pub fn reoriented(&self, mirror_hinge: bool, flip_swing: bool) -> ConstructionGrid {
+        let mut out = self.clone();
+        out.reorient_in_place(mirror_hinge, flip_swing);
+        out
+    }
+
+    fn reorient_in_place(&mut self, mirror_hinge: bool, flip_swing: bool) {
+        for cell in &mut self.cells {
+            if mirror_hinge {
+                cell.operation = cell.operation.map(LeafOperation::mirrored);
+            }
+            if flip_swing {
+                cell.swing = cell.swing.map(|side| side.flipped());
+            }
+            if let CellFill::Nested(child) = &mut cell.fill {
+                child.reorient_in_place(mirror_hinge, flip_swing);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedTrack {
     pub start: f64,

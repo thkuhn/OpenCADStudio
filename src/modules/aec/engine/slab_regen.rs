@@ -103,6 +103,82 @@ fn find_vertex_index(points: &[[f64; 2]], x: f64, y: f64) -> Option<usize> {
         .position(|pt| (pt[0] - x).hypot(pt[1] - y) < 1e-5)
 }
 
+fn dedup_ring(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut ring: Vec<(f64, f64)> = Vec::with_capacity(points.len());
+    for &p in points {
+        if ring
+            .last()
+            .map_or(true, |q| (q.0 - p.0).hypot(q.1 - p.1) > 1e-9)
+        {
+            ring.push(p);
+        }
+    }
+    while ring.len() > 1
+        && (ring[0].0 - ring[ring.len() - 1].0).hypot(ring[0].1 - ring[ring.len() - 1].1) <= 1e-9
+    {
+        ring.pop();
+    }
+    ring
+}
+
+/// Slab as one polygon face on top, one on the bottom and one quad per boundary edge, so the
+/// solid keeps the real outline instead of triangle seams. `holes_cw` are cutout rings
+/// (clockwise); each becomes an inner loop of the top and bottom face plus a quad per edge.
+fn build_prism_slab_solid(
+    outer_ccw: &[(f64, f64)],
+    holes_cw: &[Vec<(f64, f64)>],
+    z_eval: &impl Fn(f64, f64) -> (f64, f64),
+) -> Option<ocs_solid::model::Brep> {
+    let mut rings: Vec<Vec<(f64, f64)>> = vec![dedup_ring(outer_ccw)];
+    for hole in holes_cw {
+        let r = dedup_ring(hole);
+        if r.len() >= 3 {
+            rings.push(r);
+        }
+    }
+    if rings[0].len() < 3 {
+        return None;
+    }
+    let total: usize = rings.iter().map(Vec::len).sum();
+    let mut vertices: Vec<[f64; 3]> = Vec::with_capacity(2 * total);
+    for ring in &rings {
+        for &(x, y) in ring {
+            vertices.push([x, y, z_eval(x, y).0]);
+        }
+    }
+    for ring in &rings {
+        for &(x, y) in ring {
+            vertices.push([x, y, z_eval(x, y).1]);
+        }
+    }
+    let mut top: Vec<Vec<usize>> = Vec::with_capacity(rings.len());
+    let mut bottom: Vec<Vec<usize>> = Vec::with_capacity(rings.len());
+    let mut sides: Vec<Vec<Vec<usize>>> = Vec::new();
+    let mut offset = 0;
+    for ring in &rings {
+        let n = ring.len();
+        top.push((0..n).map(|i| total + offset + i).collect());
+        bottom.push((0..n).rev().map(|i| offset + i).collect());
+        for i in 0..n {
+            let j = (i + 1) % n;
+            sides.push(vec![vec![
+                offset + i,
+                offset + j,
+                total + offset + j,
+                total + offset + i,
+            ]]);
+        }
+        offset += n;
+    }
+    // Seen from outside, holes run opposite to the outer loop: on top they are clockwise
+    // already, and reversing every bottom ring makes them counter-clockwise from above.
+    let mut faces: Vec<Vec<Vec<usize>>> = Vec::with_capacity(2 + sides.len());
+    faces.push(top);
+    faces.push(bottom);
+    faces.extend(sides);
+    ocs_solid::model::faceted_solid_with_holes(&vertices, &faces)
+}
+
 /// Builds a 2-manifold faceted 3D B-Rep solid for a slab layer with optional opening cutouts.
 ///
 /// Uses `ocs_geom::geom2d::triangulate_rings` to triangulate the 2D polygon with holes,
@@ -119,6 +195,19 @@ pub fn build_faceted_slab_solid(
 
     let mut outer_ccw = outer_boundary.to_vec();
     ensure_ccw(&mut outer_ccw);
+
+    let holes_cw: Vec<Vec<(f64, f64)>> = hole_boundaries
+        .iter()
+        .filter(|hole| hole.len() >= 3)
+        .map(|hole| {
+            let mut h = hole.clone();
+            ensure_cw(&mut h);
+            h
+        })
+        .collect();
+    if let Some(body) = build_prism_slab_solid(&outer_ccw, &holes_cw, &z_eval) {
+        return Some(body);
+    }
 
     let mut rings: Vec<Vec<[f64; 2]>> = Vec::new();
 
@@ -295,6 +384,9 @@ pub fn regenerate_slab_representation(
     }
 
     // Erase obsolete non-reusable entities (hatches, solids)
+    if !to_erase.is_empty() {
+        scene.erase_entities(&to_erase);
+    }
     for h in &to_erase {
         scene.solid_models.remove(h);
         scene.meshes.remove(h);
@@ -846,7 +938,33 @@ mod tests {
         let body = build_faceted_slab_solid(&outer, &holes, |_x, _y| (0.0, 0.20));
         assert!(body.is_some(), "Faceted solid creation should succeed for rectangular slab");
         let body = body.unwrap();
-        assert_eq!(body.faces.len(), 8, "A triangulated box slab has 8 faces (2 top, 2 bot, 4 sides)");
+        assert_eq!(body.faces.len(), 6, "A box slab has 6 faces (top, bottom, 4 sides)");
+    }
+
+    #[test]
+    fn slab_without_openings_has_one_face_per_side_not_triangles() {
+        let outer = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)];
+        let body = build_faceted_slab_solid(&outer, &[], |_x, _y| (0.0, 0.20)).unwrap();
+        assert_eq!(body.faces.len(), 6, "top, bottom and 4 sides");
+
+        let l_shape = vec![
+            (0.0, 0.0),
+            (6.0, 0.0),
+            (6.0, 3.0),
+            (3.0, 3.0),
+            (3.0, 6.0),
+            (0.0, 6.0),
+        ];
+        let body = build_faceted_slab_solid(&l_shape, &[], |_x, _y| (0.0, 0.20)).unwrap();
+        assert_eq!(body.faces.len(), 8, "top, bottom and 6 sides");
+    }
+
+    #[test]
+    fn slab_with_opening_keeps_polygon_faces_not_triangles() {
+        let outer = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+        let hole = vec![(2.0, 2.0), (6.0, 2.0), (6.0, 6.0), (2.0, 6.0)];
+        let body = build_faceted_slab_solid(&outer, &[hole], |_x, _y| (0.0, 0.20)).unwrap();
+        assert_eq!(body.faces.len(), 10, "top, bottom, 4 outer and 4 hole sides");
     }
 
     #[test]
@@ -1049,10 +1167,10 @@ mod tests {
 
         // Screed upper portion (0..3cm) has hole (cutout) -> more than 8 faces
         assert!(screed_upper_solid.faces.len() > 8, "Screed upper portion with recess cutout has hole side quads");
-        // Screed lower portion (3..5cm) remains solid under 3cm recess -> simple 8 faces box
-        assert_eq!(screed_lower_solid.faces.len(), 8, "Screed lower portion below recess depth remains uncut (8 faces)");
-        // Concrete layer has NO hole (depth 3cm < screed 5cm) -> simple 8 faces box
-        assert_eq!(concrete_solid.faces.len(), 8, "Concrete layer below recess depth remains uncut (8 faces)");
+        // Screed lower portion (3..5cm) remains solid under 3cm recess -> simple 6 faces box
+        assert_eq!(screed_lower_solid.faces.len(), 6, "Screed lower portion below recess depth remains uncut (6 faces)");
+        // Concrete layer has NO hole (depth 3cm < screed 5cm) -> simple 6 faces box
+        assert_eq!(concrete_solid.faces.len(), 6, "Concrete layer below recess depth remains uncut (6 faces)");
     }
 
     #[test]
@@ -1113,7 +1231,7 @@ mod tests {
 
         assert!(screed_solid.faces.len() > 8, "Screed is fully cut out by 10cm recess");
         assert!(concrete_upper.faces.len() > 8, "Concrete upper 5cm is cut out by 10cm recess");
-        assert_eq!(concrete_lower.faces.len(), 8, "Concrete lower 15cm is preserved uncut under recess (8 faces)");
+        assert_eq!(concrete_lower.faces.len(), 6, "Concrete lower 15cm is preserved uncut under recess (6 faces)");
 
         // Verify Z extents of preserved lower concrete solid
         let z_min = concrete_lower.vertices.iter().map(|v| v.point[2]).fold(f64::INFINITY, f64::min);

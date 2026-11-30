@@ -94,11 +94,13 @@ pub struct OpeningBakeParams {
 
 impl OpeningBakeParams {
     pub fn from_opening(opening: &Opening, thickness: f64, style: Option<&OpeningStyle>) -> Self {
+        // The instance owns the swing side (set at placement, editable in the
+        // properties panel); the style value is only a default for cells.
         let (frame_thickness, angle, swing_side) = if let Some(style) = style {
             (
                 style.parts.fixed_frame.face_width,
                 style.opening_angle_deg,
-                style.swing_side,
+                opening.swing_side,
             )
         } else if opening.kind == OpeningKind::Breakthrough {
             (0.0, 0.0, opening.swing_side)

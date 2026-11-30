@@ -191,11 +191,36 @@ impl OpenCADStudio {
                             ));
                         }
                         crate::app::StylePickerTarget::SlabPropertiesStyle => {
+                            let i = self.active_tab;
+                            let drawing_slab = self.aec.aec_style_picker_wall_handles.is_empty()
+                                && self.tabs[i]
+                                    .active_cmd
+                                    .as_ref()
+                                    .is_some_and(|c| c.live_property_id("slab_style").is_some());
+                            if drawing_slab {
+                                if !selection.is_empty() {
+                                    self.aec.aec_last_slab_style_id = Some(selection.clone());
+                                }
+                                let result = self.tabs[i].active_cmd.as_mut().map(|c| {
+                                    c.apply_live_property(
+                                        "slab_style",
+                                        crate::command::LiveFieldValue::Picker(selection.clone()),
+                                    )
+                                });
+                                self.active_modal = None;
+                                if let Some(r) = result {
+                                    let task = self.apply_cmd_result(r);
+                                    self.refresh_active_cmd_preview(i);
+                                    self.refresh_properties();
+                                    return task;
+                                }
+                                self.refresh_properties();
+                                return Task::none();
+                            }
                             self.active_modal = None;
                             let Some(lib) = self.aec.aec_style_library.clone() else {
                                 return Task::none();
                             };
-                            let i = self.active_tab;
                             self.push_undo_snapshot(i, "CHPROP");
                             let handles = self.aec.aec_style_picker_wall_handles.clone();
                             if !selection.is_empty() {
