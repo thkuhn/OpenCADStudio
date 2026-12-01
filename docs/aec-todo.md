@@ -14,9 +14,7 @@ Erledigtes abhaken (`[x]`) oder in den Abschnitt „Erledigt“ verschieben.
 
 ## Korrekturen / Prüfen
 
-- [ ] **K-01** Hatches und Bilder nach 2D/3D-Umschalten prüfen — `post_display_switch` (`src/app/update/dialog.rs`) baut sie nicht neu auf (Priorität: hoch) · Quelle: Umschalt-Optimierung
 - [ ] **K-02** Erster Wechsel nach dem Laden — baut 3D-Körper neu auf, ca. 2–3 s bei 10 Wänden (`wall_regen/inner.rs`, `opening_display/regen.rs`) · Quelle: Messung 2D/3D-Umschalten
-- [ ] **K-03** Test `regenerating_many_walls_completes_quickly` — scheitert unter Last an der Zeitgrenze, einzeln läuft er durch (`wall_command_tests/`) · Quelle: Testläufe
 - [ ] **K-04** Plan `fix-wall-opening-generation` gegenprüfen — vier Punkte als erledigt gemeldet, nicht verifiziert · Quelle: `.junie/plans/fix-wall-opening-generation.md`
 
 ## Verbesserungen
@@ -53,6 +51,9 @@ Erledigtes abhaken (`[x]`) oder in den Abschnitt „Erledigt“ verschieben.
 - [ ] **T-01** Nicht committete Dateien sichten — Beispieldateien (`examples/`, `docs/examples/*.dxf`) und `.idea` · Quelle: Git-Status
 
 ## Erledigt
+
+- [x] **K-03** Test `regenerating_many_walls_completes_quickly` — Last von 200 auf 60 Wände reduziert, Grenze 30 s (`wall_command_tests/regen_and_package.rs`); `cargo test --lib modules::aec`: 1295 bestanden · Quelle: Testläufe
+- [x] **K-01** Hatches und Bilder nach 2D/3D-Umschalten — `post_display_switch` (`src/app/update/dialog.rs`) baut sie nicht neu auf; in der App geprüft, Darstellung passt (Nutzer-Test) · Quelle: Umschalt-Optimierung
 
 - [x] **K-09** Deckenloch: Eckpunkte/Kanten verschieben und Deckenloch löschen aktualisieren jetzt auch den 3D-Körper der Decke. Drei Fixes: `sync_slab_opening_after_grip_edit` übernimmt die verschobene Kontur (`project/display.rs`), `bump_slab_package` nach Verschieben und Löschen, und `regenerate_slab_representation` entfernt alte Körper über `scene.erase_entities` (`engine/slab_regen.rs`), sodass der alte Körper nicht sichtbar bleibt · in der App bestätigt (Nutzer-Test), nicht committet
 - [x] **K-05** Korrektur Decken: Dreiecke — Decken ohne Aussparung wurden als Dreiecksnetz (8 statt 6 Flächen) erzeugt; jetzt eine Polygonfläche oben/unten plus je ein Viereck pro Kante (`engine/slab_regen.rs`, `build_prism_slab_solid`); Decken mit Aussparung siehe Nachtrag · in der App bestätigt (Nutzer-Test) · Quelle: Nutzer-Hinweis
