@@ -342,7 +342,65 @@ pub fn build_opening_leaf_ring(
     .map(|(leaf, _)| leaf)
 }
 
+/// Upper bound of cached leaf bodies; the cache is dropped when it is reached.
+const LEAF_CACHE_LIMIT: usize = 512;
+
+type LeafBodies = (ocs_solid::model::Brep, Option<ocs_solid::model::Brep>);
+
+thread_local! {
+    /// Leaf (and glass) bodies by every input of the build. Cells with equal
+    /// size, operation and swing, also across openings, yield the same body.
+    static LEAF_CACHE: std::cell::RefCell<std::collections::HashMap<String, Option<LeafBodies>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
 pub(crate) fn build_opening_leaf_components_3d(
+    width: f64,
+    height: f64,
+    frame_thickness: f64,
+    leaf_depth: f64,
+    depth_offset: f64,
+    pivot_x: f64,
+    opening_angle_deg: f64,
+    hinge: LeafOperation,
+    swing: SwingSide,
+    is_door: bool,
+    shape: OpeningShape,
+    spring_height: f64,
+    glazing_thickness: Option<f64>,
+) -> Option<LeafBodies> {
+    let key = format!(
+        "{width:?}|{height:?}|{frame_thickness:?}|{leaf_depth:?}|{depth_offset:?}|{pivot_x:?}|{opening_angle_deg:?}|{hinge:?}|{swing:?}|{is_door}|{shape:?}|{spring_height:?}|{glazing_thickness:?}"
+    );
+    if let Some(hit) = LEAF_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return hit;
+    }
+    let built = build_opening_leaf_components_3d_uncached(
+        width,
+        height,
+        frame_thickness,
+        leaf_depth,
+        depth_offset,
+        pivot_x,
+        opening_angle_deg,
+        hinge,
+        swing,
+        is_door,
+        shape,
+        spring_height,
+        glazing_thickness,
+    );
+    LEAF_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= LEAF_CACHE_LIMIT {
+            c.clear();
+        }
+        c.insert(key, built.clone());
+    });
+    built
+}
+
+fn build_opening_leaf_components_3d_uncached(
     width: f64,
     height: f64,
     frame_thickness: f64,
