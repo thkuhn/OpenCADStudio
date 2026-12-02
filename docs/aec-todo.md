@@ -14,7 +14,6 @@ Erledigtes abhaken (`[x]`) oder in den Abschnitt „Erledigt“ verschieben.
 
 ## Korrekturen / Prüfen
 
-- [ ] **K-04** Plan `fix-wall-opening-generation` gegenprüfen — geprüft: Punkt 2 (Loch Brüstung/Sturz: `test_wall_solids_leave_hole_between_sill_and_lintel`, `test_grid_style_window_leaves_hole_in_wall`), Punkt 3 (Umschaltzeit: `toggling_2d_3d_with_many_walls_completes_quickly`, `test_toggle_2d_3d_with_openings_is_fast`) und Punkt 4 (Anschlag je Flügel: `swing_symbol_is_drawn_per_leaf_*`) sind durch grüne Tests belegt. Punkt 1 (senkrechte Linien an Öffnungskanten) ist durch `test_wall_has_no_vertical_edges_outside_reveal` belegt (einschichtige Wand); mehrschichtige Wände und visuelle Prüfung in der App durch Nutzer offen · Quelle: `.junie/plans/fix-wall-opening-generation.md`
 
 ## Verbesserungen
 
@@ -51,6 +50,7 @@ Erledigtes abhaken (`[x]`) oder in den Abschnitt „Erledigt“ verschieben.
 
 ## Erledigt
 
+- [x] **K-04** Plan `fix-wall-opening-generation` gegengeprüft — Punkte 1–4 durch Tests belegt (u. a. `test_wall_has_no_vertical_edges_outside_reveal`, `test_multilayer_wall_has_no_vertical_edges_outside_reveal`); visuelle Prüfung in der App durch Nutzer bestanden · Quelle: `.junie/plans/fix-wall-opening-generation.md`
 - [x] **K-02** Erster Wechsel nach dem Laden — Messung (Test): ca. 80 % der Zeit lagen in `Scene::add_entity`, das jeden Wand-/Öffnungskörper aus den ACIS-Daten tesselliert, obwohl AEC das Netz direkt danach aus dem B-Rep ersetzt. Neu: `Scene::add_entity_untessellated` (`src/scene/entity.rs`, kleiner Core-Hook), genutzt in `wall_regen/inner.rs` und `opening_display/emit_3d.rs`; Anlegen pro Körper von ca. 8–17 ms auf unter 0,1 ms · Wirkung in der App noch nicht gemessen · nicht committet
 
 - [x] **K-03** Test `regenerating_many_walls_completes_quickly` — Last von 200 auf 60 Wände reduziert, Grenze 30 s (`wall_command_tests/regen_and_package.rs`); `cargo test --lib modules::aec`: 1295 bestanden · Quelle: Testläufe
