@@ -1660,12 +1660,30 @@ fn test_wall_edges_dump() {
 
 #[test]
 fn test_wall_has_no_vertical_edges_outside_reveal() {
+    let checked = vertical_edges_outside_reveal(vec![wl("Beton", 0.24, "Structural")]);
+    assert!(checked > 0, "no vertical edges found in opening span");
+}
+
+#[test]
+fn test_multilayer_wall_has_no_vertical_edges_outside_reveal() {
+    let checked = vertical_edges_outside_reveal(vec![
+        wl("Putz", 0.015, "Finish"),
+        wl("Daemmung", 0.16, "Insulation"),
+        wl("Beton", 0.24, "Structural"),
+        wl("Putz", 0.015, "Finish"),
+    ]);
+    assert!(checked > 0, "no vertical edges found in opening span");
+}
+
+fn vertical_edges_outside_reveal(
+    layers: Vec<crate::modules::aec::engine::wall::WallLayer>,
+) -> usize {
     use crate::modules::aec::engine::opening_display::collect_opening_display_children;
     let (sill, height) = (0.90, 1.30);
     let (x_lo, x_hi) = (3.0 - 0.60, 3.0 + 0.60);
     let (z_lo, z_hi) = (sill, sill + height);
     let tol = 1e-3;
-    let (scene, _wall_h, win_h) = wall_with_window(sill, height);
+    let (scene, _wall_h, win_h) = wall_with_window_ext(sill, height, 0.0, layers);
     let children = collect_opening_display_children(&scene, win_h);
     let mut checked = 0;
     for handle in scene.solid_models.keys() {
@@ -1693,7 +1711,7 @@ fn test_wall_has_no_vertical_edges_outside_reveal() {
             }
         }
     }
-    eprintln!("vertical edges checked in opening span: {checked}");
+    checked
 }
 
 #[test]
