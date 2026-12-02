@@ -275,7 +275,14 @@ impl Scene {
     }
 
     pub fn add_entity(&mut self, entity: EntityType) -> Handle {
-        self.add_entity_internal(entity, true)
+        self.add_entity_internal(entity, true, true)
+    }
+
+    /// Like [`Self::add_entity`], but skips the initial tessellation of solid
+    /// entities. The caller must register a prepared display afterwards
+    /// (`register_prepared_solid_model`).
+    pub(crate) fn add_entity_untessellated(&mut self, entity: EntityType) -> Handle {
+        self.add_entity_internal(entity, true, false)
     }
 
     /// Batch-add several entities, publishing geometry changes once at the end.
@@ -294,7 +301,7 @@ impl Scene {
             } else {
                 None
             };
-            let handle = self.add_entity_internal(entity, false);
+            let handle = self.add_entity_internal(entity, false, true);
             handles.push(handle);
             if handle.is_null() {
                 continue;
@@ -454,7 +461,7 @@ impl Scene {
         crate::entities::doc_edit::sync_attribute_flag(document, name);
     }
 
-    fn add_entity_internal(&mut self, mut entity: EntityType, bump: bool) -> Handle {
+    fn add_entity_internal(&mut self, mut entity: EntityType, bump: bool, tessellate: bool) -> Handle {
         // Only block sentinels mutate a block definition and require rebuilding
         // the block cache. A top-level INSERT merely references an existing
         // definition, so adding it can patch just that new render handle.
@@ -486,16 +493,17 @@ impl Scene {
             crate::entities::solid3d::display_deflection(&self.document.header, facet_res);
         let isolines =
             crate::entities::solid3d::clamp_header_isolines(self.document.header.isolines);
-        let mesh_seed = if matches!(
-            &entity,
-            EntityType::Solid3D(_)
-                | EntityType::Region(_)
-                | EntityType::Body(_)
-                | EntityType::Surface(_)
-                | EntityType::Mesh(_)
-                | EntityType::PolygonMesh(_)
-                | EntityType::PolyfaceMesh(_)
-        ) {
+        let mesh_seed = if tessellate
+            && matches!(
+                &entity,
+                EntityType::Solid3D(_)
+                    | EntityType::Region(_)
+                    | EntityType::Body(_)
+                    | EntityType::Surface(_)
+                    | EntityType::Mesh(_)
+                    | EntityType::PolygonMesh(_)
+                    | EntityType::PolyfaceMesh(_)
+            ) {
             let color = self.render_style(&entity).0;
             crate::scene::convert::solid3d_tess::tessellate_volume(
                 &entity,

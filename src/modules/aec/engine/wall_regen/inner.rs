@@ -479,7 +479,7 @@ fn emit_layer_3d(
                 if !wall_owner_handle.is_null() && wall_owner_handle != scene.document.header.model_space_block_handle {
                     s3d_entity.common_mut().owner_handle = wall_owner_handle;
                 }
-                let solid_handle = scene.add_entity(s3d_entity);
+                let solid_handle = scene.add_entity_untessellated(s3d_entity);
                 let layer_name = layer
                     .layer_override
                     .as_deref()
@@ -491,7 +491,8 @@ fn emit_layer_3d(
                     e.as_entity_mut().set_layer(prefixed_layer);
                 }
                 write_wall_display_tag(scene, solid_handle, wall_handle, WALL_REP_ROLE_SOLID);
-                if let Some(mut display_geom) = scene.prepare_solid_model_display(solid_handle, &body) {
+                let prepared = scene.prepare_solid_model_display(solid_handle, &body);
+                if let Some(mut display_geom) = prepared {
                     let mut miter_seams = Vec::new();
                     let total_thick: f64 = layers.iter().map(|l| l.thickness).sum();
                     if same_mat_end0 {
