@@ -15,7 +15,7 @@ Erledigtes abhaken (`[x]`) oder in den Abschnitt „Erledigt“ verschieben.
 ## Korrekturen / Prüfen
 
 - [ ] **K-02** Erster Wechsel nach dem Laden — baut 3D-Körper neu auf, ca. 2–3 s bei 10 Wänden (`wall_regen/inner.rs`, `opening_display/regen.rs`) · Quelle: Messung 2D/3D-Umschalten
-- [ ] **K-04** Plan `fix-wall-opening-generation` gegenprüfen — vier Punkte als erledigt gemeldet, nicht verifiziert · Quelle: `.junie/plans/fix-wall-opening-generation.md`
+- [ ] **K-04** Plan `fix-wall-opening-generation` gegenprüfen — geprüft: Punkt 2 (Loch Brüstung/Sturz: `test_wall_solids_leave_hole_between_sill_and_lintel`, `test_grid_style_window_leaves_hole_in_wall`), Punkt 3 (Umschaltzeit: `toggling_2d_3d_with_many_walls_completes_quickly`, `test_toggle_2d_3d_with_openings_is_fast`) und Punkt 4 (Anschlag je Flügel: `swing_symbol_is_drawn_per_leaf_*`) sind durch grüne Tests belegt. Punkt 1 (senkrechte Linien an Öffnungskanten) ist durch `test_wall_has_no_vertical_edges_outside_reveal` belegt (einschichtige Wand); mehrschichtige Wände und visuelle Prüfung in der App durch Nutzer offen · Quelle: `.junie/plans/fix-wall-opening-generation.md`
 
 ## Verbesserungen
 

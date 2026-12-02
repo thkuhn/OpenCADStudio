@@ -1659,6 +1659,44 @@ fn test_wall_edges_dump() {
 }
 
 #[test]
+fn test_wall_has_no_vertical_edges_outside_reveal() {
+    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
+    let (sill, height) = (0.90, 1.30);
+    let (x_lo, x_hi) = (3.0 - 0.60, 3.0 + 0.60);
+    let (z_lo, z_hi) = (sill, sill + height);
+    let tol = 1e-3;
+    let (scene, _wall_h, win_h) = wall_with_window(sill, height);
+    let children = collect_opening_display_children(&scene, win_h);
+    let mut checked = 0;
+    for handle in scene.solid_models.keys() {
+        if children.contains(handle) {
+            continue;
+        }
+        let Some(acadrust::EntityType::Solid3D(s)) = scene.document.get_entity(*handle) else {
+            continue;
+        };
+        for w in &s.wires {
+            for p in w.points.windows(2) {
+                let (a, b) = (&p[0], &p[1]);
+                let vertical = (a.x - b.x).abs() < tol && (a.y - b.y).abs() < tol && (a.z - b.z).abs() > tol;
+                if !vertical || a.x < x_lo - tol || a.x > x_hi + tol {
+                    continue;
+                }
+                checked += 1;
+                let (zl, zh) = (a.z.min(b.z), a.z.max(b.z));
+                let on_jamb = (a.x - x_lo).abs() < tol || (a.x - x_hi).abs() < tol;
+                assert!(
+                    on_jamb && zl >= z_lo - tol && zh <= z_hi + tol,
+                    "vertical edge outside reveal at x={:.3}, z {zl:.3}..{zh:.3}",
+                    a.x
+                );
+            }
+        }
+    }
+    eprintln!("vertical edges checked in opening span: {checked}");
+}
+
+#[test]
 fn test_toggle_2d_3d_with_openings_is_fast() {
     use crate::modules::aec::engine::display_apply::apply_display_config_to_scene_with_representation;
     use crate::modules::aec::engine::display_component::RepresentationMode;
