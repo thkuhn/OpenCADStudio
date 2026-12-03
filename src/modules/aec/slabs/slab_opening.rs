@@ -35,7 +35,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_SLABOPENING",
         label: "Slab Opening",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/array_rect.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/slab_opening.svg")),
         event: ModuleEvent::Command("AEC_SLABOPENING".to_string()),
     }
 }

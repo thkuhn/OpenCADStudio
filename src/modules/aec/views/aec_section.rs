@@ -32,7 +32,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_SECTION",
         label: "Section",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/wall_create.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/view_section.svg")),
         event: ModuleEvent::Command("AEC_SECTION".to_string()),
     }
 }

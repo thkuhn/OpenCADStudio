@@ -25,7 +25,7 @@ pub fn floorplan_tool() -> ToolDef {
     ToolDef {
         id: "AEC_FLOORPLAN",
         label: "Floor Plan",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/wall_create.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/view_floorplan.svg")),
         event: ModuleEvent::Command("AEC_FLOORPLAN".to_string()),
     }
 }
@@ -34,7 +34,7 @@ pub fn rcp_tool() -> ToolDef {
     ToolDef {
         id: "AEC_RCP",
         label: "Ceiling Plan",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/boundary.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/view_rcp.svg")),
         event: ModuleEvent::Command("AEC_RCP".to_string()),
     }
 }

@@ -31,7 +31,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_ELEVATION",
         label: "Elevation",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/wall_create.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/view_elevation.svg")),
         event: ModuleEvent::Command("AEC_ELEVATION".to_string()),
     }
 }

@@ -38,7 +38,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_SLAB",
         label: "Slab",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/boundary.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/slab.svg")),
         event: ModuleEvent::Command("AEC_SLAB".to_string()),
     }
 }

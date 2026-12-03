@@ -17,7 +17,7 @@ use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
 use crate::ui::command_line::CommandLine;
 
-pub const ICON: IconKind = IconKind::Svg(include_bytes!("../../../../assets/icons/table.svg"));
+pub const ICON: IconKind = IconKind::Svg(include_bytes!("../../../../assets/icons/aec/room_schedule.svg"));
 
 pub fn tool() -> ToolDef {
     ToolDef {

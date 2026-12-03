@@ -6,7 +6,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_DOOR",
         label: "Door",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/wall_create.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/opening_door.svg")),
         event: ModuleEvent::Command("AEC_DOOR".to_string()),
     }
 }

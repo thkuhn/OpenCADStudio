@@ -17,7 +17,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_VIEWUPDATE",
         label: "Update Views",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/wall_refresh.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/view_update.svg")),
         event: ModuleEvent::Command("AEC_VIEWUPDATE".to_string()),
     }
 }

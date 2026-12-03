@@ -38,8 +38,8 @@ use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
 use crate::ui::command_line::CommandLine;
 
-pub const ICON_AUTO: IconKind = IconKind::Svg(include_bytes!("../../../../assets/icons/boundary.svg"));
-pub const ICON_RECT: IconKind = IconKind::Svg(include_bytes!("../../../../assets/icons/array_rect.svg"));
+pub const ICON_AUTO: IconKind = IconKind::Svg(include_bytes!("../../../../assets/icons/aec/room.svg"));
+pub const ICON_RECT: IconKind = IconKind::Svg(include_bytes!("../../../../assets/icons/aec/room.svg"));
 pub const ICON_POLY: IconKind = IconKind::Svg(include_bytes!("../../../../assets/icons/polyline.svg"));
 pub const ICON_OBJECT: IconKind = IconKind::Svg(include_bytes!("../../../../assets/icons/area.svg"));
 

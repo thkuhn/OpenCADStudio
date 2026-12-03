@@ -25,7 +25,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_WINDOW",
         label: "Window",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/wall_create.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/opening_window.svg")),
         event: ModuleEvent::Command("AEC_WINDOW".to_string()),
     }
 }

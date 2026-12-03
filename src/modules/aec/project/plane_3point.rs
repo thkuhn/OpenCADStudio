@@ -14,7 +14,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_PLANE_3POINT",
         label: "3-point plane",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/layers/panel.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/plane_3point.svg")),
         event: ModuleEvent::Command("AEC_PLANE_3POINT".to_string()),
     }
 }

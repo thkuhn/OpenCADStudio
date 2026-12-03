@@ -15,7 +15,7 @@ pub fn tool() -> ToolDef {
     ToolDef {
         id: "AEC_PLANE_FACET",
         label: "Plane facet",
-        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/layers/panel.svg")),
+        icon: IconKind::Svg(include_bytes!("../../../../assets/icons/aec/plane_facet.svg")),
         event: ModuleEvent::Command("AEC_PLANE_FACET".to_string()),
     }
 }

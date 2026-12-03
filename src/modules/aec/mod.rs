@@ -189,3 +189,25 @@ impl CadModule for AecModule {
         })
     }
 }
+
+#[cfg(test)]
+mod icon_style_tests {
+    #[test]
+    fn aec_icons_match_core_style() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons/aec");
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("svg") {
+                continue;
+            }
+            let s = std::fs::read_to_string(&path).unwrap();
+            let name = path.display();
+            assert!(s.contains("viewBox=\"0 0 16 16\""), "{name}: viewBox");
+            assert!(s.contains("width=\"16\"") && s.contains("height=\"16\""), "{name}: size");
+            assert!(!s.contains("#e0e0e0") && !s.contains("#4cc9f0"), "{name}: old palette");
+            count += 1;
+        }
+        assert!(count >= 14);
+    }
+}
