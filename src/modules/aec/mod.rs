@@ -45,7 +45,7 @@ impl CadModule for AecModule {
 
     fn ribbon_groups(&self) -> &[RibbonGroup] {
         use ifc::export as ifc_export;
-        use project::{control_planes, explorer, plane_3point, plane_facet, plane_assign};
+        use project::{control_planes, explorer, plane_3point, plane_assign, plane_facet, storeys};
         use rooms::{room, schedule};
         use slabs::{slab_opening_tool, slab_tool};
         use styles::{
@@ -56,7 +56,7 @@ impl CadModule for AecModule {
             elevation_tool, floorplan_tool, place_view_tool, rcp_tool, section_tool,
             title_block_tool, viewupdate_tool,
         };
-        use walls::{door, extend, join, opening, refresh, wall, window};
+        use walls::{door, extend, join, opening, wall, window};
 
         static GROUPS: std::sync::OnceLock<Vec<RibbonGroup>> = std::sync::OnceLock::new();
         GROUPS.get_or_init(|| {
@@ -65,19 +65,52 @@ impl CadModule for AecModule {
                     title: "Project",
                     tools: vec![
                         RibbonItem::LargeTool(explorer::tool()),
+                        RibbonItem::LargeTool(storeys::tool()),
+                    ],
+                },
+                RibbonGroup {
+                    title: "Control planes",
+                    tools: vec![
                         RibbonItem::LargeTool(control_planes::tool()),
-                        RibbonItem::LargeTool(plane_3point::tool()),
-                        RibbonItem::LargeTool(plane_facet::tool()),
-                        RibbonItem::LargeTool(plane_assign::tool()),
+                        RibbonItem::LargeDropdown {
+                            id: "AEC_PLANES_DROPDOWN",
+                            label: "Planes",
+                            icon: plane_3point::tool().icon,
+                            items: [
+                                plane_3point::tool(),
+                                plane_facet::tool(),
+                                plane_assign::tool(),
+                            ]
+                            .into_iter()
+                            .map(|t| (t.id, t.label, t.icon))
+                            .collect(),
+                            default: "AEC_PLANE_3POINT",
+                        },
                     ],
                 },
                 RibbonGroup {
                     title: "Views",
                     tools: vec![
-                        RibbonItem::LargeTool(section_tool()),
-                        RibbonItem::LargeTool(elevation_tool()),
-                        RibbonItem::LargeTool(floorplan_tool()),
-                        RibbonItem::LargeTool(rcp_tool()),
+                        RibbonItem::LargeDropdown {
+                            id: "AEC_PLAN_DROPDOWN",
+                            label: "Plan",
+                            icon: floorplan_tool().icon,
+                            items: [floorplan_tool(), rcp_tool()]
+                                .into_iter()
+                                .map(|t| (t.id, t.label, t.icon))
+                                .collect(),
+                            default: "AEC_FLOORPLAN",
+                        },
+                        RibbonItem::LargeDropdown {
+                            id: "AEC_SECTION_DROPDOWN",
+                            label: "Section/Elevation",
+                            icon: section_tool().icon,
+                            items: [section_tool(), elevation_tool()]
+                                .into_iter()
+                                .map(|t| (t.id, t.label, t.icon))
+                                .collect(),
+                            default: "AEC_SECTION",
+                        },
                         RibbonItem::LargeTool(viewupdate_tool()),
                         RibbonItem::LargeTool(place_view_tool()),
                         RibbonItem::LargeTool(title_block_tool()),
@@ -87,9 +120,13 @@ impl CadModule for AecModule {
                     title: "Walls",
                     tools: vec![
                         RibbonItem::LargeTool(wall::tool()),
-                        RibbonItem::LargeTool(refresh::tool()),
                         RibbonItem::LargeTool(join::tool()),
                         RibbonItem::LargeTool(extend::tool()),
+                    ],
+                },
+                RibbonGroup {
+                    title: "Openings",
+                    tools: vec![
                         RibbonItem::LargeTool(window::tool()),
                         RibbonItem::LargeTool(door::tool()),
                         RibbonItem::LargeTool(opening::tool()),
@@ -129,12 +166,12 @@ impl CadModule for AecModule {
                             icon: styles_manager::tool().icon,
                             items: [
                                 styles_manager::tool(),
-                                material_manager::tool(),
                                 wall_style_manager::tool(),
                                 opening_style_manager::tool(),
                                 slab_style_manager::tool(),
                                 slab_structural_style_manager::tool(),
                                 floor_finish_style_manager::tool(),
+                                material_manager::tool(),
                                 plan_manager::tool(),
                             ]
                             .into_iter()
