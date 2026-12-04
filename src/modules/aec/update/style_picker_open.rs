@@ -162,6 +162,19 @@ impl OpenCADStudio {
                 // Pre-select/highlight the style currently set on the
                 // in-progress wall (if any) instead of always starting with
                 // nothing highlighted.
+                let opening_id = self.tabs[self.active_tab]
+                    .active_cmd
+                    .as_ref()
+                    .and_then(|c| c.live_property_id("opening_style"));
+                if opening_id.is_some() {
+                    self.aec.aec_style_picker_selection = opening_id;
+                    self.aec.aec_style_picker_wall_handles.clear();
+                    self.active_modal =
+                        Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker {
+                            target: crate::app::StylePickerTarget::OpeningPropertiesStyle,
+                        }));
+                    return Task::none();
+                }
                 let slab_id = self.tabs[self.active_tab]
                     .active_cmd
                     .as_ref()

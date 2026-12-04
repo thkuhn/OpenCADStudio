@@ -99,6 +99,29 @@ impl OpenCADStudio {
                             return Task::none();
                         }
                         crate::app::StylePickerTarget::OpeningPropertiesStyle => {
+                            let i = self.active_tab;
+                            let drawing_opening = self.aec.aec_style_picker_wall_handles.is_empty()
+                                && self.tabs[i]
+                                    .active_cmd
+                                    .as_ref()
+                                    .is_some_and(|c| c.live_property_id("opening_style").is_some());
+                            if drawing_opening {
+                                let result = self.tabs[i].active_cmd.as_mut().map(|c| {
+                                    c.apply_live_property(
+                                        "opening_style",
+                                        crate::command::LiveFieldValue::Picker(selection.clone()),
+                                    )
+                                });
+                                self.active_modal = None;
+                                if let Some(r) = result {
+                                    let task = self.apply_cmd_result(r);
+                                    self.refresh_active_cmd_preview(i);
+                                    self.refresh_properties();
+                                    return task;
+                                }
+                                self.refresh_properties();
+                                return Task::none();
+                            }
                             self.active_modal = None;
                             return self.aec_apply_picked_opening_style(selection);
                         }

@@ -413,6 +413,71 @@ pub fn place_wall_opening(
     display_rules: Option<&engine::display_component::ComponentRuleSet>,
     style_substitutions: Option<&HashMap<engine::plan_view::WallStyleRef, engine::plan_view::WallStyleRef>>,
 ) -> Result<(Handle, Vec<Handle>), String> {
+    place_wall_opening_oriented(
+        scene,
+        wall_handle,
+        pt,
+        kind,
+        library_override,
+        display_rules,
+        style_substitutions,
+        false,
+        false,
+    )
+}
+
+/// Like [`place_wall_opening`], with the hinge side (`flip_hinge`) and the
+/// swing through the wall (`flip_swing`) mirrored after the style defaults.
+#[allow(clippy::too_many_arguments)]
+pub fn place_wall_opening_oriented(
+    scene: &mut Scene,
+    wall_handle: Handle,
+    pt: DVec3,
+    kind: engine::openings::OpeningKind,
+    library_override: Option<&StyleLibrary>,
+    display_rules: Option<&engine::display_component::ComponentRuleSet>,
+    style_substitutions: Option<&HashMap<engine::plan_view::WallStyleRef, engine::plan_view::WallStyleRef>>,
+    flip_hinge: bool,
+    flip_swing: bool,
+) -> Result<(Handle, Vec<Handle>), String> {
+    place_wall_opening_sized(
+        scene,
+        wall_handle,
+        pt,
+        kind,
+        library_override,
+        display_rules,
+        style_substitutions,
+        flip_hinge,
+        flip_swing,
+        OpeningSizeOverrides::default(),
+    )
+}
+
+/// Typed dimensions that replace the style defaults of a placed opening.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OpeningSizeOverrides {
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub sill: Option<f64>,
+    /// Library opening style to use instead of the kind's seed style.
+    pub style_id: Option<String>,
+}
+
+/// Like [`place_wall_opening_oriented`], with typed width/height/sill.
+#[allow(clippy::too_many_arguments)]
+pub fn place_wall_opening_sized(
+    scene: &mut Scene,
+    wall_handle: Handle,
+    pt: DVec3,
+    kind: engine::openings::OpeningKind,
+    library_override: Option<&StyleLibrary>,
+    display_rules: Option<&engine::display_component::ComponentRuleSet>,
+    style_substitutions: Option<&HashMap<engine::plan_view::WallStyleRef, engine::plan_view::WallStyleRef>>,
+    flip_hinge: bool,
+    flip_swing: bool,
+    sizes: OpeningSizeOverrides,
+) -> Result<(Handle, Vec<Handle>), String> {
     let wall_handle = resolve_wall_package(scene, wall_handle);
     if !is_wall_pick_target(scene, wall_handle) {
         return Err(crate::t!("select a wall entity").into_owned());
@@ -443,9 +508,28 @@ pub fn place_wall_opening(
     }
 
     if let Some(lib) = library_override {
-        if let Some(style) = lib.opening_style_for_kind(kind) {
+        let picked = sizes
+            .style_id
+            .as_deref()
+            .and_then(|id| lib.find_opening_style(id));
+        if let Some(style) = picked.or_else(|| lib.opening_style_for_kind(kind)) {
             engine::opening_style::apply_style_defaults(&mut opening, style);
         }
+    }
+    if flip_hinge {
+        opening.flip_hinge();
+    }
+    if flip_swing {
+        opening.flip_swing();
+    }
+    if let Some(w) = sizes.width.filter(|v| *v > 1e-6) {
+        opening.width = w;
+    }
+    if let Some(h) = sizes.height.filter(|v| *v > 1e-6) {
+        opening.height = h;
+    }
+    if let Some(s) = sizes.sill.filter(|v| *v >= 0.0) {
+        opening.sill_height = s;
     }
 
     let (wall_owner_handle, xref_prefix) = crate::modules::aec::engine::wall_package::wall_owner_and_layer_prefix(scene, wall_handle);

@@ -128,9 +128,9 @@ pub(crate) fn try_dispatch(
         "AEC_WALLJOIN" => Some(dispatch_walljoin(app, tab, cmd)),
         "AEC_WALLEXTEND" => Some(install_spawned(app, tab, cmd, "AEC_WALLEXTEND")),
         "AEC_WALLREVERSE" => Some(dispatch_wallreverse(app, tab, cmd)),
-        "AEC_WINDOW" => Some(install_spawned(app, tab, cmd, "AEC_WINDOW")),
-        "AEC_DOOR" => Some(install_spawned(app, tab, cmd, "AEC_DOOR")),
-        "AEC_OPENING" => Some(install_spawned(app, tab, cmd, "AEC_OPENING")),
+        "AEC_WINDOW" => Some(dispatch_opening(app, tab, cmd, WallOpeningCommand::new_window())),
+        "AEC_DOOR" => Some(dispatch_opening(app, tab, cmd, WallOpeningCommand::new_door())),
+        "AEC_OPENING" => Some(dispatch_opening(app, tab, cmd, WallOpeningCommand::new_opening())),
         "AEC_SLAB" => Some(dispatch_slab(app, tab, cmd)),
         "AEC_SLABOPENING" => Some(install_spawned(app, tab, cmd, "AEC_SLABOPENING")),
         "AEC_PLANE_3POINT" => Some(install_spawned(app, tab, cmd, "AEC_PLANE_3POINT")),
@@ -541,6 +541,22 @@ fn dispatch_wall(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Message
     app.command_line.push_info(&new_cmd.prompt());
     app.tabs[tab].active_cmd = Some(Box::new(new_cmd));
     app.sync_wall_axis_layer_for_session(tab);
+    app.refresh_properties();
+    app.finish_dispatch(cmd)
+}
+
+fn dispatch_opening(
+    app: &mut OpenCADStudio,
+    tab: usize,
+    cmd: &str,
+    new_cmd: WallOpeningCommand,
+) -> Task<Message> {
+    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        app.aec.aec_project_explorer_file.as_ref(),
+    );
+    let new_cmd = new_cmd.with_library(style_library);
+    app.command_line.push_info(&new_cmd.prompt());
+    app.tabs[tab].active_cmd = Some(Box::new(new_cmd));
     app.refresh_properties();
     app.finish_dispatch(cmd)
 }
