@@ -3324,6 +3324,12 @@ pub trait CadCommand: Send {
     /// during TRIM and trims during EXTEND, #336). Default no-op.
     fn set_shift(&mut self, _shift: bool) {}
 
+    /// Tab pressed while the command runs. Return true when the command
+    /// consumed it (e.g. to switch the measure being edited). Default: false.
+    fn on_dyn_tab(&mut self) -> bool {
+        false
+    }
+
     /// Remove one selected vertex in STRETCH's crossing-window collection stage.
     /// Other commands keep the normal Shift+grip behavior.
     fn remove_stretch_point(&mut self, _handle: Handle, _world: DVec3) -> bool {

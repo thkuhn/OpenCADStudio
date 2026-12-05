@@ -3376,12 +3376,22 @@ impl OpenCADStudio {
                 {
                     return Task::none();
                 }
+                let i = self.active_tab;
+                if self.tabs[i]
+                    .active_cmd
+                    .as_mut()
+                    .is_some_and(|c| c.on_dyn_tab())
+                {
+                    for f in self.tabs[i].dyn_fields.iter_mut() {
+                        f.buffer = None;
+                    }
+                    self.refresh_active_cmd_preview(i);
+                    return self.focus_cmd_input();
+                }
                 let (cycled, moved) = self.cycle_object_snap();
                 if cycled {
                     return Task::batch([moved, self.focus_cmd_input()]);
                 }
-
-                let i = self.active_tab;
                 let n = self.tabs[i].dyn_fields.len();
                 if n > 0 {
                     self.tabs[i].dyn_active = (self.tabs[i].dyn_active + 1) % n;

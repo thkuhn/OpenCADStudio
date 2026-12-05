@@ -6,9 +6,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::opening_display::{
-    preview_opening_hatches, preview_opening_wires,
-};
+use crate::modules::aec::engine::construction_grid::{LeafOperation, TrackEnd};
+use crate::modules::aec::engine::opening_display::preview_opening_hatches;
 use crate::modules::aec::engine::opening_style::{apply_style_defaults, OpeningStyle};
 use crate::modules::aec::engine::opening_xdata::{place_wall_opening_sized, OpeningSizeOverrides};
 use crate::modules::aec::engine::openings::{distance_along_axis_from_point, Opening};
@@ -30,6 +29,22 @@ pub fn tool() -> ToolDef {
     }
 }
 
+/// Which preview measure Tab edits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Measure {
+    StartGap,
+    Width,
+    EndGap,
+}
+
+/// Which point of the opening follows the cursor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RefPoint {
+    Center,
+    Start,
+    End,
+}
+
 struct CachedWall {
     axis: Vec<(f64, f64)>,
     thickness: f64,
@@ -46,6 +61,9 @@ pub struct WallOpeningCommand {
     flip_hinge: bool,
     flip_swing: bool,
     ctrl_was_down: bool,
+    shift_was_down: bool,
+    measure: Measure,
+    ref_point: RefPoint,
     size: OpeningSizeOverrides,
     /// Typed gap from the wall start to the opening's near edge.
     start_gap: Option<f64>,
@@ -65,6 +83,9 @@ impl WallOpeningCommand {
             flip_hinge: false,
             flip_swing: false,
             ctrl_was_down: false,
+            shift_was_down: false,
+            measure: Measure::StartGap,
+            ref_point: RefPoint::Center,
             size: OpeningSizeOverrides::default(),
             start_gap: None,
             end_gap: None,
@@ -134,24 +155,38 @@ impl WallOpeningCommand {
             .borrow()
             .as_ref()
             .map(|c| engine::openings::axis_length(&c.axis));
+        let half = opening.width / 2.0;
         if let Some(d) = self.start_gap {
-            opening.distance_along_axis = d + opening.width / 2.0;
+            opening.distance_along_axis = d + half;
         } else if let (Some(e), Some(len)) = (self.end_gap, len) {
-            opening.distance_along_axis = len - e - opening.width / 2.0;
+            opening.distance_along_axis = len - e - half;
+        } else {
+            opening.distance_along_axis = distance
+                + match self.ref_point {
+                    RefPoint::Center => 0.0,
+                    RefPoint::Start => half,
+                    RefPoint::End => -half,
+                };
+        }
+        // Never beyond wall start or wall end.
+        if let Some(len) = len {
+            opening.distance_along_axis = if len >= opening.width {
+                opening.distance_along_axis.clamp(half, len - half)
+            } else {
+                len / 2.0
+            };
         }
         opening
     }
 
     /// The cursor point, moved onto the typed position when a gap is set.
     fn effective_point(&self, pt: DVec3) -> DVec3 {
-        if self.start_gap.is_none() && self.end_gap.is_none() {
-            return pt;
-        }
         let cache = self.cached.borrow();
         let Some(cache) = cache.as_ref() else {
             return pt;
         };
-        let center = self.preview_instance(0.0).distance_along_axis;
+        let d = distance_along_axis_from_point(&cache.axis, (pt.x, pt.y)).unwrap_or(0.0);
+        let center = self.preview_instance(d).distance_along_axis;
         match engine::openings::point_and_tangent_at_distance(&cache.axis, center) {
             Some(((x, y), _)) => DVec3::new(x, y, pt.z),
             None => pt,
@@ -229,13 +264,63 @@ impl WallOpeningCommand {
         wires
     }
 
-    /// Swing arrow through the wall plus a dimension chain along the wall
+    /// Filled direction symbols (swing arrow, hinge triangle) as plan rings.
+    fn direction_rings(
+        axis: &[(f64, f64)],
+        thickness: f64,
+        opening: &Opening,
+    ) -> Vec<Vec<(f64, f64)>> {
+        let half = opening.width / 2.0;
+        let Some(((cx, cy), (tx, ty))) = engine::openings::point_and_tangent_at_distance(
+            axis,
+            opening.distance_along_axis,
+        ) else {
+            return Vec::new();
+        };
+        let (nx, ny) = (-ty, tx);
+        // Matches the baked plan: the exterior swing is drawn toward -normal.
+        let sign = if opening.swing_side == engine::openings::SwingSide::default() {
+            -1.0
+        } else {
+            1.0
+        };
+        let pt = |t: f64, n: f64| (cx + tx * t + nx * n * sign, cy + ty * t + ny * n * sign);
+        let mut rings = Vec::new();
+        let (l, sw, hw, hl) = (thickness + 0.05, 0.025, 0.07, 0.08);
+        rings.push(vec![
+            pt(-sw, -l / 2.0),
+            pt(-sw, l / 2.0 - hl),
+            pt(-hw, l / 2.0 - hl),
+            pt(0.0, l / 2.0),
+            pt(hw, l / 2.0 - hl),
+            pt(sw, l / 2.0 - hl),
+            pt(sw, -l / 2.0),
+        ]);
+        let hinge_side = match opening.hinge {
+            LeafOperation::Turn { side } | LeafOperation::TiltTurn { side } => Some(side),
+            _ => None,
+        };
+        if let Some(side) = hinge_side {
+            let start = matches!(side, TrackEnd::Start);
+            let t0 = if start { -half } else { half };
+            let dir = if start { 1.0 } else { -1.0 };
+            rings.push(vec![
+                pt(t0, -0.07),
+                pt(t0, 0.07),
+                pt(t0 + dir * 0.12, 0.0),
+            ]);
+        }
+        rings
+    }
+
+    /// Dimension chain along the wall
     /// (wall start -> opening -> wall end).
     fn preview_direction_and_chain(
         axis: &[(f64, f64)],
         thickness: f64,
         opening: &Opening,
         base_z: f64,
+        active: Option<(f64, f64)>,
     ) -> Vec<WireModel> {
         let mut wires = Vec::new();
         let len = engine::openings::axis_length(axis);
@@ -245,51 +330,15 @@ impl WallOpeningCommand {
         else {
             return wires;
         };
-        let (nx, ny) = (-ty, tx);
-        let z = (base_z + opening.sill_height + opening.height / 2.0) as f32;
-        let sign = if opening.swing_side == engine::openings::SwingSide::default() {
-            1.0
-        } else {
-            -1.0
-        };
-        // Arrow through the wall thickness.
-        let reach = thickness / 2.0 + 0.15;
-        let p = |d: f64| [(cx + nx * d * sign) as f32, (cy + ny * d * sign) as f32, z];
-        let tip = p(reach);
-        let back = p(-reach);
-        let head = |s: f64| {
-            [
-                (cx + nx * (reach - 0.08) * sign + tx * s * 0.05) as f32,
-                (cy + ny * (reach - 0.08) * sign + ty * s * 0.05) as f32,
-                z,
-            ]
-        };
-        wires.push(WireModel::solid(
-            "opening_dir_shaft".into(),
-            vec![back, tip],
-            WireModel::CYAN,
-            false,
-        ));
-        wires.push(WireModel::solid(
-            "opening_dir_head".into(),
-            vec![head(1.0), tip, head(-1.0)],
-            WireModel::CYAN,
-            false,
-        ));
         // Dimension chain, offset beside the wall.
         let off = thickness / 2.0 + 0.3;
         let zc = (base_z + opening.sill_height) as f32;
-        let at = |s: f64| -> Option<[f32; 3]> {
+        let at_o = |s: f64, o: f64| -> Option<[f32; 3]> {
             engine::openings::point_and_tangent_at_distance(axis, s.clamp(0.0, len)).map(
-                |((x, y), (ttx, tty))| {
-                    [
-                        (x - tty * off) as f32,
-                        (y + ttx * off) as f32,
-                        zc,
-                    ]
-                },
+                |((x, y), (ttx, tty))| [(x - tty * o) as f32, (y + ttx * o) as f32, zc],
             )
         };
+        let at = |s: f64| at_o(s, off);
         let s0 = (center - half).max(0.0);
         let s1 = (center + half).min(len);
         let mut marks = vec![0.0, s0, s1, len];
@@ -300,12 +349,36 @@ impl WallOpeningCommand {
                 continue;
             }
             if let (Some(a), Some(b)) = (at(pair[0]), at(pair[1])) {
+                if active.is_some_and(|(lo, hi)| pair[0] >= lo - 1e-6 && pair[1] <= hi + 1e-6) {
+                    if let (Some(a2), Some(b2)) = (at_o(pair[0], off + 0.05), at_o(pair[1], off + 0.05)) {
+                        wires.push(WireModel::solid(
+                            format!("opening_chain_active_{i}"),
+                            vec![a2, b2],
+                            WireModel::CYAN,
+                            false,
+                        ));
+                    }
+                }
                 wires.push(WireModel::solid(
                     format!("opening_chain_{i}"),
                     vec![a, b],
                     WireModel::CYAN,
                     false,
                 ));
+                let mid = (pair[0] + pair[1]) / 2.0;
+                if let (Some(m), Some((_, (ttx, tty)))) = (
+                    at(mid),
+                    engine::openings::point_and_tangent_at_distance(axis, mid),
+                ) {
+                    let origin = [m[0] + (-tty * 0.05) as f32, m[1] + (ttx * 0.05) as f32, m[2]];
+                    wires.extend(Self::digit_wires(
+                        &format!("{:.2}", pair[1] - pair[0]),
+                        origin,
+                        (ttx, tty),
+                        (-tty, ttx),
+                        &format!("opening_chain_text_{i}"),
+                    ));
+                }
             }
         }
         for (i, s) in marks.iter().enumerate() {
@@ -319,6 +392,79 @@ impl WallOpeningCommand {
                 wires.push(WireModel::solid(
                     format!("opening_chain_tick_{i}"),
                     vec![a, b],
+                    WireModel::CYAN,
+                    false,
+                ));
+            }
+        }
+        wires
+    }
+
+    /// Seven-segment digits as wires, centred on `origin`, running along
+    /// `tangent` and rising along `normal`.
+    fn digit_wires(
+        text: &str,
+        origin: [f32; 3],
+        tangent: (f64, f64),
+        normal: (f64, f64),
+        id: &str,
+    ) -> Vec<WireModel> {
+        const H: f64 = 0.12;
+        const W: f64 = 0.07;
+        const STEP: f64 = 0.10;
+        // Segments a..g as ((u0, v0), (u1, v1)).
+        let seg = |k: usize| -> ((f64, f64), (f64, f64)) {
+            match k {
+                0 => ((0.0, H), (W, H)),
+                1 => ((W, H), (W, H / 2.0)),
+                2 => ((W, H / 2.0), (W, 0.0)),
+                3 => ((0.0, 0.0), (W, 0.0)),
+                4 => ((0.0, H / 2.0), (0.0, 0.0)),
+                5 => ((0.0, H), (0.0, H / 2.0)),
+                _ => ((0.0, H / 2.0), (W, H / 2.0)),
+            }
+        };
+        let mask = |c: char| -> &'static [usize] {
+            match c {
+                '0' => &[0, 1, 2, 3, 4, 5],
+                '1' => &[1, 2],
+                '2' => &[0, 1, 3, 4, 6],
+                '3' => &[0, 1, 2, 3, 6],
+                '4' => &[1, 2, 5, 6],
+                '5' => &[0, 2, 3, 5, 6],
+                '6' => &[0, 2, 3, 4, 5, 6],
+                '7' => &[0, 1, 2],
+                '8' => &[0, 1, 2, 3, 4, 5, 6],
+                '9' => &[0, 1, 2, 3, 5, 6],
+                _ => &[],
+            }
+        };
+        let total = text.chars().count() as f64 * STEP;
+        let mut wires = Vec::new();
+        for (n, c) in text.chars().enumerate() {
+            let u0 = -total / 2.0 + n as f64 * STEP;
+            let map = |(u, v): (f64, f64)| -> [f32; 3] {
+                let uu = u0 + u;
+                [
+                    origin[0] + (tangent.0 * uu + normal.0 * v) as f32,
+                    origin[1] + (tangent.1 * uu + normal.1 * v) as f32,
+                    origin[2],
+                ]
+            };
+            if c == '.' {
+                wires.push(WireModel::solid(
+                    format!("{id}_{n}"),
+                    vec![map((0.0, 0.0)), map((0.0, 0.015))],
+                    WireModel::CYAN,
+                    false,
+                ));
+                continue;
+            }
+            for &k in mask(c) {
+                let (a, b) = seg(k);
+                wires.push(WireModel::solid(
+                    format!("{id}_{n}_{k}"),
+                    vec![map(a), map(b)],
                     WireModel::CYAN,
                     false,
                 ));
@@ -435,10 +581,43 @@ impl CadCommand for WallOpeningCommand {
         };
         let opening = self.preview_instance(distance);
         self.preview_hatches = preview_opening_hatches(&axis, thickness, &opening, None, None);
-        let mut wires = preview_opening_wires(&axis, thickness, &opening, None, None, base_z);
-        wires.extend(Self::preview_box_wires(&axis, thickness, &opening, base_z));
+        let mut wires = Self::preview_box_wires(&axis, thickness, &opening, base_z);
+        let symbol_z = (base_z + opening.sill_height) as f32;
+        for (i, ring) in Self::direction_rings(&axis, thickness, &opening)
+            .into_iter()
+            .enumerate()
+        {
+            // Outline always visible; the fill is an extra.
+            let mut pts: Vec<[f32; 3]> = ring
+                .iter()
+                .map(|&(x, y)| [x as f32, y as f32, symbol_z])
+                .collect();
+            if let Some(first) = pts.first().copied() {
+                pts.push(first);
+            }
+            wires.push(WireModel::solid(
+                format!("opening_dir_symbol_{i}"),
+                pts,
+                WireModel::CYAN,
+                false,
+            ));
+        }
+        let half = opening.width / 2.0;
+        let (s0, s1) = (
+            opening.distance_along_axis - half,
+            opening.distance_along_axis + half,
+        );
+        let active = match self.measure {
+            Measure::StartGap => (0.0, s0),
+            Measure::Width => (s0, s1),
+            Measure::EndGap => (s1, engine::openings::axis_length(&axis)),
+        };
         wires.extend(Self::preview_direction_and_chain(
-            &axis, thickness, &opening, base_z,
+            &axis,
+            thickness,
+            &opening,
+            base_z,
+            Some(active),
         ));
         wires
     }
@@ -466,6 +645,29 @@ impl CadCommand for WallOpeningCommand {
             }
         }
         self.ctrl_was_down = ctrl;
+    }
+
+    fn set_shift(&mut self, shift: bool) {
+        if shift && !self.shift_was_down {
+            self.ref_point = match self.ref_point {
+                RefPoint::Center => RefPoint::Start,
+                RefPoint::Start => RefPoint::End,
+                RefPoint::End => RefPoint::Center,
+            };
+        }
+        self.shift_was_down = shift;
+    }
+
+    fn on_dyn_tab(&mut self) -> bool {
+        if self.wall.is_none() {
+            return false;
+        }
+        self.measure = match self.measure {
+            Measure::StartGap => Measure::Width,
+            Measure::Width => Measure::EndGap,
+            Measure::EndGap => Measure::StartGap,
+        };
+        true
     }
 
     fn hatch_preview_models(&self) -> Option<Vec<HatchModel>> {
@@ -501,8 +703,13 @@ impl CadCommand for WallOpeningCommand {
         let cache = self.cached.borrow();
         let cache = cache.as_ref()?;
         let d = distance_along_axis_from_point(&cache.axis, (cursor.x, cursor.y))?;
-        let w = self.preview_instance(0.0).width;
-        Some((d - w / 2.0).max(0.0))
+        let o = self.preview_instance(d);
+        let len = engine::openings::axis_length(&cache.axis);
+        Some(match self.measure {
+            Measure::StartGap => (o.distance_along_axis - o.width / 2.0).max(0.0),
+            Measure::Width => o.width,
+            Measure::EndGap => (len - o.distance_along_axis - o.width / 2.0).max(0.0),
+        })
     }
 
     fn on_text_input(&mut self, text: &str) -> Option<CmdResult> {
@@ -511,9 +718,24 @@ impl CadCommand for WallOpeningCommand {
         if v < 0.0 {
             return None;
         }
-        self.start_gap = Some(v);
-        self.end_gap = None;
-        Some(self.dispatch_at(DVec3::ZERO))
+        match self.measure {
+            Measure::StartGap => {
+                self.start_gap = Some(v);
+                self.end_gap = None;
+                Some(self.dispatch_at(DVec3::ZERO))
+            }
+            Measure::EndGap => {
+                self.end_gap = Some(v);
+                self.start_gap = None;
+                Some(self.dispatch_at(DVec3::ZERO))
+            }
+            Measure::Width => {
+                if v > 1e-6 {
+                    self.size.width = Some(v);
+                }
+                Some(CmdResult::NeedPoint)
+            }
+        }
     }
 
     fn live_properties(&self) -> Option<crate::command::LiveCommandProperties> {
@@ -526,8 +748,8 @@ impl CadCommand for WallOpeningCommand {
             .map(|c| engine::openings::axis_length(&c.axis));
         let start = o.distance_along_axis - o.width / 2.0;
         let end = len.map(|l| l - o.distance_along_axis - o.width / 2.0);
-        let field = |label: &str, id: &'static str, v: f64| LiveCommandField {
-            label: crate::t!(label).into_owned(),
+        let field = |label: String, id: &'static str, v: f64| LiveCommandField {
+            label,
             field_id: id,
             value: LiveFieldValue::Number(v),
         };
@@ -547,9 +769,13 @@ impl CadCommand for WallOpeningCommand {
                 field_id: "opening_style",
                 value: LiveFieldValue::Picker(style_name),
             },
-            field("Width", "opening_width", o.width),
-            field("Height", "opening_height", o.height),
-            field("Sill height", "opening_sill", o.sill_height),
+            field(crate::t!("Width").into_owned(), "opening_width", o.width),
+            field(crate::t!("Height").into_owned(), "opening_height", o.height),
+            field(
+                crate::tr!("aec", "opening-field-sill"),
+                "opening_sill",
+                o.sill_height,
+            ),
         ];
         if self.wall.is_some() {
             let corner = self
@@ -558,16 +784,24 @@ impl CadCommand for WallOpeningCommand {
                 .as_ref()
                 .and_then(|c| Self::nearest_corner(&c.axis, &o));
             if let Some((_, gap, _)) = corner {
-                fields.push(field("Distance to next corner", "opening_corner_gap", gap.max(0.0)));
+                fields.push(field(
+                    crate::tr!("aec", "opening-field-corner-gap"),
+                    "opening_corner_gap",
+                    gap.max(0.0),
+                ));
             }
             if self.start_gap.is_some() || self.end_gap.is_some() {
-                fields.push(field("Distance to wall start", "opening_start_gap", start));
+                let start_label = crate::tr!("aec", "opening-field-start-gap");
+                let end_label = crate::tr!("aec", "opening-field-end-gap");
+                fields.push(field(start_label, "opening_start_gap", start));
                 if let Some(e) = end {
-                    fields.push(field("Distance to wall end", "opening_end_gap", e));
+                    fields.push(field(end_label, "opening_end_gap", e));
                 }
             } else {
-                fields.push(field("Distance to wall start", "opening_start_gap", 0.0));
-                fields.push(field("Distance to wall end", "opening_end_gap", 0.0));
+                let start_label = crate::tr!("aec", "opening-field-start-gap");
+                let end_label = crate::tr!("aec", "opening-field-end-gap");
+                fields.push(field(start_label, "opening_start_gap", 0.0));
+                fields.push(field(end_label, "opening_end_gap", 0.0));
             }
         }
         Some(LiveCommandProperties {
@@ -740,6 +974,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn chain_shows_segment_lengths_as_digits() {
+        let axis = [(0.0, 0.0), (6.0, 0.0)];
+        let mut opening = Opening::from_kind(
+            Handle::NULL,
+            Handle::NULL,
+            3.0,
+            engine::openings::OpeningKind::Window,
+        );
+        opening.width = 1.0;
+        let wires =
+            WallOpeningCommand::preview_direction_and_chain(&axis, 0.3, &opening, 0.0, None);
+        let texts = wires
+            .iter()
+            .filter(|w| w.name.starts_with("opening_chain_text_"))
+            .count();
+        assert!(texts > 10, "digit wires missing: {texts}");
+        let one = WallOpeningCommand::digit_wires(
+            "1",
+            [0.0; 3],
+            (1.0, 0.0),
+            (0.0, 1.0),
+            "t",
+        );
+        assert_eq!(one.len(), 2);
+    }
+
+    #[test]
     fn corner_gap_field_reads_and_sets_position() {
         use crate::command::LiveFieldValue;
         let mut cmd = WallOpeningCommand::new_window();
@@ -850,6 +1111,44 @@ mod dimension_tests {
         assert_eq!(cmd.preview_instance(7.0).distance_along_axis, 8.0);
         let p = cmd.effective_point(DVec3::new(3.0, 0.0, 0.0));
         assert!((p.x - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn opening_is_clamped_to_wall_ends() {
+        let mut cmd = cmd_with_wall();
+        cmd.apply_live_property("opening_width", LiveFieldValue::Number(2.0));
+        assert_eq!(cmd.preview_instance(-5.0).distance_along_axis, 1.0);
+        assert_eq!(cmd.preview_instance(50.0).distance_along_axis, 9.0);
+        let p = cmd.effective_point(DVec3::new(99.0, 0.0, 0.0));
+        assert!((p.x - 9.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn shift_cycles_reference_point() {
+        let mut cmd = cmd_with_wall();
+        cmd.apply_live_property("opening_width", LiveFieldValue::Number(2.0));
+        assert_eq!(cmd.preview_instance(5.0).distance_along_axis, 5.0);
+        cmd.set_shift(true);
+        cmd.set_shift(false);
+        assert_eq!(cmd.preview_instance(5.0).distance_along_axis, 6.0);
+        cmd.set_shift(true);
+        cmd.set_shift(false);
+        assert_eq!(cmd.preview_instance(5.0).distance_along_axis, 4.0);
+    }
+
+    #[test]
+    fn tab_switches_measure_and_enter_applies_width() {
+        let mut cmd = cmd_with_wall();
+        assert!(cmd.on_dyn_tab());
+        assert_eq!(cmd.measure, Measure::Width);
+        let r = cmd.on_text_input("1,5");
+        assert!(matches!(r, Some(CmdResult::NeedPoint)));
+        assert_eq!(cmd.preview_instance(5.0).width, 1.5);
+        assert!(cmd.on_dyn_tab());
+        let Some(CmdResult::Dispatch(_)) = cmd.on_text_input("0,5") else {
+            panic!("expected dispatch");
+        };
+        assert!((cmd.preview_instance(0.0).distance_along_axis - (10.0 - 0.5 - 0.75)).abs() < 1e-9);
     }
 
     #[test]

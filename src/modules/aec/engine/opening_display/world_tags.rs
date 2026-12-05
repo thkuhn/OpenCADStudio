@@ -137,7 +137,7 @@ pub fn preview_opening_hatches(
         .collect()
 }
 
-pub(super) fn solid_hatch_from_ring(ring: &[(f64, f64)]) -> Option<HatchModel> {
+pub(crate) fn solid_hatch_from_ring(ring: &[(f64, f64)]) -> Option<HatchModel> {
     if ring.len() < 3 {
         return None;
     }
