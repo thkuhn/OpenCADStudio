@@ -450,6 +450,33 @@ fn test_opening_grips_definition_and_flip_handle() {
 }
 
 #[test]
+fn test_opening_grips_swing_side_and_wall_end_clamp() {
+    use crate::modules::aec::engine::opening_display::{
+        apply_opening_axis_grip, opening_axis_grips,
+    };
+    use crate::modules::aec::engine::openings::{Opening, SwingSide};
+    use acadrust::Handle;
+    use glam::DVec3;
+
+    let axis = vec![(0.0, 0.0), (10.0, 0.0)];
+    let mut win = Opening::window(Handle::new(1), Handle::new(2), 4.0);
+    win.width = 1.2;
+    win.swing_side = SwingSide::Exterior;
+    // Exterior swing is drawn toward -normal (-y for an axis along +x).
+    let g = opening_axis_grips(&axis, &win, 0.0);
+    assert!(g[3].world.y < 0.0, "exterior hinge handle must lie at -normal");
+    assert!(g[4].world.y > 0.0);
+    win.swing_side = SwingSide::Interior;
+    let g = opening_axis_grips(&axis, &win, 0.0);
+    assert!(g[3].world.y > 0.0);
+
+    // Dragging beyond the wall end stays inside.
+    apply_opening_axis_grip(&axis, &mut win, 2, DVec3::new(50.0, 0.0, 0.0));
+    let (_s, e) = win.axis_span();
+    assert!(e <= 10.0 + 1e-9);
+}
+
+#[test]
 fn test_opening_grip_simulation_preserves_handles() {
     use crate::modules::aec::engine::opening_display::{
         apply_opening_axis_grip, collect_opening_display_children, commit_opening_instance,

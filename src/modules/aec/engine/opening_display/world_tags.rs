@@ -311,8 +311,9 @@ pub fn opening_axis_grips(
     let end = DVec3::new(offset_cx + tx * hw, offset_cy + ty * hw, base_z);
 
     let swing_sign = match opening.swing_side {
-        SwingSide::Exterior => 1.0,
-        SwingSide::Interior => -1.0,
+        // Matches the baked plan: exterior swing is drawn toward -normal.
+        SwingSide::Exterior => -1.0,
+        SwingSide::Interior => 1.0,
     };
     let hinge_sign = match opening.hinge.bearing() {
         crate::modules::aec::engine::construction_grid::TrackEnd::Start => -1.0,
@@ -358,6 +359,8 @@ pub fn apply_opening_axis_grip(
     let Some(s) = engine::openings::distance_along_axis_from_point(axis, (world.x, world.y)) else {
         return;
     };
+    // Keep the opening within the wall ends.
+    let s = s.clamp(0.0, engine::openings::axis_length(axis));
     match grip_id {
         0 => match opening.reference_side {
             engine::openings::OpeningReferenceSide::Center => {
