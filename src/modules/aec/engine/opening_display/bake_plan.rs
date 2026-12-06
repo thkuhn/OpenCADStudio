@@ -880,8 +880,8 @@ pub(super) fn bake_grid_swing_glyphs(
         paths.extend(plan_operation_schema(&layout, hinge, cell_params, glyph));
     }
     let free_y = match params.swing_side {
-        SwingSide::Exterior => params.wall_y_min,
-        SwingSide::Interior => params.wall_y_max,
+        SwingSide::Exterior => params.wall_y_max,
+        SwingSide::Interior => params.wall_y_min,
     };
     paths.extend(chain_schema_paths(
         &resolve_grid(grid, params.width, params.height),
@@ -1023,8 +1023,8 @@ pub(super) fn plan_operation_schema(
     let width = cell.right - cell.left;
     let center_x = (cell.left + cell.right) * 0.5;
     let free_y = match params.swing_side {
-        SwingSide::Exterior => params.wall_y_min,
-        SwingSide::Interior => params.wall_y_max,
+        SwingSide::Exterior => params.wall_y_max,
+        SwingSide::Interior => params.wall_y_min,
     };
     let slot = OpeningComponentSlot::Swing2D;
     match hinge {

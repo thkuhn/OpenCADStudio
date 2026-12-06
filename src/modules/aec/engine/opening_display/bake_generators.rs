@@ -341,8 +341,8 @@ pub(super) fn bake_leaf_line(
 
 pub(super) fn swing_toward_exterior(swing: SwingSide) -> f64 {
     match swing {
-        SwingSide::Exterior => -1.0,
-        SwingSide::Interior => 1.0,
+        SwingSide::Exterior => 1.0,
+        SwingSide::Interior => -1.0,
     }
 }
 

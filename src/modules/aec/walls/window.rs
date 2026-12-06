@@ -50,6 +50,8 @@ struct CachedWall {
     axis: Vec<(f64, f64)>,
     thickness: f64,
     base_z: f64,
+    /// Axis distances where other walls join this wall.
+    junctions: Vec<f64>,
 }
 
 /// `AEC_WINDOW` / `AEC_DOOR` / `AEC_OPENING` — pick a wall, then a point
@@ -184,7 +186,7 @@ impl WallOpeningCommand {
         self.cached
             .borrow()
             .as_ref()
-            .is_some_and(|c| !Self::corner_distances(&c.axis).is_empty())
+            .is_some_and(|c| !Self::corner_distances(&c.axis, &c.junctions).is_empty())
     }
 
     /// Sets the gap between the opening's near edge and the nearest corner.
@@ -194,7 +196,7 @@ impl WallOpeningCommand {
             .cached
             .borrow()
             .as_ref()
-            .and_then(|c| Self::nearest_corner(&c.axis, &o));
+            .and_then(|c| Self::nearest_corner(&c.axis, &c.junctions, &o));
         let Some((s, _, before)) = corner else {
             return false;
         };
@@ -354,6 +356,7 @@ impl WallOpeningCommand {
     /// (wall start -> opening -> wall end).
     fn preview_direction_and_chain(
         axis: &[(f64, f64)],
+        junctions: &[f64],
         thickness: f64,
         opening: &Opening,
         base_z: f64,
@@ -379,7 +382,7 @@ impl WallOpeningCommand {
         let s0 = (center - half).max(0.0);
         let s1 = (center + half).min(len);
         let mut marks = vec![0.0, s0, s1, len];
-        marks.extend(Self::corner_distances(axis));
+        marks.extend(Self::corner_distances(axis, junctions));
         marks.sort_by(|a, b| a.total_cmp(b));
         for (i, pair) in marks.windows(2).enumerate() {
             if pair[1] - pair[0] < 1e-6 {
@@ -510,8 +513,9 @@ impl WallOpeningCommand {
         wires
     }
 
-    /// Axis distances of the interior vertices (corners) of the wall.
-    fn corner_distances(axis: &[(f64, f64)]) -> Vec<f64> {
+    /// Axis distances of the interior vertices (corners) of the wall plus
+    /// the points where other walls join it.
+    fn corner_distances(axis: &[(f64, f64)], junctions: &[f64]) -> Vec<f64> {
         let mut out = Vec::new();
         let mut acc = 0.0;
         for (i, w) in axis.windows(2).enumerate() {
@@ -520,15 +524,49 @@ impl WallOpeningCommand {
                 out.push(acc);
             }
         }
+        for &j in junctions {
+            if out.iter().all(|&o| (o - j).abs() > 1e-6) {
+                out.push(j);
+            }
+        }
+        out.sort_by(|a, b| a.total_cmp(b));
+        out
+    }
+
+    /// Distances along `axis` where vertices of other walls touch it.
+    fn junction_distances(axis: &[(f64, f64)], others: &[Vec<(f64, f64)>]) -> Vec<f64> {
+        let len = engine::openings::axis_length(axis);
+        let mut out: Vec<f64> = Vec::new();
+        for other in others {
+            for &p in other {
+                let Some(s) = engine::openings::distance_along_axis_from_point(axis, p) else {
+                    continue;
+                };
+                let Some(((x, y), _)) =
+                    engine::openings::point_and_tangent_at_distance(axis, s.clamp(0.0, len))
+                else {
+                    continue;
+                };
+                let d = ((x - p.0).powi(2) + (y - p.1).powi(2)).sqrt();
+                if d < 0.05 && s > 1e-6 && s < len - 1e-6 && out.iter().all(|&o| (o - s).abs() > 1e-6)
+                {
+                    out.push(s);
+                }
+            }
+        }
         out
     }
 
     /// Nearest interior corner to the opening: (corner distance, gap from the
     /// opening's near edge to the corner, corner lies before the opening).
-    fn nearest_corner(axis: &[(f64, f64)], opening: &Opening) -> Option<(f64, f64, bool)> {
+    fn nearest_corner(
+        axis: &[(f64, f64)],
+        junctions: &[f64],
+        opening: &Opening,
+    ) -> Option<(f64, f64, bool)> {
         let c = opening.distance_along_axis;
         let half = opening.width / 2.0;
-        Self::corner_distances(axis)
+        Self::corner_distances(axis, junctions)
             .into_iter()
             .map(|s| {
                 let before = s <= c;
@@ -550,10 +588,23 @@ impl WallOpeningCommand {
             .and_then(wall_from_entity);
         let thickness = wall.as_ref().map(|w| w.total_thickness()).unwrap_or(0.3);
         let base_z = wall.as_ref().map(|w| w.base_origin[2]).unwrap_or(0.0);
+        let axis: Vec<(f64, f64)> = verts.iter().map(|v| (v.x, v.y)).collect();
+        let others: Vec<Vec<(f64, f64)>> = engine::wall_package::all_wall_axis_handles(scene)
+            .into_iter()
+            .filter(|h| *h != axis_h)
+            .map(|h| {
+                get_wall_vertices(scene, h)
+                    .iter()
+                    .map(|v| (v.x, v.y))
+                    .collect()
+            })
+            .collect();
+        let junctions = Self::junction_distances(&axis, &others);
         *self.cached.borrow_mut() = Some(CachedWall {
-            axis: verts.iter().map(|v| (v.x, v.y)).collect(),
+            axis,
             thickness,
             base_z,
+            junctions,
         });
     }
 }
@@ -606,12 +657,17 @@ impl CadCommand for WallOpeningCommand {
             self.preview_hatches.clear();
             return Vec::new();
         }
-        let (axis, thickness, base_z) = {
+        let (axis, thickness, base_z, junctions) = {
             let cache = self.cached.borrow();
             let Some(cache) = cache.as_ref() else {
                 return Vec::new();
             };
-            (cache.axis.clone(), cache.thickness, cache.base_z)
+            (
+                cache.axis.clone(),
+                cache.thickness,
+                cache.base_z,
+                cache.junctions.clone(),
+            )
         };
         let Some(distance) = distance_along_axis_from_point(&axis, (pt.x, pt.y)) else {
             return Vec::new();
@@ -648,7 +704,7 @@ impl CadCommand for WallOpeningCommand {
             Measure::StartGap => (0.0, s0),
             Measure::Width => (s0, s1),
             Measure::EndGap => (s1, engine::openings::axis_length(&axis)),
-            Measure::CornerGap => match Self::nearest_corner(&axis, &opening) {
+            Measure::CornerGap => match Self::nearest_corner(&axis, &junctions, &opening) {
                 Some((s, _, true)) => (s, s0),
                 Some((s, _, false)) => (s1, s),
                 None => (0.0, s0),
@@ -656,6 +712,7 @@ impl CadCommand for WallOpeningCommand {
         };
         wires.extend(Self::preview_direction_and_chain(
             &axis,
+            &junctions,
             thickness,
             &opening,
             base_z,
@@ -753,7 +810,7 @@ impl CadCommand for WallOpeningCommand {
             Measure::StartGap => (o.distance_along_axis - o.width / 2.0).max(0.0),
             Measure::Width => o.width,
             Measure::EndGap => (len - o.distance_along_axis - o.width / 2.0).max(0.0),
-            Measure::CornerGap => Self::nearest_corner(&cache.axis, &o)
+            Measure::CornerGap => Self::nearest_corner(&cache.axis, &cache.junctions, &o)
                 .map(|(_, gap, _)| gap.max(0.0))
                 .unwrap_or(0.0),
         })
@@ -836,7 +893,7 @@ impl CadCommand for WallOpeningCommand {
                 .cached
                 .borrow()
                 .as_ref()
-                .and_then(|c| Self::nearest_corner(&c.axis, &o));
+                .and_then(|c| Self::nearest_corner(&c.axis, &c.junctions, &o));
             if let Some((_, gap, _)) = corner {
                 fields.push(field(
                     crate::tr!("aec", "opening-field-corner-gap"),
@@ -1018,7 +1075,7 @@ mod tests {
         );
         opening.width = 1.0;
         let wires =
-            WallOpeningCommand::preview_direction_and_chain(&axis, 0.3, &opening, 0.0, None);
+            WallOpeningCommand::preview_direction_and_chain(&axis, &[], 0.3, &opening, 0.0, None);
         let texts = wires
             .iter()
             .filter(|w| w.name.starts_with("opening_chain_text_"))
@@ -1044,6 +1101,7 @@ mod tests {
             axis: vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)],
             thickness: 0.3,
             base_z: 0.0,
+            junctions: Vec::new(),
         });
         cmd.size.width = Some(1.0);
         cmd.start_gap = Some(1.0); // opening spans 1.0..2.0, corner after it
@@ -1066,6 +1124,34 @@ mod tests {
     }
 
     #[test]
+    fn joining_walls_are_corner_references() {
+        let axis = vec![(0.0, 0.0), (10.0, 0.0)];
+        let others = vec![
+            vec![(4.0, 0.0), (4.0, 5.0)],
+            vec![(20.0, 0.0), (20.0, 5.0)],
+            vec![(0.0, 0.0), (0.0, 5.0)],
+        ];
+        let j = WallOpeningCommand::junction_distances(&axis, &others);
+        assert_eq!(j.len(), 1);
+        assert!((j[0] - 4.0).abs() < 1e-9);
+
+        let mut cmd = WallOpeningCommand::new_window();
+        cmd.wall = Some(Handle::new(5));
+        *cmd.cached.borrow_mut() = Some(CachedWall {
+            axis,
+            thickness: 0.3,
+            base_z: 0.0,
+            junctions: j,
+        });
+        assert!(cmd.has_corner());
+        cmd.size.width = Some(1.0);
+        cmd.start_gap = Some(6.0);
+        // Opening spans 6..7; the joint at 4.0 is 2.0 away.
+        assert!(cmd.set_corner_gap(0.5));
+        assert!((cmd.preview_instance(0.0).distance_along_axis - 4.5 - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
     fn tab_reaches_corner_gap_only_with_corners() {
         let mut cmd = WallOpeningCommand::new_window();
         cmd.wall = Some(Handle::new(5));
@@ -1073,6 +1159,7 @@ mod tests {
             axis: vec![(0.0, 0.0), (10.0, 0.0)],
             thickness: 0.3,
             base_z: 0.0,
+            junctions: Vec::new(),
         });
         for _ in 0..3 {
             cmd.on_dyn_tab();
@@ -1083,6 +1170,7 @@ mod tests {
             axis: vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)],
             thickness: 0.3,
             base_z: 0.0,
+            junctions: Vec::new(),
         });
         cmd.size.width = Some(1.0);
         cmd.start_gap = Some(1.0);
@@ -1149,6 +1237,7 @@ mod dimension_tests {
             axis: vec![(0.0, 0.0), (10.0, 0.0)],
             thickness: 0.3,
             base_z: 0.0,
+            junctions: Vec::new(),
         });
         cmd
     }
