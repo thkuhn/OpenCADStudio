@@ -35,6 +35,7 @@ enum Measure {
     StartGap,
     Width,
     EndGap,
+    CornerGap,
 }
 
 /// Which point of the opening follows the cursor.
@@ -179,6 +180,40 @@ impl WallOpeningCommand {
         opening
     }
 
+    fn has_corner(&self) -> bool {
+        self.cached
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| !Self::corner_distances(&c.axis).is_empty())
+    }
+
+    /// Sets the gap between the opening's near edge and the nearest corner.
+    fn set_corner_gap(&mut self, v: f64) -> bool {
+        let o = self.preview_instance(0.0);
+        let corner = self
+            .cached
+            .borrow()
+            .as_ref()
+            .and_then(|c| Self::nearest_corner(&c.axis, &o));
+        let Some((s, _, before)) = corner else {
+            return false;
+        };
+        if before {
+            self.start_gap = Some(s + v);
+            self.end_gap = None;
+        } else {
+            let len = self
+                .cached
+                .borrow()
+                .as_ref()
+                .map(|c| engine::openings::axis_length(&c.axis))
+                .unwrap_or(0.0);
+            self.end_gap = Some(len - s + v);
+            self.start_gap = None;
+        }
+        true
+    }
+
     /// The cursor point, moved onto the typed position when a gap is set.
     fn effective_point(&self, pt: DVec3) -> DVec3 {
         let cache = self.cached.borrow();
@@ -213,11 +248,13 @@ impl WallOpeningCommand {
             u8::from(self.flip_hinge),
             u8::from(self.flip_swing),
         );
-        if self.size != OpeningSizeOverrides::default() || self.style_id.is_some() {
+        // Always send the previewed width so typed gaps are exact.
+        let preview_width = self.preview_instance(0.0).width;
+        {
             let f = |v: Option<f64>| v.map(|v| v.to_string()).unwrap_or_default();
             line.push_str(&format!(
                 "|{};{};{}",
-                f(self.size.width),
+                f(Some(preview_width)),
                 f(self.size.height),
                 f(self.size.sill)
             ));
@@ -278,11 +315,11 @@ impl WallOpeningCommand {
             return Vec::new();
         };
         let (nx, ny) = (-ty, tx);
-        // Matches the baked plan: the exterior swing is drawn toward -normal.
+        // Matches the baked plan: the exterior swing is drawn toward +normal.
         let sign = if opening.swing_side == engine::openings::SwingSide::default() {
-            -1.0
-        } else {
             1.0
+        } else {
+            -1.0
         };
         let pt = |t: f64, n: f64| (cx + tx * t + nx * n * sign, cy + ty * t + ny * n * sign);
         let mut rings = Vec::new();
@@ -409,9 +446,9 @@ impl WallOpeningCommand {
         normal: (f64, f64),
         id: &str,
     ) -> Vec<WireModel> {
-        const H: f64 = 0.12;
-        const W: f64 = 0.07;
-        const STEP: f64 = 0.10;
+        const H: f64 = 0.08;
+        const W: f64 = 0.045;
+        const STEP: f64 = 0.066;
         // Segments a..g as ((u0, v0), (u1, v1)).
         let seg = |k: usize| -> ((f64, f64), (f64, f64)) {
             match k {
@@ -611,6 +648,11 @@ impl CadCommand for WallOpeningCommand {
             Measure::StartGap => (0.0, s0),
             Measure::Width => (s0, s1),
             Measure::EndGap => (s1, engine::openings::axis_length(&axis)),
+            Measure::CornerGap => match Self::nearest_corner(&axis, &opening) {
+                Some((s, _, true)) => (s, s0),
+                Some((s, _, false)) => (s1, s),
+                None => (0.0, s0),
+            },
         };
         wires.extend(Self::preview_direction_and_chain(
             &axis,
@@ -662,10 +704,12 @@ impl CadCommand for WallOpeningCommand {
         if self.wall.is_none() {
             return false;
         }
+        let has_corner = self.has_corner();
         self.measure = match self.measure {
             Measure::StartGap => Measure::Width,
             Measure::Width => Measure::EndGap,
-            Measure::EndGap => Measure::StartGap,
+            Measure::EndGap if has_corner => Measure::CornerGap,
+            Measure::EndGap | Measure::CornerGap => Measure::StartGap,
         };
         true
     }
@@ -709,6 +753,9 @@ impl CadCommand for WallOpeningCommand {
             Measure::StartGap => (o.distance_along_axis - o.width / 2.0).max(0.0),
             Measure::Width => o.width,
             Measure::EndGap => (len - o.distance_along_axis - o.width / 2.0).max(0.0),
+            Measure::CornerGap => Self::nearest_corner(&cache.axis, &o)
+                .map(|(_, gap, _)| gap.max(0.0))
+                .unwrap_or(0.0),
         })
     }
 
@@ -734,6 +781,13 @@ impl CadCommand for WallOpeningCommand {
                     self.size.width = Some(v);
                 }
                 Some(CmdResult::NeedPoint)
+            }
+            Measure::CornerGap => {
+                if self.set_corner_gap(v) {
+                    Some(self.dispatch_at(DVec3::ZERO))
+                } else {
+                    Some(CmdResult::NeedPoint)
+                }
             }
         }
     }
@@ -853,27 +907,7 @@ impl CadCommand for WallOpeningCommand {
                 self.start_gap = None;
             }
             "opening_corner_gap" if v >= 0.0 => {
-                let o = self.preview_instance(0.0);
-                let corner = self
-                    .cached
-                    .borrow()
-                    .as_ref()
-                    .and_then(|c| Self::nearest_corner(&c.axis, &o));
-                if let Some((s, _, before)) = corner {
-                    if before {
-                        self.start_gap = Some(s + v);
-                        self.end_gap = None;
-                    } else {
-                        let len = self
-                            .cached
-                            .borrow()
-                            .as_ref()
-                            .map(|c| engine::openings::axis_length(&c.axis))
-                            .unwrap_or(0.0);
-                        self.end_gap = Some(len - s + v);
-                        self.start_gap = None;
-                    }
-                }
+                self.set_corner_gap(v);
             }
             _ => {}
         }
@@ -1032,6 +1066,38 @@ mod tests {
     }
 
     #[test]
+    fn tab_reaches_corner_gap_only_with_corners() {
+        let mut cmd = WallOpeningCommand::new_window();
+        cmd.wall = Some(Handle::new(5));
+        *cmd.cached.borrow_mut() = Some(CachedWall {
+            axis: vec![(0.0, 0.0), (10.0, 0.0)],
+            thickness: 0.3,
+            base_z: 0.0,
+        });
+        for _ in 0..3 {
+            cmd.on_dyn_tab();
+        }
+        assert_eq!(cmd.measure, Measure::StartGap);
+
+        *cmd.cached.borrow_mut() = Some(CachedWall {
+            axis: vec![(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)],
+            thickness: 0.3,
+            base_z: 0.0,
+        });
+        cmd.size.width = Some(1.0);
+        cmd.start_gap = Some(1.0);
+        for _ in 0..3 {
+            cmd.on_dyn_tab();
+        }
+        assert_eq!(cmd.measure, Measure::CornerGap);
+        // Typed corner gap 0.5 -> opening spans 2.5..3.5, centre 3.0.
+        cmd.on_text_input("0.5");
+        assert!((cmd.preview_instance(0.0).distance_along_axis - 3.0).abs() < 1e-9);
+        cmd.on_dyn_tab();
+        assert_eq!(cmd.measure, Measure::StartGap);
+    }
+
+    #[test]
     fn ctrl_cycles_hinge_and_swing_and_reaches_dispatch() {
         let mut cmd = WallOpeningCommand::new_window();
         cmd.wall = Some(Handle::new(5));
@@ -1048,7 +1114,7 @@ mod tests {
         let CmdResult::Dispatch(cmd_line) = cmd.on_point(DVec3::new(1.0, 2.0, 0.0)) else {
             panic!("expected dispatch");
         };
-        assert!(cmd_line.ends_with("|10"), "{cmd_line}");
+        assert!(cmd_line.contains("|10|"), "{cmd_line}");
     }
 
     #[test]

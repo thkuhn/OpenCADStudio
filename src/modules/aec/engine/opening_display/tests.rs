@@ -157,8 +157,8 @@ fn leaf_glazing_rotates_about_the_same_band_side_in_the_leaf_depth() {
         assert!((leaf_center[axis] - glass_center[axis]).abs() < 1e-5);
     }
     assert!((leaf_center[1] - depth_offset).abs() > 0.1);
-    // The hinge axis sits on the swing-side face of the leaf (exterior: -y).
-    let pivot_y = depth_offset - 0.025;
+    // The hinge axis sits on the swing-side face of the leaf (exterior: +y).
+    let pivot_y = depth_offset + 0.025;
     let radius = ((leaf_center[0] - pivot_x).powi(2) + (leaf_center[1] - pivot_y).powi(2)).sqrt();
     assert!((radius - (0.31f64.powi(2) + 0.025f64.powi(2)).sqrt()).abs() < 1e-5);
 }
@@ -654,12 +654,12 @@ fn door_swing_direction_interior_vs_exterior_flips_y_deflection() {
 
     let slots = default_slots_for_kind(OpeningKind::Door);
 
-    // Exterior is the negative side of the wall-local Y axis.
+    // Exterior is the positive side of the wall-local Y axis.
     let mut params_ext = params(0.9, OpeningKind::Door, LeafOperation::left());
     params_ext.swing_side = SwingSide::Exterior;
     let exterior = bake_opening_generators(&slots, params_ext, None);
 
-    // Interior swing is the positive side of the wall-local Y axis.
+    // Interior swing is the negative side of the wall-local Y axis.
     let mut params_int = params(0.9, OpeningKind::Door, LeafOperation::left());
     params_int.swing_side = SwingSide::Interior;
     let interior = bake_opening_generators(&slots, params_int, None);
@@ -691,8 +691,8 @@ fn door_swing_direction_interior_vs_exterior_flips_y_deflection() {
     // End points (leaf tip) should have opposite Y deflection
     let ext_y = leaf_ext.points[1].1;
     let int_y = leaf_int.points[1].1;
-    assert!(ext_y < 0.0, "exterior leaf should deflect in -Y");
-    assert!(int_y > 0.0, "interior leaf should deflect in +Y");
+    assert!(ext_y > 0.0, "exterior leaf should deflect in +Y");
+    assert!(int_y < 0.0, "interior leaf should deflect in -Y");
     assert!((ext_y + int_y).abs() < 1e-9, "Y deflections should be symmetric");
 
     // Extract swing arcs (Swing2D slot)
@@ -712,17 +712,17 @@ fn door_swing_direction_interior_vs_exterior_flips_y_deflection() {
         "swing arcs should have same point count"
     );
 
-    // Exterior swing stays at/beyond wall-local -Y, interior at/beyond +Y.
+    // Exterior swing stays at/beyond wall-local +Y, interior at/beyond -Y.
     for (i, &(_, y_ext)) in swing_ext.points.iter().enumerate() {
         let (_, y_int) = swing_int.points[i];
         assert!(
-            y_ext <= 1e-9,
+            y_ext >= -1e-9,
             "exterior swing arc point {} should have Y >= 0, got {}",
             i,
             y_ext
         );
         assert!(
-            y_int >= -1e-9,
+            y_int <= 1e-9,
             "interior swing arc point {} should have Y <= 0, got {}",
             i,
             y_int
@@ -1564,12 +1564,12 @@ fn exterior_swing_points_to_the_exterior_edge() {
     baked.wall_y_min = -0.15;
     baked.wall_y_max = 0.15;
     let exterior = bake_swing_arc(OpeningComponentSlot::Swing2D, baked, 0.6, 0.06);
-    assert!(exterior[0].points.last().unwrap().1 < 0.0);
+    assert!(exterior[0].points.last().unwrap().1 > 0.0);
     baked.swing_side = SwingSide::Interior;
     let interior = bake_swing_arc(OpeningComponentSlot::Swing2D, baked, 0.6, 0.06);
-    assert!(interior[0].points.last().unwrap().1 > 0.0);
-    assert!((swing_toward_exterior(SwingSide::Exterior) + 1.0).abs() < 1e-12);
-    assert!((swing_toward_exterior(SwingSide::Interior) - 1.0).abs() < 1e-12);
+    assert!(interior[0].points.last().unwrap().1 < 0.0);
+    assert!((swing_toward_exterior(SwingSide::Exterior) - 1.0).abs() < 1e-12);
+    assert!((swing_toward_exterior(SwingSide::Interior) + 1.0).abs() < 1e-12);
 }
 
 #[test]

@@ -462,13 +462,13 @@ fn test_opening_grips_swing_side_and_wall_end_clamp() {
     let mut win = Opening::window(Handle::new(1), Handle::new(2), 4.0);
     win.width = 1.2;
     win.swing_side = SwingSide::Exterior;
-    // Exterior swing is drawn toward -normal (-y for an axis along +x).
+    // Exterior swing is drawn toward +normal (+y for an axis along +x).
     let g = opening_axis_grips(&axis, &win, 0.0);
-    assert!(g[3].world.y < 0.0, "exterior hinge handle must lie at -normal");
-    assert!(g[4].world.y > 0.0);
+    assert!(g[3].world.y > 0.0, "exterior hinge handle must lie at +normal");
+    assert!(g[4].world.y < 0.0);
     win.swing_side = SwingSide::Interior;
     let g = opening_axis_grips(&axis, &win, 0.0);
-    assert!(g[3].world.y > 0.0);
+    assert!(g[3].world.y < 0.0);
 
     // Dragging beyond the wall end stays inside.
     apply_opening_axis_grip(&axis, &mut win, 2, DVec3::new(50.0, 0.0, 0.0));

@@ -311,9 +311,9 @@ pub fn opening_axis_grips(
     let end = DVec3::new(offset_cx + tx * hw, offset_cy + ty * hw, base_z);
 
     let swing_sign = match opening.swing_side {
-        // Matches the baked plan: exterior swing is drawn toward -normal.
-        SwingSide::Exterior => -1.0,
-        SwingSide::Interior => 1.0,
+        // Matches the baked plan: exterior swing is drawn toward +normal.
+        SwingSide::Exterior => 1.0,
+        SwingSide::Interior => -1.0,
     };
     let hinge_sign = match opening.hinge.bearing() {
         crate::modules::aec::engine::construction_grid::TrackEnd::Start => -1.0,
