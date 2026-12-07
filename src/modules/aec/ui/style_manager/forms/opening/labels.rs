@@ -32,6 +32,7 @@ pub(super) fn opening_label(key: &str) -> String {
         "opening-leaf-depth" => tr!("aec", "opening-leaf-depth"),
         "opening-leaf-rebate" => tr!("aec", "opening-leaf-rebate"),
         "opening-leaf-lateral" => tr!("aec", "opening-leaf-lateral"),
+        "opening-leaf-depth-offset" => tr!("aec", "opening-leaf-depth-offset"),
         "opening-glazing-thickness" => tr!("aec", "opening-glazing-thickness"),
         "opening-glazing-inset" => tr!("aec", "opening-glazing-inset"),
         "opening-ext-sill-thickness" => tr!("aec", "opening-ext-sill-thickness"),

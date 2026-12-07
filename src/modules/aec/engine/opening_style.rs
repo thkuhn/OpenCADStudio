@@ -607,8 +607,8 @@ impl LeafFrameDimensions {
         swing: SwingSide,
     ) -> f64 {
         let out = match swing {
-            SwingSide::Exterior => -1.0,
-            SwingSide::Interior => 1.0,
+            SwingSide::Exterior => 1.0,
+            SwingSide::Interior => -1.0,
         };
         let shift = self.rebate_overlap.max(0.0);
         let back = frame_axis_offset - out * frame_depth * 0.5;

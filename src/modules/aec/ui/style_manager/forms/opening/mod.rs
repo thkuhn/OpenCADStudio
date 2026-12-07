@@ -63,6 +63,7 @@ pub struct OpeningStyleFormState<'a> {
     pub leaf_depth: &'a str,
     pub leaf_rebate: &'a str,
     pub leaf_lateral: &'a str,
+    pub leaf_depth_offset: &'a str,
     pub glazing_thickness: &'a str,
     pub glazing_inset: &'a str,
     pub ext_sill_thickness: &'a str,

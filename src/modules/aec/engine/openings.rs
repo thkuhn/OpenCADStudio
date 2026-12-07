@@ -366,14 +366,12 @@ impl Opening {
         &'a self,
         style: &'a crate::modules::aec::engine::opening_style::OpeningStyle,
     ) -> std::borrow::Cow<'a, crate::modules::aec::engine::construction_grid::ConstructionGrid> {
-        let base = self.division_override.as_ref().unwrap_or(&style.grid);
-        let mirror_hinge = self.hinge != style.hinge && self.hinge == style.hinge.mirrored();
-        let flip_swing = self.swing_side != style.swing_side;
-        if mirror_hinge || flip_swing {
-            std::borrow::Cow::Owned(base.reoriented(mirror_hinge, flip_swing))
-        } else {
-            std::borrow::Cow::Borrowed(base)
-        }
+        oriented_grid_for(
+            self.division_override.as_ref(),
+            style,
+            self.hinge,
+            self.swing_side,
+        )
     }
 
     pub fn has_plane_binding(&self) -> bool {
@@ -1279,5 +1277,23 @@ mod tests {
         o.rebake_planes(&storey, 0.0, 0.0, 0.0);
         assert!((o.sill_height - 3.0).abs() < 1e-9);
         assert!((o.height - 3.0).abs() < 1e-6);
+    }
+}
+
+/// Grid of an opening relative to its style: when the opening is flipped along
+/// (`hinge`) or through (`swing_side`) the wall, the whole grid is mirrored.
+pub fn oriented_grid_for<'a>(
+    division_override: Option<&'a crate::modules::aec::engine::construction_grid::ConstructionGrid>,
+    style: &'a crate::modules::aec::engine::opening_style::OpeningStyle,
+    hinge: crate::modules::aec::engine::construction_grid::LeafOperation,
+    swing_side: SwingSide,
+) -> std::borrow::Cow<'a, crate::modules::aec::engine::construction_grid::ConstructionGrid> {
+    let base = division_override.unwrap_or(&style.grid);
+    let mirror_hinge = hinge != style.hinge && hinge == style.hinge.mirrored();
+    let flip_swing = swing_side != style.swing_side;
+    if mirror_hinge || flip_swing {
+        std::borrow::Cow::Owned(base.reoriented(mirror_hinge, flip_swing))
+    } else {
+        std::borrow::Cow::Borrowed(base)
     }
 }

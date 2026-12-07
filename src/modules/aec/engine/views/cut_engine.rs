@@ -420,7 +420,7 @@ fn cut_wall_with_segment(
             if let Some(op) = intersecting_opening {
                 let style = resolve_opening_style(ctx, op);
                 let grid = project_division_sized(
-                    op.division_override.as_ref().unwrap_or(&style.grid),
+                    &crate::modules::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side),
                     op.width,
                     op.height,
                 );
@@ -1043,7 +1043,8 @@ fn emit_opening_leaf_cut(
     if leaf_section.depth <= EPS {
         return Ok(());
     }
-    let inward = if interior_u >= exterior_u { 1.0 } else { -1.0 };
+    // `depth_center` is in wall-local y where exterior is +y.
+    let inward = if exterior_u >= interior_u { 1.0 } else { -1.0 };
     let frame_center = opening_center_u + parts.fixed_frame.axis_offset;
     let y = leaf.depth_center(
         0.0,

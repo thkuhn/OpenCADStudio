@@ -928,7 +928,8 @@ fn project_opening_elevation(
     }
 
     let style = resolve_opening_style(ctx, op);
-    let construction = op.division_override.as_ref().unwrap_or(&style.grid);
+    let construction_cow = crate::modules::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side);
+    let construction = &*construction_cow;
     let grid = project_division_sized(construction, op.width, op.height);
     let levels = resolve_opening_representation_levels(ctx, op, &grid);
     let wall_half_depth = wall.total_thickness * 0.5;

@@ -76,6 +76,7 @@ pub(super) fn aec_opening_parts(&self) -> Option<crate::modules::aec::ui::style_
             leaf_depth: &self.aec.styles.opening_leaf_depth,
             leaf_rebate: &self.aec.styles.opening_leaf_rebate,
             leaf_lateral: &self.aec.styles.opening_leaf_lateral,
+            leaf_depth_offset: &self.aec.styles.opening_leaf_depth_offset,
             glazing_thickness: &self.aec.styles.opening_glazing_thickness,
             glazing_inset: &self.aec.styles.opening_glazing_inset,
             ext_sill_thickness: &self.aec.styles.opening_ext_sill_thickness,

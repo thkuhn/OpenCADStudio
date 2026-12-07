@@ -285,7 +285,45 @@ impl ConstructionGrid {
         out
     }
 
+    /// Mirrors the whole grid along the wall: columns run in reverse order,
+    /// cells keep their content but move to the mirrored column, side edges,
+    /// bars, meetings and leaf operations turn with it.
+    fn mirror_along_wall(&mut self) {
+        let n = self.columns.len();
+        if n > 0 {
+            let old: Vec<TrackMeeting> = self.columns.iter().map(|t| t.meeting).collect();
+            self.columns.reverse();
+            let flip = |m: TrackMeeting| match m {
+                TrackMeeting::Stulp { bearer } => TrackMeeting::Stulp {
+                    bearer: bearer.flipped(),
+                },
+                other => other,
+            };
+            for (j, track) in self.columns.iter_mut().enumerate() {
+                // Meeting of track i sits on the boundary to track i + 1.
+                track.meeting = if j + 1 < n {
+                    flip(old[n - 2 - j])
+                } else {
+                    flip(old[n - 1])
+                };
+            }
+            for cell in &mut self.cells {
+                let span = cell.columns.max(1);
+                cell.column = (n as u32).saturating_sub(cell.column + span);
+                std::mem::swap(&mut cell.left, &mut cell.right);
+                for bar in &mut cell.bars {
+                    if bar.along == BarAxis::Vertical {
+                        bar.position = 1.0 - bar.position;
+                    }
+                }
+            }
+        }
+    }
+
     fn reorient_in_place(&mut self, mirror_hinge: bool, flip_swing: bool) {
+        if mirror_hinge {
+            self.mirror_along_wall();
+        }
         for cell in &mut self.cells {
             if mirror_hinge {
                 cell.operation = cell.operation.map(LeafOperation::mirrored);
@@ -1776,5 +1814,53 @@ mod tests {
         };
         assert!(merge_cell_toward(&mut fresh, 1, 1, "up"));
         assert_eq!(resolve_grid(&fresh, 1.0, 1.0).cells.len(), 3);
+    }
+
+    #[test]
+    fn mirrored_grid_swaps_columns_and_flips_leaves() {
+        let grid = division_preset("double", CellFill::Glass).expect("preset");
+        let before_meeting = grid.columns[0].meeting;
+        let mirrored = grid.reoriented(true, false);
+        // The left-hinged leaf moves to the right column and becomes right-hinged.
+        let moved = mirrored.cells.iter().find(|c| c.column == 1).unwrap();
+        assert_eq!(moved.operation, Some(LeafOperation::right()));
+        let other = mirrored.cells.iter().find(|c| c.column == 0).unwrap();
+        assert_eq!(other.operation, Some(LeafOperation::left()));
+        match (before_meeting, mirrored.columns[0].meeting) {
+            (TrackMeeting::Stulp { bearer: a }, TrackMeeting::Stulp { bearer: b }) => {
+                assert_eq!(a.flipped(), b)
+            }
+            _ => panic!("expected stulp"),
+        }
+        // Mirroring twice restores the grid.
+        assert_eq!(mirrored.reoriented(true, false), grid);
+    }
+
+    #[test]
+    fn mirrored_double_with_transom_keeps_transom_and_swaps_leaves() {
+        let mut grid = division_preset("double", CellFill::Glass).expect("preset");
+        grid.rows = vec![GridTrack::default(), GridTrack::default()];
+        for c in &mut grid.cells {
+            c.rows = 1;
+        }
+        grid.cells.push(GridCell {
+            column: 0,
+            row: 1,
+            columns: 2,
+            rows: 1,
+            fill: CellFill::Fixed,
+            operation: None,
+            ..GridCell::default()
+        });
+        let m = grid.reoriented(true, false);
+        let transom = m.cells.iter().find(|c| c.row == 1).unwrap();
+        assert_eq!((transom.column, transom.columns), (0, 2));
+        assert_eq!(transom.operation, None);
+        let l = m.cells.iter().find(|c| c.row == 0 && c.column == 0).unwrap();
+        let r = m.cells.iter().find(|c| c.row == 0 && c.column == 1).unwrap();
+        assert_eq!(l.operation, Some(LeafOperation::left()));
+        assert_eq!(r.operation, Some(LeafOperation::right()));
+        assert_eq!(m.rows.len(), 2);
+        assert_eq!(m.reoriented(true, false), grid);
     }
 }

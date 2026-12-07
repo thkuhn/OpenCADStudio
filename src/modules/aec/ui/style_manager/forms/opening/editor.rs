@@ -54,6 +54,7 @@ pub(super) fn form_preview_style(form: &OpeningStyleFormState<'_>) -> OpeningSty
     style.parts.leaf_frame.depth = dim(form.leaf_depth, style.parts.leaf_frame.depth);
     style.parts.leaf_frame.rebate_overlap = dim(form.leaf_rebate, style.parts.leaf_frame.rebate_overlap);
     style.parts.leaf_frame.lateral_overlap = dim(form.leaf_lateral, style.parts.leaf_frame.lateral_overlap);
+    style.parts.leaf_frame.depth_offset = dim(form.leaf_depth_offset, style.parts.leaf_frame.depth_offset);
     style.parts.glazing.thickness = dim(form.glazing_thickness, style.parts.glazing.thickness);
     style.parts.glazing.inset = dim(form.glazing_inset, style.parts.glazing.inset);
     style.parts.exterior_sill.thickness = dim(form.ext_sill_thickness, 0.0);
@@ -360,7 +361,8 @@ pub(super) fn opening_editor_tab_content<'a>(
             }
             col = col
                 .push(dim_row("opening-leaf-rebate", "leaf_rebate", form.leaf_rebate))
-                .push(dim_row("opening-leaf-lateral", "leaf_lateral", form.leaf_lateral));
+                .push(dim_row("opening-leaf-lateral", "leaf_lateral", form.leaf_lateral))
+                .push(dim_row("opening-leaf-depth-offset", "leaf_depth_offset", form.leaf_depth_offset));
         }
         OpeningEditorGroup::Glazing => {
             col = col

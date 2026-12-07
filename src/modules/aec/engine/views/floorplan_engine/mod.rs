@@ -763,7 +763,8 @@ fn emit_opening_details(
             let op_sources = SourceSet::new(vec![op_source.clone()])?;
 
             let style = resolve_opening_style(ctx, op);
-            let construction = op.division_override.as_ref().unwrap_or(&style.grid);
+            let construction_cow = crate::modules::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side);
+            let construction = &*construction_cow;
             let grid = project_division_sized(construction, op.width, op.height);
             let mut levels = resolve_opening_representation_levels(ctx, op, &grid);
             if !options.show_door_swings {

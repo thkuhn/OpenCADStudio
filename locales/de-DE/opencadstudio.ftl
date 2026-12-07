@@ -7809,6 +7809,7 @@ aec =
     .opening-leaf-depth = Flügeltiefe
     .opening-leaf-rebate = Falzüberdeckung
     .opening-leaf-lateral = Seitlicher Versatz
+    .opening-leaf-depth-offset = Flügelposition in Wandtiefe
     .opening-glazing-thickness = Glasdicke
     .opening-glazing-inset = Glaseinstand
     .opening-ext-sill-thickness = Außenbank

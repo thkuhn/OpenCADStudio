@@ -186,6 +186,7 @@ fn load_part_buffers(app: &mut OpenCADStudio, style: &OpeningStyle) {
     app.aec.styles.opening_leaf_depth = format_dim(parts.leaf_frame.depth);
     app.aec.styles.opening_leaf_rebate = format_dim(parts.leaf_frame.rebate_overlap);
     app.aec.styles.opening_leaf_lateral = format_dim(parts.leaf_frame.lateral_overlap);
+    app.aec.styles.opening_leaf_depth_offset = format_dim(parts.leaf_frame.depth_offset);
     app.aec.styles.opening_glazing_thickness = format_dim(parts.glazing.thickness);
     app.aec.styles.opening_glazing_inset = format_dim(parts.glazing.inset);
     app.aec.styles.opening_ext_sill_thickness = format_dim(parts.exterior_sill.thickness);
@@ -371,6 +372,7 @@ fn parts_from_buffers(app: &OpenCADStudio) -> OpeningParts {
     parts.leaf_frame.depth = dim_or(&s.opening_leaf_depth, parts.leaf_frame.depth);
     parts.leaf_frame.rebate_overlap = dim_or(&s.opening_leaf_rebate, parts.leaf_frame.rebate_overlap);
     parts.leaf_frame.lateral_overlap = dim_or(&s.opening_leaf_lateral, parts.leaf_frame.lateral_overlap);
+    parts.leaf_frame.depth_offset = dim_or(&s.opening_leaf_depth_offset, parts.leaf_frame.depth_offset);
     parts.glazing.thickness = dim_or(&s.opening_glazing_thickness, parts.glazing.thickness);
     parts.glazing.inset = dim_or(&s.opening_glazing_inset, parts.glazing.inset);
     parts.exterior_sill.thickness = dim_or(&s.opening_ext_sill_thickness, 0.0);
@@ -2506,6 +2508,7 @@ impl OpenCADStudio {
             "leaf_depth" => &mut self.aec.styles.opening_leaf_depth,
             "leaf_rebate" => &mut self.aec.styles.opening_leaf_rebate,
             "leaf_lateral" => &mut self.aec.styles.opening_leaf_lateral,
+            "leaf_depth_offset" => &mut self.aec.styles.opening_leaf_depth_offset,
             "glazing_thickness" => &mut self.aec.styles.opening_glazing_thickness,
             "glazing_inset" => &mut self.aec.styles.opening_glazing_inset,
             "ext_sill_thickness" => &mut self.aec.styles.opening_ext_sill_thickness,

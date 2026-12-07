@@ -11769,6 +11769,7 @@ aec =
     .opening-leaf-depth = Leaf depth
     .opening-leaf-rebate = Leaf rebate
     .opening-leaf-lateral = Lateral overlap
+    .opening-leaf-depth-offset = Leaf position in wall depth
     .opening-glazing-thickness = Glazing thickness
     .opening-glazing-inset = Glazing inset
     .opening-ext-sill-thickness = Exterior sill
