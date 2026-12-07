@@ -45,6 +45,13 @@ Erledigtes abhaken (`[x]`) oder in den Abschnitt „Erledigt“ verschieben.
 - [ ] **B-10** Stilbibliothek: Drag-and-drop-Import von Stilen — im Plan ausdrücklich nicht umgesetzt; Stand nicht geprüft · Quelle: `document-style-library-copy-override-backlog.md`
 - [ ] **B-11** Projekt: absolute Höhe der Fertigfußboden-Ebene 0 / EG über NN (Meter) — für Pläne/Höhenkoten; Stand nicht geprüft · Quelle: `storey-z-hatch-origin.md`
 
+## Fragen / Möglichkeiten
+
+Offene Fragen und Ideen ohne aktuelle Planung oder Anforderung. Kennung `F-nn`. Kein Handlungsbedarf, bis ein Punkt in „Verbesserungen“ oder „Backlog“ übernommen wird.
+
+- [ ] **F-01** Skalierung von Linien und Schraffuren vs. Zeichnungsmaßstab — Wirkung und Zusammenhang. Stand (nur AEC-Code gelesen, Core-Rendering nicht geprüft): Schraffuren in Wandschichten/Decken (`wall_regen/inner.rs`, `slab_regen.rs`) nutzen `hatch_scale` (Stil-Override, dann `Material.hatch_scale`, sonst 1,0) in Modellmetern, ohne Schichtdicke oder Maßstab. In abgeleiteten Ansichten (`views/carrier.rs`) ist der Linientyp-Maßstab `(Nenner/1000) · Carrier-Skalierung` (min. 0,01), der Schraffur-Maßstab ist `hatch_scale` des Primitivs ohne Ansichtsmaßstab. `PlanViewConfig.scale` ist nur Information; `ScaleDisplayConfigMapping` ordnet Maßstab → Anzeige-Konfiguration manuell zu (Editor fehlt, siehe B-08) · Quelle: Nutzer-Frage
+- [ ] **F-02** Schraffuren in Wandschichten automatisch an die Schichtdicke anpassen (z. B. Wärmedämmung) — heute nicht vorhanden, in `src/modules/aec/` machbar. Ansatz: Option „Schraffur an Schichtdicke anpassen“ (aus / Faktor) am Stil oder Material; in `emit_layer_2d` `hatch_scale` mit Schichtdicke/Referenzdicke multiplizieren. Einschränkungen: nur sinnvoll für Muster, die über die Dicke laufen (z. B. `INSUL`), Wirkung hängt von der Musterperiode im Core ab (nicht geprüft); gleiche Logik nötig in `views/*`; optional Zeichnungsmaßstab einrechnen (Entscheidung: immer oder per Schalter) · Quelle: Nutzer-Frage
+
 ## Aufräumen / Technik
 
 - [ ] **T-01** Nicht committete Dateien sichten — Beispieldateien (`examples/`, `docs/examples/*.dxf`) und `.idea` · Quelle: Git-Status
