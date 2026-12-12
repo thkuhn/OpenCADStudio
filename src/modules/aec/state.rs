@@ -152,12 +152,6 @@ pub enum AecSectionProfileShape {
     Custom,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AecSectionProfilePointBuffer {
-    pub x: String,
-    pub y: String,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AecOpeningLookBuffer {
     pub line_type: String,

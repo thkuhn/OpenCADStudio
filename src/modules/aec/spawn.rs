@@ -51,6 +51,9 @@ pub fn spawn_command(name: &str) -> Option<Box<dyn CadCommand>> {
         "AEC_PLANE_3POINT" => Some(Box::new(crate::modules::aec::project::plane_3point::Plane3PointCommand::new())),
         "AEC_PLANE_FACET" => Some(Box::new(crate::modules::aec::project::plane_facet::PlaneFacetCommand::new())),
         "AEC_PLANE_ASSIGN" => Some(Box::new(crate::modules::aec::project::plane_assign::PlaneAssignCommand::new())),
+        "AEC_SECTIONPROFILE_PICK" => Some(Box::new(
+            crate::modules::aec::styles::section_profile_pick::SectionProfilePickCommand::new(),
+        )),
         "AEC_SECTION" => Some(Box::new(crate::modules::aec::views::SectionCommand::new())),
         "AEC_ELEVATION" => Some(Box::new(crate::modules::aec::views::ElevationCommand::new())),
         "AEC_FLOORPLAN" => Some(Box::new(crate::modules::aec::views::FloorPlanCommand::new_floorplan())),
@@ -105,6 +108,13 @@ pub(crate) fn try_dispatch(
         "AEC_SECTIONPROFILEMANAGER" => Some(Task::done(Message::Aec(
             AecMessage::AecStylesOpen(StylesNode::Profiles),
         ))),
+        "AEC_SECTIONPROFILE_PICK" => Some(install_spawned(app, tab, cmd, "AEC_SECTIONPROFILE_PICK")),
+        cmd if cmd.starts_with("AEC_SECTIONPROFILE_PICK_DO ") => {
+            let args = cmd["AEC_SECTIONPROFILE_PICK_DO ".len()..].to_string();
+            let pick = app.aec_section_profile_pick_do(tab, &args);
+            let finish = app.finish_dispatch(cmd);
+            Some(Task::batch([pick, finish]))
+        }
         "AEC_PROJECTEXPLORER" => Some(Task::done(Message::Aec(AecMessage::AecProjectExplorerOpen))),
         "AEC_STOREY" => Some(dispatch_storey(app, tab, cmd)),
         "AEC_STYLEMANAGER" => Some(Task::done(Message::Aec(AecMessage::AecStylesOpen(
@@ -324,6 +334,13 @@ pub(crate) fn try_dispatch(
             );
             app.tabs[tab].dirty = true;
             Some(app.finish_dispatch(cmd))
+        }
+        "AEC_SECTIONPROFILE_PICK" => Some(install_spawned(app, tab, cmd, "AEC_SECTIONPROFILE_PICK")),
+        cmd if cmd.starts_with("AEC_SECTIONPROFILE_PICK_DO ") => {
+            let args = cmd["AEC_SECTIONPROFILE_PICK_DO ".len()..].to_string();
+            let task = app.aec_section_profile_pick_do(tab, &args);
+            let finish = app.finish_dispatch(cmd);
+            Some(Task::batch([task, finish]))
         }
         cmd if cmd.starts_with("AEC_SLAB_CONVERT_DO ") => {
             let args = cmd["AEC_SLAB_CONVERT_DO ".len()..].to_string();

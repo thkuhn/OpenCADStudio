@@ -13,7 +13,7 @@ use crate::modules::aec::engine::library::{
 use crate::modules::aec::engine::project::ProjectFile;
 use crate::modules::aec::engine::section_profile::{SectionProfile, SectionShape, resolve_section};
 use crate::modules::aec::engine::style_common::StyleOrigin;
-use crate::modules::aec::state::{AecSectionProfilePointBuffer, AecSectionProfileShape};
+use crate::modules::aec::state::AecSectionProfileShape;
 use crate::modules::aec::ui::aec_ui_util::{muted, section_title};
 use crate::modules::aec::ui::style_manager::StyleParts;
 use crate::modules::aec::ui::style_manager::list::{self, ListEntry, ListSpec, filter_entries};
@@ -30,7 +30,7 @@ pub struct SectionProfileFormState<'a> {
     pub diameter: &'a str,
     pub base: &'a str,
     pub height: &'a str,
-    pub points: &'a [AecSectionProfilePointBuffer],
+    pub contour: Option<&'a [(f64, f64, f64)]>,
 }
 
 pub fn parts<'a>(
@@ -50,7 +50,9 @@ pub fn parts<'a>(
                 SectionShape::Rectangle { .. } => tr!("aec", "section-profile-shape-rectangle"),
                 SectionShape::Circle { .. } => tr!("aec", "section-profile-shape-circle"),
                 SectionShape::Triangle { .. } => tr!("aec", "section-profile-shape-triangle"),
-                SectionShape::Custom { .. } => tr!("aec", "section-profile-shape-custom"),
+                SectionShape::Custom { .. } | SectionShape::Contour { .. } => {
+                    tr!("aec", "section-profile-shape-custom")
+                }
             };
             (
                 ListEntry {
@@ -202,39 +204,19 @@ fn form_view<'a>(form: SectionProfileFormState<'a>) -> Element<'a, Message> {
                 form.height,
             )),
         AecSectionProfileShape::Custom => {
-            let mut rows = column![text(tr!("aec", "section-profile-points")).size(11)];
-            for (index, point) in form.points.iter().enumerate() {
-                rows = rows.push(
-                    row![
-                        text("x").size(10),
-                        text_input("0.000", &point.x)
-                            .on_input(move |value| Message::Aec(
-                                AecMessage::AecSectionProfilePointXChanged(index, value)
-                            ))
-                            .size(11)
-                            .padding([4, 6])
-                            .width(100),
-                        text("y").size(10),
-                        text_input("0.000", &point.y)
-                            .on_input(move |value| Message::Aec(
-                                AecMessage::AecSectionProfilePointYChanged(index, value)
-                            ))
-                            .size(11)
-                            .padding([4, 6])
-                            .width(100),
-                        button(text("×").size(11))
-                            .padding([4, 8])
-                            .on_press(Message::Aec(AecMessage::AecSectionProfilePointRemove(
-                                index
-                            ))),
-                    ]
-                    .spacing(6),
-                );
-            }
-            fields.push(rows.spacing(5)).push(
-                button(text(tr!("aec", "section-profile-point-add")).size(11))
+            let info = match form.contour {
+                Some(vertices) => {
+                    let outline = preview_outline(&form);
+                    let _ = outline;
+                    crate::tf!("Contour with {} vertices (read-only)", vertices.len())
+                        .to_string()
+                }
+                None => tr!("aec", "section-profile-pick-hint"),
+            };
+            fields.push(text(info).size(11).style(muted)).push(
+                button(text(tr!("aec", "section-profile-pick-button")).size(11))
                     .padding([4, 8])
-                    .on_press(Message::Aec(AecMessage::AecSectionProfilePointAdd)),
+                    .on_press(Message::Aec(AecMessage::AecSectionProfilePickFromDrawing)),
             )
         }
     };
@@ -291,12 +273,8 @@ fn preview_outline(form: &SectionProfileFormState<'_>) -> Vec<(f64, f64)> {
             base: parse(form.base).unwrap_or(0.0),
             height: parse(form.height).unwrap_or(0.0),
         },
-        AecSectionProfileShape::Custom => SectionShape::Custom {
-            points: form
-                .points
-                .iter()
-                .filter_map(|point| Some((parse(&point.x)?, parse(&point.y)?)))
-                .collect(),
+        AecSectionProfileShape::Custom => SectionShape::Contour {
+            vertices: form.contour.map(<[_]>::to_vec).unwrap_or_default(),
         },
     };
     let profile = SectionProfile::new("preview", "preview", shape);

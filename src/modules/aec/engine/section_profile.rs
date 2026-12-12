@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 
 const CIRCLE_SEGMENTS: usize = 48;
 const POINT_EPSILON: f64 = 1e-12;
+/// Maximum chord deviation (meters) when arcs of a contour are resolved.
+const ARC_TOLERANCE: f64 = 1e-4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SectionShape {
@@ -15,6 +17,10 @@ pub enum SectionShape {
     Circle { diameter: f64 },
     Triangle { base: f64, height: f64 },
     Custom { points: Vec<(f64, f64)> },
+    /// Closed contour of lines and exact arcs. Each vertex is
+    /// `(x, y, bulge)`; the bulge belongs to the segment to the next vertex
+    /// (polyline convention, `0` = line, `1` = half circle, positive = CCW).
+    Contour { vertices: Vec<(f64, f64, f64)> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,6 +54,7 @@ impl SectionProfile {
                 positive_finite(*base) && positive_finite(*height)
             }
             SectionShape::Custom { points } => custom_points(points).is_some(),
+            SectionShape::Contour { vertices } => contour_points(vertices).is_some(),
         }
     }
 
@@ -66,6 +73,15 @@ impl SectionProfile {
             }
             normalized.push(normalized[0]);
             *points = normalized;
+        }
+        if let SectionShape::Contour { vertices } = &mut self.shape {
+            let Some((_, min_x, min_y, _, _)) = contour_points(vertices) else {
+                return false;
+            };
+            for (x, y, _) in vertices.iter_mut() {
+                *x -= min_x;
+                *y -= min_y;
+            }
         }
         true
     }
@@ -138,6 +154,19 @@ fn resolve_shape(shape: &SectionShape) -> Option<ResolvedSection> {
             face: *base,
             depth: *height,
         }),
+        SectionShape::Contour { vertices } => {
+            let (mut points, min_x, min_y, max_x, max_y) = contour_points(vertices)?;
+            for (x, y) in &mut points {
+                *x -= min_x;
+                *y -= min_y;
+            }
+            points.push(points[0]);
+            Some(ResolvedSection {
+                outline: points,
+                face: max_x - min_x,
+                depth: max_y - min_y,
+            })
+        }
         SectionShape::Custom { points } => {
             let (mut points, min_x, min_y, max_x, max_y) = custom_points(points)?;
             for (x, y) in &mut points {
@@ -192,6 +221,49 @@ fn custom_points(points: &[(f64, f64)]) -> Option<(Vec<(f64, f64)>, f64, f64, f6
         return None;
     }
     Some((points, min_x, min_y, max_x, max_y))
+}
+
+/// Resolves a contour of lines and arcs to a polygon (open, without the
+/// closing point) with bounds, using a chord-deviation tolerance.
+fn contour_points(
+    vertices: &[(f64, f64, f64)],
+) -> Option<(Vec<(f64, f64)>, f64, f64, f64, f64)> {
+    if vertices.len() < 2
+        || vertices
+            .iter()
+            .any(|(x, y, b)| !x.is_finite() || !y.is_finite() || !b.is_finite())
+    {
+        return None;
+    }
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (i, &(x0, y0, bulge)) in vertices.iter().enumerate() {
+        let (x1, y1, _) = vertices[(i + 1) % vertices.len()];
+        out.push((x0, y0));
+        let chord = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
+        if bulge.abs() < 1e-12 || chord < POINT_EPSILON {
+            continue;
+        }
+        let theta = 4.0 * bulge.atan();
+        let radius = chord / (2.0 * (theta.abs() / 2.0).sin());
+        let (nx, ny) = (-(y1 - y0) / chord, (x1 - x0) / chord);
+        let offset = chord / 2.0 * (1.0 - bulge * bulge) / (2.0 * bulge);
+        let (cx, cy) = ((x0 + x1) / 2.0 + nx * offset, (y0 + y1) / 2.0 + ny * offset);
+        let step_limit = 2.0 * (1.0 - (ARC_TOLERANCE / radius).min(1.0)).acos();
+        let n = if step_limit > 1e-9 {
+            (theta.abs() / step_limit).ceil().clamp(2.0, 2048.0) as usize
+        } else {
+            2048
+        };
+        for k in 1..n {
+            let a = theta * k as f64 / n as f64;
+            let (dx, dy) = (x0 - cx, y0 - cy);
+            out.push((
+                cx + dx * a.cos() - dy * a.sin(),
+                cy + dx * a.sin() + dy * a.cos(),
+            ));
+        }
+    }
+    custom_points(&out)
 }
 
 fn points_close(a: (f64, f64), b: (f64, f64)) -> bool {
@@ -307,6 +379,94 @@ mod tests {
         let resolved = resolve_section(Some(&profile), 0.07, 0.08);
         assert_eq!((resolved.face, resolved.depth), (0.07, 0.08));
         assert_eq!(resolved.outline.len(), 5);
+    }
+
+    #[test]
+    fn contour_circle_from_two_arcs_is_exact_and_fine() {
+        let profile = SectionProfile::new(
+            "c",
+            "C",
+            SectionShape::Contour {
+                vertices: vec![(0.0, 0.0, 1.0), (0.04, 0.0, 1.0)],
+            },
+        );
+        assert!(profile.is_valid());
+        let r = resolve_section(Some(&profile), 1.0, 1.0);
+        assert!((r.face - 0.04).abs() < 1e-9 && (r.depth - 0.04).abs() < 1e-9);
+        assert!(r.outline.len() > 24);
+        assert_eq!(r.outline.first(), r.outline.last());
+        let c = (0.02, 0.02 - 0.0); // center after normalization
+        for (x, y) in &r.outline {
+            let d = ((x - c.0).powi(2) + (y - c.1).powi(2)).sqrt();
+            assert!((d - 0.02).abs() < 1.5e-4, "d={d}");
+        }
+    }
+
+    #[test]
+    fn contour_rounded_rectangle_keeps_bounds() {
+        let b = (std::f64::consts::FRAC_PI_2 / 4.0).tan();
+        let profile = SectionProfile::new(
+            "rr",
+            "RR",
+            SectionShape::Contour {
+                vertices: vec![
+                    (0.01, 0.0, 0.0),
+                    (0.07, 0.0, b),
+                    (0.08, 0.01, 0.0),
+                    (0.08, 0.04, b),
+                    (0.07, 0.05, 0.0),
+                    (0.01, 0.05, b),
+                    (0.0, 0.04, 0.0),
+                    (0.0, 0.01, b),
+                ],
+            },
+        );
+        let r = resolve_section(Some(&profile), 1.0, 1.0);
+        assert!((r.face - 0.08).abs() < 1e-9 && (r.depth - 0.05).abs() < 1e-9);
+        assert!(r.outline.len() > 12);
+    }
+
+    #[test]
+    fn invalid_contour_is_rejected() {
+        let flat = SectionProfile::new(
+            "f",
+            "F",
+            SectionShape::Contour {
+                vertices: vec![(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
+            },
+        );
+        assert!(!flat.is_valid());
+        let nan = SectionProfile::new(
+            "n",
+            "N",
+            SectionShape::Contour {
+                vertices: vec![(0.0, 0.0, f64::NAN), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+            },
+        );
+        assert!(!nan.is_valid());
+    }
+
+    #[test]
+    fn contour_and_legacy_custom_serde_roundtrip() {
+        let contour = SectionProfile::new(
+            "c",
+            "C",
+            SectionShape::Contour {
+                vertices: vec![(0.0, 0.0, 0.5), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)],
+            },
+        );
+        let json = serde_json::to_string(&contour).unwrap();
+        assert_eq!(serde_json::from_str::<SectionProfile>(&json).unwrap(), contour);
+        let legacy = SectionProfile::new(
+            "l",
+            "L",
+            SectionShape::Custom {
+                points: vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+            },
+        );
+        let json = serde_json::to_string(&legacy).unwrap();
+        assert!(json.contains("Custom"));
+        assert_eq!(serde_json::from_str::<SectionProfile>(&json).unwrap(), legacy);
     }
 
     #[test]

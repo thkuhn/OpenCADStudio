@@ -79,7 +79,9 @@ pub struct AecStylesUiState {
     pub section_profile_diameter: String,
     pub section_profile_base: String,
     pub section_profile_height: String,
-    pub section_profile_points: Vec<AecSectionProfilePointBuffer>,
+    /// Contour taken from a drawing object (`(x, y, bulge)`), saved as the
+    /// profile shape when set.
+    pub section_profile_contour: Option<Vec<(f64, f64, f64)>>,
     // ── AEC Wall Style Manager: Darstellungs-Profile (Step 4) ──────────────
     /// Name of the `DisplayConfig` currently selected in the "Darstellungs-
     /// Profile" table of the wall style form (`None` = none selected).
@@ -405,13 +407,13 @@ impl Default for AecStylesUiState {
             section_profile_editing_id: None,
             section_profile_form_open: false,
             section_profile_name: String::new(),
+            section_profile_contour: None,
             section_profile_shape: AecSectionProfileShape::Rectangle,
             section_profile_face: "0.07".to_string(),
             section_profile_depth: "0.08".to_string(),
             section_profile_diameter: "0.04".to_string(),
             section_profile_base: "0.06".to_string(),
             section_profile_height: "0.05".to_string(),
-            section_profile_points: Vec::new(),
             profile_selected: None,
             profile_contour_explicit: false,
             profile_contour_selection: Vec::new(),

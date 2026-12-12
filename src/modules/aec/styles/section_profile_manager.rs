@@ -10,7 +10,7 @@ use crate::modules::aec::engine::library::{
 };
 use crate::modules::aec::engine::section_profile::{SectionProfile, SectionShape};
 use crate::modules::aec::engine::style_common::CATEGORY_SECTION_PROFILE;
-use crate::modules::aec::state::{AecSectionProfilePointBuffer, AecSectionProfileShape};
+use crate::modules::aec::state::AecSectionProfileShape;
 
 pub fn tool() -> crate::modules::ToolDef {
     crate::modules::ToolDef {
@@ -41,7 +41,7 @@ impl OpenCADStudio {
             diameter: &self.aec.styles.section_profile_diameter,
             base: &self.aec.styles.section_profile_base,
             height: &self.aec.styles.section_profile_height,
-            points: &self.aec.styles.section_profile_points,
+            contour: self.aec.styles.section_profile_contour.as_deref(),
         };
         crate::modules::aec::ui::style_manager::forms::section_profile::parts(
             self.aec
@@ -92,6 +92,7 @@ impl OpenCADStudio {
         let Some(profile) = profile else {
             return Task::none();
         };
+        self.aec.styles.section_profile_contour = None;
         self.aec.styles.section_profile_selected = Some(id.clone());
         self.aec.styles.section_profile_editing_id = Some(id);
         self.aec.styles.section_profile_form_open = true;
@@ -117,35 +118,19 @@ impl OpenCADStudio {
                 if points.len() > 1 && points.first() == points.last() {
                     points.pop();
                 }
-                self.aec.styles.section_profile_points = points
-                    .into_iter()
-                    .map(|(x, y)| AecSectionProfilePointBuffer {
-                        x: format_dim(x),
-                        y: format_dim(y),
-                    })
-                    .collect();
-                if self.aec.styles.section_profile_points.len() < 3 {
-                    self.aec.styles.section_profile_points = vec![
-                        AecSectionProfilePointBuffer {
-                            x: "0".into(),
-                            y: "0".into(),
-                        },
-                        AecSectionProfilePointBuffer {
-                            x: "0.07".into(),
-                            y: "0".into(),
-                        },
-                        AecSectionProfilePointBuffer {
-                            x: "0.07".into(),
-                            y: "0.04".into(),
-                        },
-                    ];
-                }
+                self.aec.styles.section_profile_contour =
+                    Some(points.into_iter().map(|(x, y)| (x, y, 0.0)).collect());
+            }
+            SectionShape::Contour { vertices } => {
+                self.aec.styles.section_profile_shape = AecSectionProfileShape::Custom;
+                self.aec.styles.section_profile_contour = Some(vertices);
             }
         }
         Task::none()
     }
 
     pub(crate) fn aec_section_profile_new(&mut self) -> Task<Message> {
+        self.aec.styles.section_profile_contour = None;
         self.aec.styles.section_profile_selected = None;
         self.aec.styles.section_profile_editing_id = None;
         self.aec.styles.section_profile_form_open = true;
@@ -156,20 +141,6 @@ impl OpenCADStudio {
         self.aec.styles.section_profile_diameter = "0.04".into();
         self.aec.styles.section_profile_base = "0.06".into();
         self.aec.styles.section_profile_height = "0.05".into();
-        self.aec.styles.section_profile_points = vec![
-            AecSectionProfilePointBuffer {
-                x: "0".into(),
-                y: "0".into(),
-            },
-            AecSectionProfilePointBuffer {
-                x: "0.07".into(),
-                y: "0".into(),
-            },
-            AecSectionProfilePointBuffer {
-                x: "0.07".into(),
-                y: "0.04".into(),
-            },
-        ];
         Task::none()
     }
 
@@ -183,24 +154,6 @@ impl OpenCADStudio {
         shape: AecSectionProfileShape,
     ) -> Task<Message> {
         self.aec.styles.section_profile_shape = shape;
-        if shape == AecSectionProfileShape::Custom
-            && self.aec.styles.section_profile_points.is_empty()
-        {
-            self.aec.styles.section_profile_points = vec![
-                AecSectionProfilePointBuffer {
-                    x: "0".into(),
-                    y: "0".into(),
-                },
-                AecSectionProfilePointBuffer {
-                    x: "0.07".into(),
-                    y: "0".into(),
-                },
-                AecSectionProfilePointBuffer {
-                    x: "0.07".into(),
-                    y: "0.04".into(),
-                },
-            ];
-        }
         Task::none()
     }
 
@@ -215,37 +168,6 @@ impl OpenCADStudio {
         }
     }
 
-    pub(crate) fn aec_section_profile_point_add(&mut self) {
-        self.aec
-            .styles
-            .section_profile_points
-            .push(AecSectionProfilePointBuffer {
-                x: "0.000".into(),
-                y: "0.000".into(),
-            });
-    }
-
-    pub(crate) fn aec_section_profile_point_remove(&mut self, index: usize) {
-        if index < self.aec.styles.section_profile_points.len() {
-            self.aec.styles.section_profile_points.remove(index);
-        }
-    }
-
-    pub(crate) fn aec_section_profile_point_changed(
-        &mut self,
-        index: usize,
-        is_x: bool,
-        value: String,
-    ) {
-        if let Some(point) = self.aec.styles.section_profile_points.get_mut(index) {
-            if is_x {
-                point.x = value;
-            } else {
-                point.y = value;
-            }
-        }
-    }
-
     pub(crate) fn aec_section_profile_save(&mut self) -> Task<Message> {
         let name = self.aec.styles.section_profile_name.trim().to_string();
         if name.is_empty() {
@@ -253,7 +175,11 @@ impl OpenCADStudio {
                 .push_error(crate::t!("Section profile name cannot be empty").as_ref());
             return Task::none();
         }
-        let Some(shape) = self.aec_section_profile_shape_from_buffers() else {
+        let contour = self.aec.styles.section_profile_contour.clone();
+        let Some(shape) = contour
+            .map(|vertices| SectionShape::Contour { vertices })
+            .or_else(|| self.aec_section_profile_shape_from_buffers())
+        else {
             self.command_line.push_error(crate::t!("Section profile dimensions must be positive and custom profiles need at least three valid points").as_ref());
             return Task::none();
         };
@@ -376,15 +302,7 @@ impl OpenCADStudio {
                 base: parse(&self.aec.styles.section_profile_base)?,
                 height: parse(&self.aec.styles.section_profile_height)?,
             },
-            AecSectionProfileShape::Custom => SectionShape::Custom {
-                points: self
-                    .aec
-                    .styles
-                    .section_profile_points
-                    .iter()
-                    .map(|point| Some((parse(&point.x)?, parse(&point.y)?)))
-                    .collect::<Option<Vec<_>>>()?,
-            },
+            AecSectionProfileShape::Custom => return None,
         })
     }
 
@@ -473,26 +391,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn saving_custom_profile_closes_contour_and_writes_session_overlay() {
+    fn saving_picked_contour_writes_session_overlay() {
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         let _ = app.aec_section_profile_new();
-        app.aec.styles.section_profile_name = "Custom frame".into();
+        app.aec.styles.section_profile_name = "Contour frame".into();
         app.aec.styles.section_profile_shape = AecSectionProfileShape::Custom;
-        app.aec.styles.section_profile_points = vec![
-            AecSectionProfilePointBuffer {
-                x: "0".into(),
-                y: "0".into(),
-            },
-            AecSectionProfilePointBuffer {
-                x: "0.07".into(),
-                y: "0".into(),
-            },
-            AecSectionProfilePointBuffer {
-                x: "0.07".into(),
-                y: "0.04".into(),
-            },
-        ];
+        app.aec.styles.section_profile_contour =
+            Some(vec![(-0.01, 0.02, 0.0), (0.06, 0.02, 0.5), (0.06, 0.06, 0.0)]);
         let _ = app.aec_section_profile_save();
 
         let id = app
@@ -507,21 +413,22 @@ mod tests {
             .as_ref()
             .and_then(|library| library.find_section_profile(id))
             .expect("session profile is merged");
-        assert_eq!(profile.style.name, "Custom frame");
-        let SectionShape::Custom { points } = &profile.shape else {
-            panic!("expected custom contour");
+        assert_eq!(profile.style.name, "Contour frame");
+        let SectionShape::Contour { vertices } = &profile.shape else {
+            panic!("expected contour");
         };
-        assert_eq!(points.first(), points.last());
+        // Normalized to the origin.
+        assert!(vertices.iter().all(|(x, y, _)| *x >= -1e-9 && *y >= -1e-9));
+        assert!(vertices.iter().any(|(x, _, _)| x.abs() < 1e-9));
     }
 
     #[test]
-    fn invalid_custom_profile_is_not_saved() {
+    fn legacy_point_profile_is_shown_as_contour_and_custom_without_contour_is_not_saved() {
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         let _ = app.aec_section_profile_new();
         app.aec.styles.section_profile_name = "Invalid frame".into();
         app.aec.styles.section_profile_shape = AecSectionProfileShape::Custom;
-        app.aec.styles.section_profile_points.truncate(2);
         let _ = app.aec_section_profile_save();
 
         assert!(app.aec.styles.section_profile_selected.is_none());

@@ -55,21 +55,9 @@ impl OpenCADStudio {
                 self.aec_section_profile_dimension_changed(&field, value);
                 Task::none()
             }
-            AecMessage::AecSectionProfilePointAdd => {
-                self.aec_section_profile_point_add();
-                Task::none()
-            }
-            AecMessage::AecSectionProfilePointRemove(index) => {
-                self.aec_section_profile_point_remove(index);
-                Task::none()
-            }
-            AecMessage::AecSectionProfilePointXChanged(index, value) => {
-                self.aec_section_profile_point_changed(index, true, value);
-                Task::none()
-            }
-            AecMessage::AecSectionProfilePointYChanged(index, value) => {
-                self.aec_section_profile_point_changed(index, false, value);
-                Task::none()
+            AecMessage::AecSectionProfilePickFromDrawing => {
+                self.active_modal = None;
+                Task::done(Message::Command("AEC_SECTIONPROFILE_PICK".to_string()))
             }
             AecMessage::AecSectionProfileSave => self.aec_section_profile_save(),
             AecMessage::AecSectionProfileDuplicate => self.aec_section_profile_duplicate(),

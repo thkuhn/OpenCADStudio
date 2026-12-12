@@ -50,7 +50,8 @@ impl CadModule for AecModule {
         use slabs::{slab_opening_tool, slab_tool};
         use styles::{
             floor_finish_style_manager, material_manager, opening_style_manager, plan_manager,
-            slab_structural_style_manager, slab_style_manager, styles_manager, wall_style_manager,
+            section_profile_manager, slab_structural_style_manager, slab_style_manager,
+            styles_manager, wall_style_manager,
         };
         use views::{
             elevation_tool, floorplan_tool, place_view_tool, rcp_tool, section_tool,
@@ -173,6 +174,7 @@ impl CadModule for AecModule {
                                 floor_finish_style_manager::tool(),
                                 material_manager::tool(),
                                 plan_manager::tool(),
+                                section_profile_manager::tool(),
                             ]
                             .into_iter()
                             .map(|t| (t.id, t.label, t.icon))
