@@ -51,7 +51,6 @@ Offene Fragen und Ideen ohne aktuelle Planung oder Anforderung. Kennung `F-nn`. 
 
 ## Aufräumen / Technik
 
-- [ ] **T-01** Nicht committete Dateien sichten — Beispieldateien (`examples/`, `docs/examples/*.dxf`) und `.idea` · Quelle: Git-Status
 
 ## Erledigt
 
@@ -71,3 +70,4 @@ Offene Fragen und Ideen ohne aktuelle Planung oder Anforderung. Kennung `F-nn`. 
 - [x] **K-08** Korrektur Decken: Bezugsebene mit anderer Z-Lage — nur das 2D-Polygon wurde versetzt, die 3D-Körper nicht; `bump_slab_package` stößt jetzt die Szene-Aktualisierung an (`project/display.rs`, `properties/app_impl.rs`) · in der App bestätigt (Nutzer-Test) · Quelle: Nutzer-Test
 - [x] **K-05/K-06 Nachtrag** — Decken mit Aussparung ebenfalls als Prisma mit Lochschleifen (`slab_regen.rs`, `ocs_solid::faceted_solid_with_holes`); Öffnungsrichtung dreht alle Raster-Zellen relativ mit (`Opening::oriented_grid`, `ConstructionGrid::reoriented`) · in der App bestätigt (Nutzer-Test) · Quelle: Nutzer-Test
 - [x] **E-01** 2D/3D-Umschalten beschleunigt — Wand- und Öffnungs-Körper werden nur ein-/ausgeblendet (ca. 0,03 s statt 1,2 s+) · Quelle: Commit `perf(aec): hide/show wall and opening 3D solids …`
+- [x] **T-01** Nicht committete Dateien gesichtet — `.idea/OpenCADStudio.iml` und `docs/examples/*.dxf` verworfen, `*.bak` in `.gitignore`, `new block.dwg` gelöscht; `examples/beispiel_haus/` bleibt bewusst lokal geändert und wird nicht committet · Quelle: Git-Status
