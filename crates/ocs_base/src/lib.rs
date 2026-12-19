@@ -2,6 +2,7 @@
 //! glue and small helpers that know nothing about CAD.
 
 pub mod config;
+pub mod hooks;
 pub mod i18n;
 pub mod icon_assets;
 #[cfg(not(target_arch = "wasm32"))]

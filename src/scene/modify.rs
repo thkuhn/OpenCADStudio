@@ -442,7 +442,7 @@ impl Scene {
             .into_iter()
             .filter(|&h| !self.is_layer_locked(h) && !self.is_fixed_in_place(h))
             .collect();
-        let handles = crate::modules::aec::properties::expand_handles_for_aec_packages(self, &handles);
+        let handles = self.expand_selection_via_hooks(&handles);
         let handles = &handles[..];
         let selection: rustc_hash::FxHashSet<Handle> = handles.iter().copied().collect();
         // The only consumer of these pre-edit images is the parametric solve:

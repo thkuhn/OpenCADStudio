@@ -4996,7 +4996,7 @@ impl Scene {
                     .handles_expanded_for_selectable_groups(&[handle])
                     .into_iter()
                     .collect();
-                crate::modules::aec::properties::expand_handles_for_aec_packages(self, &grouped)
+                self.expand_selection_via_hooks(&grouped)
                     .into_iter()
                     .collect::<HashSet<_>>()
             })

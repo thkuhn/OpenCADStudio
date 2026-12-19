@@ -4809,6 +4809,7 @@ dependencies = [
  "i18n-embed",
  "i18n-embed-fl",
  "iced",
+ "inventory",
  "js-sys",
  "jsonschema 0.63.1",
  "libc",

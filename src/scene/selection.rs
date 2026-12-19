@@ -21,6 +21,15 @@ fn pe_url_strings(entity: &EntityType) -> impl Iterator<Item = &str> {
 }
 
 impl Scene {
+    /// Grows `handles` through the registered selection hooks (no-op when none).
+    pub(crate) fn expand_selection_via_hooks(&self, handles: &[Handle]) -> Vec<Handle> {
+        let raw: Vec<u64> = handles.iter().map(|h| h.value()).collect();
+        ocs_base::hooks::expand_selection(self, &raw)
+            .into_iter()
+            .map(Handle::new)
+            .collect()
+    }
+
     // ── Selection ─────────────────────────────────────────────────────────
     /// Treat a classic LEADER and its attached annotation as one logical object.
     /// Clicking/copying/deleting either side expands to the complete pair.
@@ -136,7 +145,7 @@ impl Scene {
         self.selected_constraint = None;
         self.table_cells = None;
         let handles = self.handles_expanded_for_leader_annotations(&[handle]);
-        let handles = crate::modules::aec::properties::expand_handles_for_aec_packages(self, &handles);
+        let handles = self.expand_selection_via_hooks(&handles);
         let mut changed = false;
 
         if exclusive {
@@ -283,8 +292,7 @@ impl Scene {
     pub(crate) fn replace_selection(&mut self, selected: HashSet<Handle>) {
         self.selected_constraint = None;
         let handles: Vec<Handle> = selected.iter().copied().collect();
-        let selected: HashSet<Handle> = crate::modules::aec::properties::expand_handles_for_aec_packages(
-            self,
+        let selected: HashSet<Handle> = self.expand_selection_via_hooks(
             &self.handles_expanded_for_leader_annotations(&handles),
         )
         .into_iter()

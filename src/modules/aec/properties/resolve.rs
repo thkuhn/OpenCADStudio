@@ -386,3 +386,18 @@ pub fn selection_is_all_walls(
     }
     any
 }
+
+fn expand_selection_hook(scene: &dyn std::any::Any, handles: &[u64]) -> Vec<u64> {
+    let Some(scene) = scene.downcast_ref::<crate::scene::Scene>() else {
+        return handles.to_vec();
+    };
+    let handles: Vec<Handle> = handles.iter().map(|v| Handle::new(*v)).collect();
+    expand_handles_for_aec_packages(scene, &handles)
+        .into_iter()
+        .map(|h| h.value())
+        .collect()
+}
+
+inventory::submit! {
+    ocs_base::hooks::SelectionExpandHook { expand: expand_selection_hook }
+}
