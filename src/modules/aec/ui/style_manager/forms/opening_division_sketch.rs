@@ -429,4 +429,94 @@ mod tests {
         };
         assert_eq!(canvas.cell_at(0.9, 0.7).map(|cell| cell.0), Some(1));
     }
+
+    fn canvas_with(vertical: bool, horizontal: bool) -> OpeningDivisionCanvas {
+        let mut grid = ConstructionGrid::default();
+        if vertical {
+            assert!(insert_axis_division(&mut grid, true, 0.6, 1.2, 1.4));
+        }
+        if horizontal {
+            assert!(insert_axis_division(&mut grid, false, 0.7, 1.2, 1.4));
+        }
+        OpeningDivisionCanvas {
+            grid,
+            width: 1.2,
+            height: 1.4,
+            kind: OpeningKind::Window,
+            selected_cell: None,
+            selected_edge: None,
+            default_hinge: LeafOperation::left(),
+        }
+    }
+
+    fn bounds() -> Rectangle {
+        Rectangle { x: 0.0, y: 0.0, width: 400.0, height: 300.0 }
+    }
+
+    #[test]
+    fn screen_and_world_round_trip() {
+        let canvas = canvas_with(false, false);
+        let b = bounds();
+        let (scale, ox, oy) = canvas.transform(b);
+        let p = Point::new(ox + 0.3 * scale, oy + (1.4 - 0.5) as f32 * scale);
+        let (x, z) = canvas.to_world(b, p);
+        assert!((x - 0.3).abs() < 1e-4);
+        assert!((z - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn world_origin_is_bottom_left_of_the_sketch() {
+        let canvas = canvas_with(false, false);
+        let b = bounds();
+        let (scale, ox, oy) = canvas.transform(b);
+        let (x, z) = canvas.to_world(b, Point::new(ox, oy + 1.4 * scale));
+        assert!(x.abs() < 1e-4 && z.abs() < 1e-4);
+        let (x, z) = canvas.to_world(b, Point::new(ox + 1.2 * scale, oy));
+        assert!((x - 1.2).abs() < 1e-4 && (z - 1.4).abs() < 1e-4);
+    }
+
+    #[test]
+    fn cell_at_finds_each_cell_of_a_two_by_two_grid() {
+        let canvas = canvas_with(true, true);
+        let hits: Vec<Option<usize>> = [(0.3, 0.3), (0.9, 0.3), (0.3, 1.0), (0.9, 1.0)]
+            .iter()
+            .map(|(x, z)| canvas.cell_at(*x, *z).map(|c| c.0))
+            .collect();
+        assert!(hits.iter().all(|h| h.is_some()));
+        let mut unique: Vec<usize> = hits.into_iter().flatten().collect();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), 4);
+    }
+
+    #[test]
+    fn cell_at_is_none_outside_the_opening() {
+        let canvas = canvas_with(true, false);
+        assert!(canvas.cell_at(-0.1, 0.7).is_none());
+        assert!(canvas.cell_at(1.3, 0.7).is_none());
+        assert!(canvas.cell_at(0.5, -0.1).is_none());
+        assert!(canvas.cell_at(0.5, 1.5).is_none());
+    }
+
+    #[test]
+    fn single_cell_grid_hits_everywhere_inside() {
+        let canvas = canvas_with(false, false);
+        assert_eq!(canvas.cell_at(0.01, 0.01).map(|c| c.0), Some(0));
+        assert_eq!(canvas.cell_at(1.19, 1.39).map(|c| c.0), Some(0));
+    }
+
+    #[test]
+    fn split_positions_match_track_ends() {
+        let canvas = canvas_with(true, true);
+        let b = bounds();
+        let (scale, ox, oy) = canvas.transform(b);
+        let v = canvas.vertical_split_screen_positions(b);
+        let h = canvas.horizontal_split_screen_positions(b);
+        assert_eq!(v.len(), 1);
+        assert_eq!(h.len(), 1);
+        assert!((v[0] - (ox + 0.6 * scale)).abs() < 1e-3);
+        assert!((h[0] - (oy + (1.4 - 0.7) as f32 * scale)).abs() < 1e-3);
+        assert!(canvas_with(false, false).vertical_split_screen_positions(b).is_empty());
+        assert!(canvas_with(false, false).horizontal_split_screen_positions(b).is_empty());
+    }
 }

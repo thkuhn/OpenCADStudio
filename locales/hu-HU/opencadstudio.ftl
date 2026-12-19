@@ -8892,6 +8892,7 @@ aec =
     .section-profile-points = Contour points (m)
     .section-profile-point-add = Add point
     .section-profile-preview = Cross-section preview
+    .slab-layer-hatch = Hatch
     .opening-tab-dimensions = Dimensions
     .opening-tab-graphics = Graphics
     .opening-tab-materials = Materials

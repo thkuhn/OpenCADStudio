@@ -318,7 +318,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
                 text(mat_name).size(10).width(Length::Fixed(180.0)),
                 text(format!("{th:.1} cm")).size(10).width(Length::Fixed(80.0)),
                 text(format!("{:?}", layer.function)).size(9).style(muted).width(Length::Fixed(100.0)),
-                text(format!("Schraffur: {hatch_str}")).size(9).style(muted),
+                text(format!("{}: {hatch_str}", crate::tr!("aec", "slab-layer-hatch"))).size(9).style(muted),
             ]
             .align_y(Alignment::Center)
             .spacing(4);
@@ -385,7 +385,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
                 text(mat_name).size(10).width(Length::Fixed(180.0)),
                 text(format!("{th:.1} cm")).size(10).width(Length::Fixed(80.0)),
                 text(format!("{:?}", layer.function)).size(9).style(muted).width(Length::Fixed(100.0)),
-                text(format!("Schraffur: {hatch_str}")).size(9).style(muted),
+                text(format!("{}: {hatch_str}", crate::tr!("aec", "slab-layer-hatch"))).size(9).style(muted),
             ]
             .align_y(Alignment::Center)
             .spacing(4);

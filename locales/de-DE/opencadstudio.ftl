@@ -7757,6 +7757,7 @@ aec =
     .section-profile-points = Konturpunkte (m)
     .section-profile-point-add = Punkt hinzufügen
     .section-profile-preview = Querschnittsvorschau
+    .slab-layer-hatch = Schraffur
     .opening-tab-dimensions = Maße
     .opening-tab-graphics = Grafik
     .opening-tab-materials = Material
