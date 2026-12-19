@@ -290,11 +290,14 @@ pub fn opening_package_handles(scene: &Scene, opening_handle: Handle) -> Vec<Han
     handles
 }
 
-/// Grips along the host axis: center (0), start jamb (1), end jamb (2), hinge flip handle (3), swing flip handle (4).
+/// Grips along the host axis: center move (0), start jamb (1), end jamb (2),
+/// hinge flip (3, triangle along the wall at the hinge jamb, swing-side edge),
+/// swing flip (4, triangle across the wall at the opposite edge, pointing to the swing side).
 pub fn opening_axis_grips(
     axis: &[(f64, f64)],
     opening: &Opening,
     base_z: f64,
+    wall_thickness: f64,
 ) -> Vec<crate::scene::model::object::GripDef> {
     let center_s = opening.center_along_axis();
     let Some(((cx, cy), (tx, ty))) = point_and_tangent_at_distance(axis, center_s)
@@ -320,23 +323,27 @@ pub fn opening_axis_grips(
         crate::modules::aec::engine::construction_grid::TrackEnd::End => 1.0,
     };
 
+    // Handles sit just outside the wall faces so they never overlap the move grip.
+    let edge = wall_thickness.max(0.0) * 0.5 + 0.12;
     let hinge_handle = DVec3::new(
-        offset_cx + tx * (hinge_sign * hw * 0.4) + normal.0 * (swing_sign * 0.25),
-        offset_cy + ty * (hinge_sign * hw * 0.4) + normal.1 * (swing_sign * 0.25),
+        offset_cx + tx * (hinge_sign * hw * 0.8) + normal.0 * (swing_sign * edge),
+        offset_cy + ty * (hinge_sign * hw * 0.8) + normal.1 * (swing_sign * edge),
         base_z,
     );
     let swing_handle = DVec3::new(
-        offset_cx - normal.0 * (swing_sign * 0.25),
-        offset_cy - normal.1 * (swing_sign * 0.25),
+        offset_cx - normal.0 * (swing_sign * edge),
+        offset_cy - normal.1 * (swing_sign * edge),
         base_z,
     );
+    let hinge_dir = DVec3::new(-hinge_sign * tx, -hinge_sign * ty, 0.0);
+    let swing_dir = DVec3::new(normal.0 * swing_sign, normal.1 * swing_sign, 0.0);
 
     vec![
-        crate::entities::common::square_grip(0, center),
+        crate::entities::common::center_grip(0, center),
         crate::entities::common::rectangle_grip(1, start, [tx as f32, ty as f32]),
         crate::entities::common::rectangle_grip(2, end, [tx as f32, ty as f32]),
-        crate::entities::common::square_grip(3, hinge_handle),
-        crate::entities::common::square_grip(4, swing_handle),
+        crate::entities::common::oriented_triangle_grip(3, hinge_handle, hinge_dir),
+        crate::entities::common::oriented_triangle_grip(4, swing_handle, swing_dir),
     ]
 }
 

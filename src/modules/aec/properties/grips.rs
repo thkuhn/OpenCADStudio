@@ -320,7 +320,8 @@ pub fn append_opening_axis_grips(
         .iter()
         .map(|v| (v.x, v.y))
         .collect();
-    let grips = opening_display::opening_axis_grips(&axis, &opening, base_z);
+    let thickness = opening_display::host_thickness(scene, wall);
+    let grips = opening_display::opening_axis_grips(&axis, &opening, base_z, thickness);
     if grips.is_empty() {
         return;
     }

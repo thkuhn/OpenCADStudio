@@ -416,7 +416,7 @@ fn test_opening_grips_definition_and_flip_handle() {
     win.reference_side = OpeningReferenceSide::Start;
     win.hinge = LeafOperation::left();
 
-    let grips = opening_axis_grips(&axis, &win, 0.0);
+    let grips = opening_axis_grips(&axis, &win, 0.0, 0.3);
     assert_eq!(grips.len(), 5, "Must have 5 grips: Center, Start, End, HingeFlip, SwingFlip");
     assert_eq!(grips[0].id, 0);
     assert_eq!(grips[1].id, 1);
@@ -463,11 +463,11 @@ fn test_opening_grips_swing_side_and_wall_end_clamp() {
     win.width = 1.2;
     win.swing_side = SwingSide::Exterior;
     // Exterior swing is drawn toward +normal (+y for an axis along +x).
-    let g = opening_axis_grips(&axis, &win, 0.0);
+    let g = opening_axis_grips(&axis, &win, 0.0, 0.3);
     assert!(g[3].world.y > 0.0, "exterior hinge handle must lie at +normal");
     assert!(g[4].world.y < 0.0);
     win.swing_side = SwingSide::Interior;
-    let g = opening_axis_grips(&axis, &win, 0.0);
+    let g = opening_axis_grips(&axis, &win, 0.0, 0.3);
     assert!(g[3].world.y < 0.0);
 
     // Dragging beyond the wall end stays inside.
@@ -1238,7 +1238,7 @@ fn test_wall_base_control_plane_elevation_alignment() {
 
     // 8. Verify Window Grips elevation
     let axis = vec![(0.0, 0.0), (8.0, 0.0)];
-    let grips = opening_axis_grips(&axis, &opening, host_base_z(&scene, wall_pkg));
+    let grips = opening_axis_grips(&axis, &opening, host_base_z(&scene, wall_pkg), 0.3);
     assert_eq!(grips.len(), 5);
     for grip in &grips {
         assert!(
@@ -1402,7 +1402,7 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
 
     // 5. Verify window grips moved up to 3.50m
     let axis = vec![(0.0, 0.0), (6.0, 0.0)];
-    let grips = opening_axis_grips(&axis, &opening, host_base_z(&scene, wall_pkg));
+    let grips = opening_axis_grips(&axis, &opening, host_base_z(&scene, wall_pkg), 0.3);
     for grip in &grips {
         assert!(
             (grip.world.z - new_elevation).abs() < 1e-4,
