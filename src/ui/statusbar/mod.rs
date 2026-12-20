@@ -1,6 +1,7 @@
 //! Bottom status bar — Model/Layout tabs + OSNAP toggle + status info
 
 pub(crate) mod spacemouse;
+mod hook_pill;
 pub mod status_menu;
 pub mod statusbar_config;
 pub mod statusbar_menu;
@@ -51,19 +52,8 @@ pub struct StatusMenuData<'a> {
     pub selection_types: Arc<Vec<String>>,
     pub selection_filter: &'a rustc_hash::FxHashSet<String>,
     pub tooltip_hidden: bool,
-    // AEC project pill: display name of the active project, if any
-    // (`App::aec_project_explorer_file`, derived from the loaded `.ocsproj` path).
-    pub active_project_name: Option<String>,
-    // AEC plan-type pill: name of the active `DisplayConfig` for the tab, if any.
-    pub active_plan_name: Option<String>,
-    // AEC plan-type pill: all `DisplayConfig` names in `App::aec_plan_library`.
-    pub plan_names: Vec<String>,
-    /// Effective 2D/3D/All after session override (or plan-type default).
-    pub representation_mode: crate::modules::aec::engine::display_component::RepresentationMode,
-    /// `None` inherit from plan type; `Some` is a session override.
-    pub representation_override: Option<
-        crate::modules::aec::engine::display_component::RepresentationMode,
-    >,
+    /// Pills added by modules through `ocs_base::hooks::status_pills`.
+    pub hook_pills: Vec<ocs_base::hooks::StatusPill>,
 }
 
 /// Drawing/layout inputs used to build the status bar's layout and scale controls.
@@ -252,11 +242,7 @@ impl StatusBar {
             selection_types,
             selection_filter,
             tooltip_hidden,
-            active_project_name,
-            active_plan_name,
-            plan_names,
-            representation_mode,
-            representation_override,
+            hook_pills,
         } = menu_data;
 
         // Leftmost hamburger: opens a dropdown listing Model + every layout, so
@@ -347,56 +333,11 @@ impl StatusBar {
         } else {
             status_pill(scale_label)
         };
-        // Project (AEC ProjectFile) pill: plain read-only display of the active
-        // project's name, right-click opens the Project Explorer. Sits to the
-        // left of the scale pill, mirroring its layout but with no click menu.
-        let project_label = match &active_project_name {
-            Some(name) => t!("Projekt: %{name}", name = name.as_str()).into_owned(),
-            None => t!("Kein Projekt").into_owned(),
-        };
-        let project_element: Element<'_, Message> = mouse_area(status_menu::menu_bar(
-            menu_tip(
-                popup_pill(&project_label),
-                t!("Active AEC project\nClick to change · Right-click opens the Project Explorer"),
-                tooltip_hidden,
-            ),
-            crate::modules::aec::ui::plan_popup::project_menu_entries(active_project_name.as_deref()),
-            150.0,
-        ))
-        .on_right_press(Message::Aec(AecMessage::AecProjectExplorerOpen))
-        .into();
-        // Plan (AEC DisplayConfig) pill: opens the DisplayConfig picker popup,
-        // right-click opens the full Plan Manager. Mirrors the scale pill above.
-        let mode_short = match representation_mode {
-            crate::modules::aec::engine::display_component::RepresentationMode::TwoD => "2D",
-            crate::modules::aec::engine::display_component::RepresentationMode::ThreeD => "3D",
-            crate::modules::aec::engine::display_component::RepresentationMode::All => "Alle",
-        };
-        let plan_name_label = active_plan_name
-            .clone()
-            .unwrap_or_else(|| t!("Kein Plan").into_owned());
-        let plan_label = if representation_override.is_some() {
-            format!("Planart: {plan_name_label} · {mode_short}*")
-        } else {
-            format!("Planart: {plan_name_label} · {mode_short}")
-        };
-        let plan_element: Element<'_, Message> = mouse_area(
-            status_menu::menu_bar(
-                menu_tip(
-                    popup_pill(&plan_label),
-                    t!("Planart und Darstellung 2D / 3D / Alle\nClick to change · Right-click opens the Styles manager"),
-                    tooltip_hidden,
-                ),
-                crate::modules::aec::ui::plan_popup::menu_entries(
-                    active_plan_name.as_deref(),
-                    plan_names,
-                    representation_override,
-                ),
-                150.0,
-            ),
-        )
-        .on_right_press(crate::modules::aec::ui::plan_popup::styles_open_message())
-        .into();
+        // Module pills (e.g. AEC project and plan kind), described as data.
+        let hook_elements: Vec<Element<'_, Message>> = hook_pills
+            .into_iter()
+            .map(|pill| hook_pill::view(pill, tooltip_hidden))
+            .collect();
         // Build the right-side pills, honouring the user's per-pill visibility.
         // They live in a flex-wrap flow (WrapFlow) so they spill onto extra rows
         // when the width can't hold them all on one line.
@@ -624,18 +565,13 @@ impl StatusBar {
                 ),
             );
         }
-        // Project pill (active AEC project) only makes sense while a drawing
-        // is active, same as the other pills that read from the active tab.
-        if !is_start {
-            pills.push(project_element);
-        }
         if vis(StatusPill::Scale) {
             pills.push(scale_element);
         }
-        // Plan-type pill (AEC DisplayConfig) only makes sense while a drawing
-        // is active, same as the other pills that read from the active tab.
+        // Module pills read from the active tab, so they only make sense
+        // while a drawing is active.
         if !is_start {
-            pills.push(plan_element);
+            pills.extend(hook_elements);
         }
         if vis(StatusPill::AnnoVisibility) {
             pills.push(tip(

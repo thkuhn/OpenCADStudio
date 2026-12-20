@@ -915,8 +915,6 @@ impl OpenCADStudio {
         };
 
         let i = self.active_tab;
-        let (active_plan_name, plan_names, representation_override, representation_mode) =
-            self.aec_status_bar_display_state(i);
         let tab = &self.tabs[i];
         // Dynamic input is built before the status bar and properties panel,
         // so seed its shared formatter here rather than relying on either of
@@ -3806,18 +3804,7 @@ bg={bg_ms:.1}ms n={view_count}"
                         selection_types,
                         selection_filter: &tab.scene.selection_filter,
                         tooltip_hidden: self.status_menu_tooltip_hidden,
-                        active_project_name: self.aec.aec_project_explorer_file.as_ref().map(|_| {
-                            self.aec
-                                .aec_project_explorer_path
-                                .as_ref()
-                                .and_then(|p| p.file_stem())
-                                .map(|s| s.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| t!("Unsaved Project").into_owned())
-                        }),
-                        active_plan_name,
-                        plan_names,
-                        representation_override,
-                        representation_mode,
+                        hook_pills: ocs_base::hooks::status_pills(self, i),
                     };
                     self.status_bar.view(
                         &self.snapper,

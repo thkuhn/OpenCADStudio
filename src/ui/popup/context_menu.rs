@@ -105,8 +105,9 @@ pub enum MenuAction {
     DrawOrderPickRef(bool),
     ConstraintDelete(ConstraintId),
     Grip(GripMenuCmd),
-    /// AEC-only row (wall junction / justification). Thin hook.
-    Aec(crate::modules::aec::ui::context_menu::AecMenuAction),
+    /// Row supplied by a module hook; the id goes to
+    /// `ocs_base::hooks::resolve_menu_action`.
+    Hook(String),
     /// Expand / collapse an accordion submenu (never "picked" as a command).
     ToggleSubmenu(SubmenuId),
     /// Edit this menu in place: hide rows, add commands.
@@ -432,7 +433,7 @@ pub enum MenuContext {
         undo_label: Option<String>,
         redo_label: Option<String>,
         props_open: bool,
-        aec: crate::modules::aec::ui::context_menu::AecMenuSnapshot,
+        hook: ocs_base::hooks::MenuHookRows,
         /// The drawing's saved selection filters, by name.
         saved_filters: Vec<String>,
     },
@@ -440,13 +441,46 @@ pub enum MenuContext {
     Grip(GripMenuContext),
 }
 
+fn hook_item(item: &ocs_base::hooks::MenuHookItem) -> MenuItem {
+    use ocs_base::hooks::MenuHookAction;
+    let action = match &item.action {
+        MenuHookAction::Hook(id) => MenuAction::Hook(id.clone()),
+        MenuHookAction::Command(name) => MenuAction::Command(name.clone()),
+    };
+    MenuItem::new(item.label.clone(), action)
+}
+
+/// Rows supplied by a module hook, as menu rows.
+fn hook_rows(
+    rows: &[ocs_base::hooks::MenuHookRow],
+    open_submenu: Option<SubmenuId>,
+) -> Vec<MenuRow> {
+    use ocs_base::hooks::MenuHookRow;
+    rows.iter()
+        .map(|row| match row {
+            MenuHookRow::Item(item) => MenuRow::Item(hook_item(item)),
+            MenuHookRow::Separator => MenuRow::Separator,
+            MenuHookRow::Submenu { id, label, items } => {
+                let id = SubmenuId::Hook(ocs_base::hooks::submenu_key(id));
+                MenuRow::Submenu {
+                    id,
+                    label: label.clone(),
+                    icon: None,
+                    items: items.iter().map(hook_item).collect(),
+                    open: open_submenu == Some(id),
+                }
+            }
+        })
+        .collect()
+}
+
 /// Build the menu rows for `ctx`, with `open_submenu` expanded.
 pub fn build_context_menu(ctx: &MenuContext, open_submenu: Option<SubmenuId>) -> ContextMenu {
-    use crate::modules::aec::ui::context_menu as aec_menu;
     let rows = match ctx {
-        MenuContext::Idle { aec, .. } if aec_menu::exclusive_rows(aec, open_submenu).is_some() => {
-            aec_menu::exclusive_rows(aec, open_submenu).expect("exclusive")
-        }
+        MenuContext::Idle { hook, .. } if hook.exclusive.is_some() => hook_rows(
+            hook.exclusive.as_deref().unwrap_or_default(),
+            open_submenu,
+        ),
         MenuContext::Command {
             options,
             has_point_step,
@@ -464,7 +498,7 @@ pub fn build_context_menu(ctx: &MenuContext, open_submenu: Option<SubmenuId>) ->
             undo_label,
             redo_label,
             props_open,
-            aec,
+            hook,
             saved_filters,
         } => {
             let mut rows = idle_rows(
@@ -482,7 +516,15 @@ pub fn build_context_menu(ctx: &MenuContext, open_submenu: Option<SubmenuId>) ->
                 saved_filters,
                 open_submenu,
             );
-            aec_menu::extend_idle_rows(&mut rows, aec, open_submenu);
+            if !hook.before_isolate.is_empty() {
+                let insert_at = rows
+                    .iter()
+                    .position(|r| matches!(r, MenuRow::Submenu { id: SubmenuId::Isolate, .. }))
+                    .unwrap_or(rows.len());
+                let block = hook_rows(&hook.before_isolate, open_submenu);
+                rows.splice(insert_at..insert_at, block);
+            }
+            rows.extend(hook_rows(&hook.trailing, open_submenu));
             rows
         }
         MenuContext::Grip(grip) => grip_rows(grip),
@@ -1176,7 +1218,7 @@ mod tests {
             undo_label: Some("LINE".into()),
             redo_label: None,
             props_open: false,
-            aec: crate::modules::aec::ui::context_menu::AecMenuSnapshot::default(),
+            hook: ocs_base::hooks::MenuHookRows::default(),
             saved_filters: Vec::new(),
         }
     }
@@ -1502,7 +1544,7 @@ mod customization_tests {
             undo_label: None,
             redo_label: None,
             props_open: false,
-            aec: crate::modules::aec::ui::context_menu::AecMenuSnapshot::default(),
+            hook: ocs_base::hooks::MenuHookRows::default(),
             saved_filters: Vec::new(),
         }
     }

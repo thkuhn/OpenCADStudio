@@ -27,9 +27,148 @@ pub fn expand_selection(scene: &dyn Any, handles: &[u64]) -> Vec<u64> {
     current
 }
 
+/// How one row of a status-bar pill menu is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusRowKind {
+    /// Bold section title, not clickable.
+    Heading,
+    /// Plain text, not clickable.
+    Info,
+    /// Clickable row with a check mark.
+    Choice { checked: bool },
+    /// Clickable, emphasised row.
+    Primary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusRow {
+    pub kind: StatusRowKind,
+    pub label: String,
+    /// Id passed to [`resolve_status_action`] when the row is clicked.
+    pub action: Option<String>,
+}
+
+/// One pill a module adds to the status bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusPill {
+    pub label: String,
+    pub tooltip: String,
+    pub menu_width: f32,
+    pub rows: Vec<StatusRow>,
+    /// Action id run on a right click, if any.
+    pub right_click: Option<String>,
+}
+
+/// Adds pills to the status bar. `host` is the core's application object and
+/// `tab` the active tab index; implementors downcast `host`.
+pub struct StatusPillsHook {
+    pub pills: fn(host: &dyn Any, tab: usize) -> Vec<StatusPill>,
+}
+
+inventory::collect!(StatusPillsHook);
+
+/// Turns a status action id into the core's message. The box holds the
+/// core's own message type; `None` means the id is not this hook's.
+pub struct StatusActionHook {
+    pub resolve: fn(id: &str) -> Option<Box<dyn Any>>,
+}
+
+inventory::collect!(StatusActionHook);
+
+/// Pills of every registered [`StatusPillsHook`], in registration order.
+pub fn status_pills(host: &dyn Any, tab: usize) -> Vec<StatusPill> {
+    inventory::iter::<StatusPillsHook>
+        .into_iter()
+        .flat_map(|hook| (hook.pills)(host, tab))
+        .collect()
+}
+
+/// The first registered hook's answer for `id`.
+pub fn resolve_status_action(id: &str) -> Option<Box<dyn Any>> {
+    inventory::iter::<StatusActionHook>
+        .into_iter()
+        .find_map(|hook| (hook.resolve)(id))
+}
+
+/// What a hook menu row does when picked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuHookAction {
+    /// Id passed to [`resolve_menu_action`].
+    Hook(String),
+    /// Name of a registered command to start.
+    Command(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuHookItem {
+    pub label: String,
+    pub action: MenuHookAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuHookRow {
+    Item(MenuHookItem),
+    Separator,
+    /// Accordion submenu; `id` is any stable string, see [`submenu_key`].
+    Submenu {
+        id: String,
+        label: String,
+        items: Vec<MenuHookItem>,
+    },
+}
+
+/// Rows a module adds to the viewport context menu.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MenuHookRows {
+    /// Replaces the whole menu when set.
+    pub exclusive: Option<Vec<MenuHookRow>>,
+    /// Inserted before the "Isolate" submenu of the idle menu.
+    pub before_isolate: Vec<MenuHookRow>,
+    /// Appended to the end of the idle menu.
+    pub trailing: Vec<MenuHookRow>,
+}
+
+/// Stable numeric key of a submenu id (FNV-1a).
+pub fn submenu_key(id: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in id.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+/// Turns a menu action id into the core's message (boxed); `None` = not
+/// this hook's id.
+pub struct MenuActionHook {
+    pub resolve: fn(id: &str) -> Option<Box<dyn Any>>,
+}
+
+inventory::collect!(MenuActionHook);
+
+pub fn resolve_menu_action(id: &str) -> Option<Box<dyn Any>> {
+    inventory::iter::<MenuActionHook>
+        .into_iter()
+        .find_map(|hook| (hook.resolve)(id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_hooks_are_inert_without_registration() {
+        assert!(resolve_menu_action("x").is_none());
+        assert_eq!(MenuHookRows::default().exclusive, None);
+        assert_ne!(submenu_key("a"), submenu_key("b"));
+    }
+
+    #[test]
+    fn without_hooks_status_bar_is_unchanged() {
+        let host = 0u8;
+        assert!(status_pills(&host, 0).is_empty());
+        assert!(resolve_status_action("x").is_none());
+    }
 
     #[test]
     fn without_hooks_selection_is_unchanged() {

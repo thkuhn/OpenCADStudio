@@ -53,20 +53,18 @@ impl OpenCADStudio {
     /// the view (to render) and by the keyboard handler (to resolve picks), so
     /// both always see the same rows.
     pub(in crate::app) fn context_menu_context(&self) -> MenuContext {
-        use crate::modules::aec::ui::context_menu::AecMenuExclusive;
         let tab = &self.tabs[self.active_tab];
         let (junction, junction_menu_only) = {
             let sel = tab.scene.selection.borrow();
             (sel.junction_menu, sel.junction_menu_only)
         };
-        let aec = crate::modules::aec::ui::context_menu::menu_snapshot(
+        let hook = crate::modules::aec::ui::context_menu::menu_hook_rows(
             &self.aec,
             &tab.scene,
             junction,
             junction_menu_only,
         );
-        let exclusive = aec.exclusive;
-        if exclusive != AecMenuExclusive::None {
+        if hook.exclusive.is_some() {
             return MenuContext::Idle {
                 has_selection: false,
                 single_hatch: false,
@@ -80,7 +78,7 @@ impl OpenCADStudio {
                 redo_label: None,
                 props_open: self.show_properties,
                 saved_filters: Vec::new(),
-                aec,
+                hook,
             };
         }
         if let Some(grip) = tab.active_grip.as_ref() {
@@ -158,7 +156,7 @@ impl OpenCADStudio {
                 .last()
                 .map(|s| s.display_label().into_owned()),
             props_open: self.show_properties,
-            aec,
+            hook,
             saved_filters: self.saved_filter_names(self.active_tab),
         }
     }
@@ -403,7 +401,12 @@ impl OpenCADStudio {
             MenuAction::DrawOrderPickRef(above) => self.update(Message::DrawOrderPickRef(above)),
             MenuAction::ConstraintDelete(id) => self.update(Message::PropConstraintDelete(id)),
             MenuAction::Grip(cmd) => self.on_grip_context_pick(cmd),
-            MenuAction::Aec(action) => self.update(action.to_message()),
+            MenuAction::Hook(id) => match ocs_base::hooks::resolve_menu_action(&id)
+                .and_then(|b| b.downcast::<Message>().ok())
+            {
+                Some(msg) => self.update(*msg),
+                None => Task::none(),
+            },
             MenuAction::ToggleSubmenu(_) | MenuAction::Customize => Task::none(),
         };
         Task::batch(vec![focus, task])
@@ -2112,11 +2115,11 @@ mod tests {
             assert!(menu_open(&app));
             let _ = app.view(wid);
 
-            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::AecOpeningStyle));
+            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::Hook(ocs_base::hooks::submenu_key("aec.opening.style"))));
             let _ = app.view(wid);
             let _ = app.update(Message::ContextMenuNavigate(ContextMenuNav::Down));
             let _ = app.update(Message::ContextMenuNavigate(ContextMenuNav::Up));
-            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::AecOpeningSill));
+            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::Hook(ocs_base::hooks::submenu_key("aec.opening.sill"))));
             let _ = app.view(wid);
             let _ = app.close_context_menu();
             assert!(!menu_open(&app));
@@ -2127,9 +2130,9 @@ mod tests {
             app.tabs[0].scene.selection.borrow_mut().open_context_menu(iced::Point::new(100.0, 100.0));
             assert!(menu_open(&app));
             let _ = app.view(wid);
-            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::AecSlabStyle));
+            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::Hook(ocs_base::hooks::submenu_key("aec.slab.style"))));
             let _ = app.view(wid);
-            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::AecSlabPlane));
+            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::Hook(ocs_base::hooks::submenu_key("aec.slab.plane"))));
             let _ = app.view(wid);
             let _ = app.close_context_menu();
 
@@ -2139,7 +2142,7 @@ mod tests {
             app.tabs[0].scene.selection.borrow_mut().open_context_menu(iced::Point::new(100.0, 100.0));
             assert!(menu_open(&app));
             let _ = app.view(wid);
-            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::AecOpeningStyle));
+            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::Hook(ocs_base::hooks::submenu_key("aec.opening.style"))));
             let _ = app.view(wid);
             let _ = app.close_context_menu();
 
@@ -2148,9 +2151,9 @@ mod tests {
             app.tabs[0].scene.selection.borrow_mut().open_context_menu(iced::Point::new(100.0, 100.0));
             assert!(menu_open(&app));
             let _ = app.view(wid);
-            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::AecWallStyle));
+            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::Hook(ocs_base::hooks::submenu_key("aec.wall.style"))));
             let _ = app.view(wid);
-            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::AecWallPlane));
+            let _ = app.update(Message::ContextMenuSubmenuToggle(SubmenuId::Hook(ocs_base::hooks::submenu_key("aec.wall.plane"))));
             let _ = app.view(wid);
             let _ = app.close_context_menu();
 
@@ -2162,9 +2165,9 @@ mod tests {
             assert!(menu_open(&app));
             let ctx = app.context_menu_context();
             match ctx {
-                crate::ui::popup::context_menu::MenuContext::Idle { aec, .. } => {
-                    assert_eq!(aec.exclusive, crate::modules::aec::ui::context_menu::AecMenuExclusive::None);
-                    assert!(aec.only_walls);
+                crate::ui::popup::context_menu::MenuContext::Idle { hook, .. } => {
+                    assert!(hook.exclusive.is_none());
+                    assert!(!hook.before_isolate.is_empty());
                 }
                 _ => panic!("Expected MenuContext::Idle"),
             }

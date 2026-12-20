@@ -263,15 +263,9 @@ pub enum SubmenuId {
     DrawOrder,
     Isolate,
     SnapOverrides,
-    WallJustification,
-    WallJunction,
-    AecOpeningStyle,
-    AecOpeningSill,
-    AecWallStyle,
-    AecWallPlane,
-    AecSlabStyle,
-    AecSlabPlane,
     SavedFilters,
+    /// Submenu supplied by a module hook (`ocs_base::hooks::submenu_key`).
+    Hook(u32),
     /// A submenu of a menu-bar menu opened from the keyboard.
     MenuBar(u16),
 }

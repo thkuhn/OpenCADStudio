@@ -97,3 +97,20 @@ Alternative zu `ocs_base`: ein neues kleines Crate `ocs_hooks`. Vorteil: keine �
 - `src/scene/{selection,modify,mod}.rs` rufen nur noch `Scene::expand_selection_via_hooks`, kein `modules::aec` mehr (4 Stellen).
 - Offen: Der Aufruf in `src/app/commands/draw.rs` (Root) bleibt direkt. Die Methode liegt im Root-Crate; beim Merge nach `ocs_render` muss `expand_selection_via_hooks` mit der Scene umziehen.
 - Geprüft: `cargo test --lib modules::aec` (1329 Tests), `cargo test -p ocs_base hooks`. Nicht in der App geprüft.
+
+## Hook Statusleiste (im Katalog H4) — umgesetzt
+
+- Register: `crates/ocs_base/src/hooks.rs` (`StatusPillsHook`, `StatusActionHook`, `status_pills`, `resolve_status_action`). Pills und Menüzeilen sind reine Daten (`StatusPill`, `StatusRow`), Klicks tragen Id-Strings.
+- AEC: `src/modules/aec/ui/plan_popup.rs` beschreibt Projekt- und Planart-Pill und setzt Aktions-Ids in `Message` um (`inventory::submit!`).
+- Core: `src/ui/statusbar/hook_pill.rs` zeichnet beliebige Pills; `statusbar/mod.rs` und `app/view/mod.rs` enthalten kein `modules::aec` mehr (8 Stellen entfallen). `StatusMenuData` trägt nur noch `hook_pills`.
+- Geändert: Die Pills stehen jetzt beide hinter dem Maßstab-Pill (vorher Projekt davor, Planart danach).
+- Offen: Die Aktions-Id wird im Root-Crate zu `Message` umgewandelt (`Box<dyn Any>`); beim Merge nach `ocs_ui` braucht die Crate eine eigene neutrale Nachricht. Nicht in der App geprüft.
+- Geprüft: `cargo test --lib modules::aec` (1331 Tests), `cargo test -p ocs_base hooks`.
+
+## Hook Kontextmenü (im Katalog H2) — umgesetzt
+
+- Register: `crates/ocs_base/src/hooks.rs` (`MenuHookRows`, `MenuHookRow`, `MenuHookItem`, `MenuHookAction`, `MenuActionHook`, `resolve_menu_action`, `submenu_key`). Zeilen sind reine Daten, Aktionen tragen Id-Strings oder Befehlsnamen.
+- AEC: `src/modules/aec/ui/context_menu.rs` liefert `menu_hook_rows`, `AecMenuAction::to_id`/`from_id` und registriert den Resolver per `inventory::submit!`.
+- Core: `SubmenuId::Hook(u32)` und `MenuAction::Hook(String)` ersetzen alle AEC-Varianten; `ui/popup/context_menu.rs` und `app/update/context_menu.rs` enthalten kein `modules::aec` im Menüpfad mehr (`MenuContext::Idle` trägt `hook`).
+- Offen: Die Id wird im Root-Crate zu `Message` umgewandelt (`Box<dyn Any>`); in `ocs_ui` braucht es eine neutrale Nachricht. Nicht in der App geprüft.
+- Geprüft: `cargo test --lib` (8821 Tests), `cargo test -p ocs_base hooks`.

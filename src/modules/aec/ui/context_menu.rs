@@ -6,9 +6,7 @@ use acadrust::Handle;
 
 use crate::modules::aec::engine::join::JoinOverrideStyle;
 use crate::t;
-use crate::ui::popup::context_menu::{
-    MenuAction, MenuItem, MenuRow, SubmenuId,
-};
+use ocs_base::hooks::{MenuHookAction, MenuHookItem, MenuHookRow, MenuHookRows};
 
 /// Snapshot of AEC-only inputs for the idle (or exclusive) context menu.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -102,11 +100,21 @@ impl AecMenuAction {
     }
 }
 
-fn item(label: String, action: AecMenuAction) -> MenuItem {
-    MenuItem::new(label, MenuAction::Aec(action))
+fn item(label: String, action: AecMenuAction) -> MenuHookItem {
+    MenuHookItem {
+        label,
+        action: MenuHookAction::Hook(action.to_id()),
+    }
 }
 
-fn join_style_items(layer_pair: bool) -> Vec<MenuItem> {
+fn command_item(label: String, command: &str) -> MenuHookRow {
+    MenuHookRow::Item(MenuHookItem {
+        label,
+        action: MenuHookAction::Command(command.into()),
+    })
+}
+
+fn join_style_items(layer_pair: bool) -> Vec<MenuHookItem> {
     let map = |style: JoinOverrideStyle| {
         if layer_pair {
             AecMenuAction::LayerPairStyle(style)
@@ -129,57 +137,57 @@ fn join_style_items(layer_pair: bool) -> Vec<MenuItem> {
 }
 
 /// Full-menu replacement (junction-only dropdown / layer-pair style pick).
-pub fn exclusive_rows(snap: &AecMenuSnapshot, open_submenu: Option<SubmenuId>) -> Option<Vec<MenuRow>> {
+pub fn exclusive_rows(snap: &AecMenuSnapshot) -> Option<Vec<MenuHookRow>> {
     match snap.exclusive {
         AecMenuExclusive::None => None,
         AecMenuExclusive::LayerPairStyle => {
-            let mut rows: Vec<MenuRow> = join_style_items(true)
+            let mut rows: Vec<MenuHookRow> = join_style_items(true)
                 .into_iter()
-                .map(MenuRow::Item)
+                .map(MenuHookRow::Item)
                 .collect();
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 t!("Abbrechen").into_owned(),
                 AecMenuAction::LayerPairCancel,
             )));
             Some(rows)
         }
         AecMenuExclusive::JunctionOnly => {
-            let mut rows: Vec<MenuRow> = join_style_items(false)
+            let mut rows: Vec<MenuHookRow> = join_style_items(false)
                 .into_iter()
-                .map(MenuRow::Item)
+                .map(MenuHookRow::Item)
                 .collect();
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 t!("Automatisch (zurücksetzen)").into_owned(),
                 AecMenuAction::JunctionReset,
             )));
             if let Some((axis_handle, end_index)) = snap.junction {
-                rows.extend(junction_detail_items(axis_handle, end_index).into_iter().map(MenuRow::Item));
+                rows.extend(junction_detail_items(axis_handle, end_index).into_iter().map(MenuHookRow::Item));
             }
             Some(rows)
         }
         AecMenuExclusive::OpeningGrip(derived_handle, grip_id) => {
             let mut rows = Vec::new();
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 crate::tr!("aec", "menu-opening-move"),
                 AecMenuAction::OpeningMove(derived_handle, grip_id),
             )));
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 crate::tr!("aec", "menu-opening-resize"),
                 AecMenuAction::OpeningResize(derived_handle, grip_id),
             )));
-            rows.push(MenuRow::Separator);
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Separator);
+            rows.push(MenuHookRow::Item(item(
                 crate::tr!("aec", "menu-opening-flip-hinge"),
                 AecMenuAction::OpeningFlipHinge(derived_handle),
             )));
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 crate::tr!("aec", "menu-opening-flip-swing"),
                 AecMenuAction::OpeningFlipSwing(derived_handle),
             )));
-            rows.push(MenuRow::Separator);
+            rows.push(MenuHookRow::Separator);
 
             let style_lib = crate::modules::aec::engine::project::resolve_style_library(None);
-            let style_items: Vec<MenuItem> = style_lib
+            let style_items: Vec<MenuHookItem> = style_lib
                 .opening_styles
                 .iter()
                 .map(|st| {
@@ -190,17 +198,15 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot, open_submenu: Option<SubmenuId>) -
                 })
                 .collect();
             if !style_items.is_empty() {
-                rows.push(MenuRow::Submenu {
-                    id: SubmenuId::AecOpeningStyle,
+                rows.push(MenuHookRow::Submenu {
+                    id: "aec.opening.style".into(),
                     label: crate::tr!("aec", "menu-change-style"),
-                    icon: None,
                     items: style_items,
-                    open: open_submenu == Some(SubmenuId::AecOpeningStyle),
                 });
             }
 
             let sills = [0.0, 0.75, 0.80, 0.90, 1.00, 1.10];
-            let sill_items: Vec<MenuItem> = sills
+            let sill_items: Vec<MenuHookItem> = sills
                 .iter()
                 .map(|&s| {
                     item(
@@ -209,30 +215,28 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot, open_submenu: Option<SubmenuId>) -
                     )
                 })
                 .collect();
-            rows.push(MenuRow::Submenu {
-                id: SubmenuId::AecOpeningSill,
+            rows.push(MenuHookRow::Submenu {
+                id: "aec.opening.sill".into(),
                 label: crate::tr!("aec", "menu-opening-sill"),
-                icon: None,
                 items: sill_items,
-                open: open_submenu == Some(SubmenuId::AecOpeningSill),
             });
 
             Some(rows)
         }
         AecMenuExclusive::WallBaseGrip(derived_handle) => {
             let mut rows = Vec::new();
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 crate::tr!("aec", "menu-wall-base-offset"),
                 AecMenuAction::WallBaseOffsetPrompt(derived_handle),
             )));
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 crate::tr!("aec", "menu-wall-top-move"),
                 AecMenuAction::WallTopMove(derived_handle),
             )));
-            rows.push(MenuRow::Separator);
+            rows.push(MenuHookRow::Separator);
 
             let levels = [-2.80, 0.00, 2.80, 5.60];
-            let level_items: Vec<MenuItem> = levels
+            let level_items: Vec<MenuHookItem> = levels
                 .iter()
                 .map(|&z| {
                     item(
@@ -241,16 +245,14 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot, open_submenu: Option<SubmenuId>) -
                     )
                 })
                 .collect();
-            rows.push(MenuRow::Submenu {
-                id: SubmenuId::AecWallPlane,
+            rows.push(MenuHookRow::Submenu {
+                id: "aec.wall.plane".into(),
                 label: crate::tr!("aec", "menu-assign-plane"),
-                icon: None,
                 items: level_items,
-                open: open_submenu == Some(SubmenuId::AecWallPlane),
             });
 
             let style_lib = crate::modules::aec::engine::project::resolve_style_library(None);
-            let style_items: Vec<MenuItem> = style_lib
+            let style_items: Vec<MenuHookItem> = style_lib
                 .wall_styles
                 .iter()
                 .map(|st| {
@@ -261,12 +263,10 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot, open_submenu: Option<SubmenuId>) -
                 })
                 .collect();
             if !style_items.is_empty() {
-                rows.push(MenuRow::Submenu {
-                    id: SubmenuId::AecWallStyle,
+                rows.push(MenuHookRow::Submenu {
+                    id: "aec.wall.style".into(),
                     label: crate::tr!("aec", "menu-wall-style"),
-                    icon: None,
                     items: style_items,
-                    open: open_submenu == Some(SubmenuId::AecWallStyle),
                 });
             }
 
@@ -274,18 +274,18 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot, open_submenu: Option<SubmenuId>) -
         }
         AecMenuExclusive::SlabBottomGrip(derived_handle) => {
             let mut rows = Vec::new();
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 crate::tr!("aec", "menu-slab-thickness"),
                 AecMenuAction::SlabThicknessPrompt(derived_handle),
             )));
-            rows.push(MenuRow::Item(item(
+            rows.push(MenuHookRow::Item(item(
                 crate::tr!("aec", "menu-slab-top-move"),
                 AecMenuAction::SlabTopMove(derived_handle),
             )));
-            rows.push(MenuRow::Separator);
+            rows.push(MenuHookRow::Separator);
 
             let levels = [0.00, 2.80, 5.60];
-            let level_items: Vec<MenuItem> = levels
+            let level_items: Vec<MenuHookItem> = levels
                 .iter()
                 .map(|&z| {
                     item(
@@ -294,16 +294,14 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot, open_submenu: Option<SubmenuId>) -
                     )
                 })
                 .collect();
-            rows.push(MenuRow::Submenu {
-                id: SubmenuId::AecSlabPlane,
+            rows.push(MenuHookRow::Submenu {
+                id: "aec.slab.plane".into(),
                 label: crate::tr!("aec", "menu-assign-plane"),
-                icon: None,
                 items: level_items,
-                open: open_submenu == Some(SubmenuId::AecSlabPlane),
             });
 
             let style_lib = crate::modules::aec::engine::project::resolve_style_library(None);
-            let style_items: Vec<MenuItem> = style_lib
+            let style_items: Vec<MenuHookItem> = style_lib
                 .slab_styles
                 .iter()
                 .map(|st| {
@@ -314,12 +312,10 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot, open_submenu: Option<SubmenuId>) -
                 })
                 .collect();
             if !style_items.is_empty() {
-                rows.push(MenuRow::Submenu {
-                    id: SubmenuId::AecSlabStyle,
+                rows.push(MenuHookRow::Submenu {
+                    id: "aec.slab.style".into(),
                     label: crate::tr!("aec", "menu-slab-style"),
-                    icon: None,
                     items: style_items,
-                    open: open_submenu == Some(SubmenuId::AecSlabStyle),
                 });
             }
 
@@ -476,7 +472,7 @@ pub fn hover_grip_exclusive(
     grip_dropdown_exclusive(scene, handle, grip_id)
 }
 
-fn junction_detail_items(axis_handle: Handle, end_index: usize) -> Vec<MenuItem> {
+fn junction_detail_items(axis_handle: Handle, end_index: usize) -> Vec<MenuHookItem> {
     vec![
         item(
             t!("Schichtverbindung in Zeichnung...").into_owned(),
@@ -494,78 +490,38 @@ fn junction_detail_items(axis_handle: Handle, end_index: usize) -> Vec<MenuItem>
 }
 
 /// Extra idle-menu rows: wall tools after Draw Order, junction submenu at end.
-pub fn extend_idle_rows(
-    rows: &mut Vec<MenuRow>,
-    snap: &AecMenuSnapshot,
-    open_submenu: Option<SubmenuId>,
-) {
+pub fn idle_hook_rows(snap: &AecMenuSnapshot) -> (Vec<MenuHookRow>, Vec<MenuHookRow>) {
+    let mut before_isolate = Vec::new();
+    let mut trailing = Vec::new();
     if snap.only_walls {
-        let just_items = vec![
+        let just = |label: String, value: &str| {
             item(
-                t!("Interior").into_owned(),
+                label,
                 AecMenuAction::PropGeomChoice {
                     field: "wall_justification",
-                    value: "Interior".into(),
+                    value: value.into(),
                 },
-            ),
-            item(
-                t!("Center").into_owned(),
-                AecMenuAction::PropGeomChoice {
-                    field: "wall_justification",
-                    value: "Center".into(),
-                },
-            ),
-            item(
-                t!("Exterior").into_owned(),
-                AecMenuAction::PropGeomChoice {
-                    field: "wall_justification",
-                    value: "Exterior".into(),
-                },
-            ),
-        ];
-        let wall_block = vec![
-            MenuRow::Item(MenuItem::new(
-                t!("Join Walls").into_owned(),
-                MenuAction::Command("AEC_WALLJOIN".into()),
-            )),
-            MenuRow::Item(MenuItem::new(
-                t!("Extend Wall").into_owned(),
-                MenuAction::Command("AEC_WALLEXTEND".into()),
-            )),
-            MenuRow::Item(MenuItem::new(
-                t!("Reverse Direction").into_owned(),
-                MenuAction::Command("AEC_WALLREVERSE".into()),
-            )),
-            MenuRow::Item(MenuItem::new(
-                t!("Add Window").into_owned(),
-                MenuAction::Command("AEC_WINDOW".into()),
-            )),
-            MenuRow::Item(MenuItem::new(
-                t!("Add Door").into_owned(),
-                MenuAction::Command("AEC_DOOR".into()),
-            )),
-            MenuRow::Item(MenuItem::new(
-                t!("Add Opening").into_owned(),
-                MenuAction::Command("AEC_OPENING".into()),
-            )),
-            MenuRow::Submenu {
-                id: SubmenuId::WallJustification,
+            )
+        };
+        before_isolate = vec![
+            command_item(t!("Join Walls").into_owned(), "AEC_WALLJOIN"),
+            command_item(t!("Extend Wall").into_owned(), "AEC_WALLEXTEND"),
+            command_item(t!("Reverse Direction").into_owned(), "AEC_WALLREVERSE"),
+            command_item(t!("Add Window").into_owned(), "AEC_WINDOW"),
+            command_item(t!("Add Door").into_owned(), "AEC_DOOR"),
+            command_item(t!("Add Opening").into_owned(), "AEC_OPENING"),
+            MenuHookRow::Submenu {
+                id: "aec.wall.justification".into(),
                 label: t!("Change Justification").into_owned(),
-                icon: None,
-                items: just_items,
-                open: open_submenu == Some(SubmenuId::WallJustification),
+                items: vec![
+                    just(t!("Interior").into_owned(), "Interior"),
+                    just(t!("Center").into_owned(), "Center"),
+                    just(t!("Exterior").into_owned(), "Exterior"),
+                ],
             },
-            MenuRow::Separator,
+            MenuHookRow::Separator,
         ];
-        // Insert after the Draw Order submenu + separator that follows a
-        // selection block (same place the old overlay put wall tools).
-        let insert_at = rows
-            .iter()
-            .position(|r| matches!(r, MenuRow::Submenu { id: SubmenuId::Isolate, .. }))
-            .unwrap_or(rows.len());
-        rows.splice(insert_at..insert_at, wall_block);
     }
-
     if snap.junction.is_some() && snap.exclusive == AecMenuExclusive::None {
         let mut items = join_style_items(false);
         items.push(item(
@@ -575,20 +531,193 @@ pub fn extend_idle_rows(
         if let Some((h, i)) = snap.junction {
             items.extend(junction_detail_items(h, i));
         }
-        rows.push(MenuRow::Separator);
-        rows.push(MenuRow::Submenu {
-            id: SubmenuId::WallJunction,
+        trailing.push(MenuHookRow::Separator);
+        trailing.push(MenuHookRow::Submenu {
+            id: "aec.wall.junction".into(),
             label: t!("Wandverbindung").into_owned(),
-            icon: None,
             items,
-            open: open_submenu == Some(SubmenuId::WallJunction),
         });
     }
+    (before_isolate, trailing)
 }
+
+/// Neutral menu rows for the core's context menu.
+pub fn menu_hook_rows(
+    state: &crate::modules::aec::state::AecState,
+    scene: &crate::scene::Scene,
+    junction: Option<(Handle, usize)>,
+    junction_menu_only: bool,
+) -> MenuHookRows {
+    let snap = menu_snapshot(state, scene, junction, junction_menu_only);
+    let (before_isolate, trailing) = idle_hook_rows(&snap);
+    MenuHookRows {
+        exclusive: exclusive_rows(&snap),
+        before_isolate,
+        trailing,
+    }
+}
+
+fn style_id(style: JoinOverrideStyle) -> &'static str {
+    match style {
+        JoinOverrideStyle::Miter => "miter",
+        JoinOverrideStyle::Butt => "butt",
+        JoinOverrideStyle::OuterFace => "outer",
+        JoinOverrideStyle::NearFace => "near",
+        JoinOverrideStyle::FarFace => "far",
+        JoinOverrideStyle::NoExtend => "noextend",
+    }
+}
+
+fn style_from_id(id: &str) -> Option<JoinOverrideStyle> {
+    Some(match id {
+        "miter" => JoinOverrideStyle::Miter,
+        "butt" => JoinOverrideStyle::Butt,
+        "outer" => JoinOverrideStyle::OuterFace,
+        "near" => JoinOverrideStyle::NearFace,
+        "far" => JoinOverrideStyle::FarFace,
+        "noextend" => JoinOverrideStyle::NoExtend,
+        _ => return None,
+    })
+}
+
+impl AecMenuAction {
+    /// Text id carried through the core menu (`aec.<name>:<args>`).
+    pub fn to_id(&self) -> String {
+        let h = |h: &Handle| h.value();
+        match self {
+            Self::JunctionStyle(s) => format!("aec.junction.style:{}", style_id(*s)),
+            Self::JunctionReset => "aec.junction.reset".into(),
+            Self::LayerPairStyle(s) => format!("aec.pair.style:{}", style_id(*s)),
+            Self::LayerPairCancel => "aec.pair.cancel".into(),
+            Self::LayerPairPickStart(a, i) => format!("aec.pair.pick:{}:{i}", h(a)),
+            Self::LayerGapPickStart(a, i) => format!("aec.pair.gap:{}:{i}", h(a)),
+            Self::JunctionEditorOpen(a, i) => format!("aec.junction.editor:{}:{i}", h(a)),
+            Self::PropGeomChoice { field, value } => format!("aec.prop:{field}:{value}"),
+            Self::OpeningMove(a, g) => format!("aec.opening.move:{}:{g}", h(a)),
+            Self::OpeningResize(a, g) => format!("aec.opening.resize:{}:{g}", h(a)),
+            Self::OpeningFlipHinge(a) => format!("aec.opening.hinge:{}", h(a)),
+            Self::OpeningFlipSwing(a) => format!("aec.opening.swing:{}", h(a)),
+            Self::OpeningSetStyle(a, s) => format!("aec.opening.setstyle:{}:{s}", h(a)),
+            Self::OpeningSetSill(a, v) => format!("aec.opening.setsill:{}:{v}", h(a)),
+            Self::WallBaseOffsetPrompt(a) => format!("aec.wall.baseoffset:{}", h(a)),
+            Self::WallTopMove(a) => format!("aec.wall.topmove:{}", h(a)),
+            Self::WallSetElevation(a, v) => format!("aec.wall.setelev:{}:{v}", h(a)),
+            Self::WallSetStyle(a, s) => format!("aec.wall.setstyle:{}:{s}", h(a)),
+            Self::SlabThicknessPrompt(a) => format!("aec.slab.thickness:{}", h(a)),
+            Self::SlabTopMove(a) => format!("aec.slab.topmove:{}", h(a)),
+            Self::SlabSetElevation(a, v) => format!("aec.slab.setelev:{}:{v}", h(a)),
+            Self::SlabSetStyle(a, s) => format!("aec.slab.setstyle:{}:{s}", h(a)),
+        }
+    }
+
+    /// Inverse of [`Self::to_id`]; `None` for ids that are not AEC's.
+    pub fn from_id(id: &str) -> Option<Self> {
+        let (name, args) = id.split_once(':').unwrap_or((id, ""));
+        let handle = |s: &str| s.parse::<u64>().ok().map(Handle::new);
+        // `<handle>:<rest>` where rest keeps any further colons.
+        let hr = || {
+            let (a, r) = args.split_once(':')?;
+            Some((handle(a)?, r))
+        };
+        let hi = || {
+            let (a, r) = hr()?;
+            Some((a, r.parse::<usize>().ok()?))
+        };
+        let hf = || {
+            let (a, r) = hr()?;
+            Some((a, r.parse::<f64>().ok()?))
+        };
+        Some(match name {
+            "aec.junction.style" => Self::JunctionStyle(style_from_id(args)?),
+            "aec.junction.reset" => Self::JunctionReset,
+            "aec.pair.style" => Self::LayerPairStyle(style_from_id(args)?),
+            "aec.pair.cancel" => Self::LayerPairCancel,
+            "aec.pair.pick" => {
+                let (a, i) = hi()?;
+                Self::LayerPairPickStart(a, i)
+            }
+            "aec.pair.gap" => {
+                let (a, i) = hi()?;
+                Self::LayerGapPickStart(a, i)
+            }
+            "aec.junction.editor" => {
+                let (a, i) = hi()?;
+                Self::JunctionEditorOpen(a, i)
+            }
+            "aec.prop" => {
+                let (field, value) = args.split_once(':')?;
+                let field = match field {
+                    "wall_justification" => "wall_justification",
+                    _ => return None,
+                };
+                Self::PropGeomChoice {
+                    field,
+                    value: value.into(),
+                }
+            }
+            "aec.opening.move" => {
+                let (a, g) = hi()?;
+                Self::OpeningMove(a, g)
+            }
+            "aec.opening.resize" => {
+                let (a, g) = hi()?;
+                Self::OpeningResize(a, g)
+            }
+            "aec.opening.hinge" => Self::OpeningFlipHinge(handle(args)?),
+            "aec.opening.swing" => Self::OpeningFlipSwing(handle(args)?),
+            "aec.opening.setstyle" => {
+                let (a, r) = hr()?;
+                Self::OpeningSetStyle(a, r.into())
+            }
+            "aec.opening.setsill" => {
+                let (a, v) = hf()?;
+                Self::OpeningSetSill(a, v)
+            }
+            "aec.wall.baseoffset" => Self::WallBaseOffsetPrompt(handle(args)?),
+            "aec.wall.topmove" => Self::WallTopMove(handle(args)?),
+            "aec.wall.setelev" => {
+                let (a, v) = hf()?;
+                Self::WallSetElevation(a, v)
+            }
+            "aec.wall.setstyle" => {
+                let (a, r) = hr()?;
+                Self::WallSetStyle(a, r.into())
+            }
+            "aec.slab.thickness" => Self::SlabThicknessPrompt(handle(args)?),
+            "aec.slab.topmove" => Self::SlabTopMove(handle(args)?),
+            "aec.slab.setelev" => {
+                let (a, v) = hf()?;
+                Self::SlabSetElevation(a, v)
+            }
+            "aec.slab.setstyle" => {
+                let (a, r) = hr()?;
+                Self::SlabSetStyle(a, r.into())
+            }
+            _ => return None,
+        })
+    }
+}
+
+fn resolve_menu_action(id: &str) -> Option<Box<dyn std::any::Any>> {
+    let msg = AecMenuAction::from_id(id)?.to_message();
+    Some(Box::new(msg))
+}
+
+inventory::submit! {
+    ocs_base::hooks::MenuActionHook { resolve: resolve_menu_action }
+}
+
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn act(a: &MenuHookAction) -> Option<AecMenuAction> {
+        match a {
+            MenuHookAction::Hook(id) => AecMenuAction::from_id(id),
+            _ => None,
+        }
+    }
 
     #[test]
     fn exclusive_layer_pair_is_style_only() {
@@ -596,14 +725,14 @@ mod tests {
             exclusive: AecMenuExclusive::LayerPairStyle,
             ..AecMenuSnapshot::default()
         };
-        let rows = exclusive_rows(&snap, None).expect("rows");
+        let rows = exclusive_rows(&snap).expect("rows");
         assert!(rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::LayerPairCancel))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::LayerPairCancel))
         )));
         assert!(!rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::JunctionReset))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::JunctionReset))
         )));
     }
 
@@ -613,26 +742,26 @@ mod tests {
             exclusive: AecMenuExclusive::OpeningGrip(Handle::new(100), 50_000),
             ..AecMenuSnapshot::default()
         };
-        let rows = exclusive_rows(&snap, None).expect("rows");
+        let rows = exclusive_rows(&snap).expect("rows");
         assert!(rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::OpeningMove(..)))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::OpeningMove(..)))
         )));
         assert!(rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::OpeningResize(..)))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::OpeningResize(..)))
         )));
         assert!(rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::OpeningFlipHinge(..)))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::OpeningFlipHinge(..)))
         )));
         assert!(rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::OpeningFlipSwing(..)))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::OpeningFlipSwing(..)))
         )));
         assert!(rows.iter().any(|r| matches!(
             r,
-            MenuRow::Submenu { id: SubmenuId::AecOpeningSill, .. }
+            MenuHookRow::Submenu { id, .. } if id == "aec.opening.sill"
         )));
     }
 
@@ -642,101 +771,108 @@ mod tests {
             exclusive: AecMenuExclusive::WallBaseGrip(Handle::new(200)),
             ..AecMenuSnapshot::default()
         };
-        let wall_rows = exclusive_rows(&wall_snap, None).expect("wall rows");
+        let wall_rows = exclusive_rows(&wall_snap).expect("wall rows");
         assert!(wall_rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::WallBaseOffsetPrompt(..)))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::WallBaseOffsetPrompt(..)))
         )));
         assert!(wall_rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::WallTopMove(..)))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::WallTopMove(..)))
         )));
         assert!(wall_rows.iter().any(|r| matches!(
             r,
-            MenuRow::Submenu { id: SubmenuId::AecWallPlane, .. }
+            MenuHookRow::Submenu { id, .. } if id == "aec.wall.plane"
         )));
 
         let slab_snap = AecMenuSnapshot {
             exclusive: AecMenuExclusive::SlabBottomGrip(Handle::new(300)),
             ..AecMenuSnapshot::default()
         };
-        let slab_rows = exclusive_rows(&slab_snap, None).expect("slab rows");
+        let slab_rows = exclusive_rows(&slab_snap).expect("slab rows");
         assert!(slab_rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::SlabThicknessPrompt(..)))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::SlabThicknessPrompt(..)))
         )));
         assert!(slab_rows.iter().any(|r| matches!(
             r,
-            MenuRow::Item(i) if matches!(i.action, MenuAction::Aec(AecMenuAction::SlabTopMove(..)))
+            MenuHookRow::Item(i) if matches!(act(&i.action), Some(AecMenuAction::SlabTopMove(..)))
         )));
         assert!(slab_rows.iter().any(|r| matches!(
             r,
-            MenuRow::Submenu { id: SubmenuId::AecSlabPlane, .. }
+            MenuHookRow::Submenu { id, .. } if id == "aec.slab.plane"
         )));
     }
 
     #[test]
-    fn wall_tools_inserted_before_isolate() {
-        let mut rows = vec![
-            MenuRow::Submenu {
-                id: SubmenuId::DrawOrder,
-                label: "Draw Order".into(),
-                icon: None,
-                items: vec![],
-                open: false,
-            },
-            MenuRow::Separator,
-            MenuRow::Submenu {
-                id: SubmenuId::Isolate,
-                label: "Isolate".into(),
-                icon: None,
-                items: vec![],
-                open: false,
-            },
-        ];
-        extend_idle_rows(
-            &mut rows,
-            &AecMenuSnapshot {
-                only_walls: true,
-                ..AecMenuSnapshot::default()
-            },
-            None,
-        );
-        let cmds: Vec<_> = rows
+    fn wall_tools_are_offered_before_isolate() {
+        let (before, trailing) = idle_hook_rows(&AecMenuSnapshot {
+            only_walls: true,
+            ..AecMenuSnapshot::default()
+        });
+        assert!(trailing.is_empty());
+        let cmds: Vec<_> = before
             .iter()
             .filter_map(|r| match r {
-                MenuRow::Item(i) => match &i.action {
-                    MenuAction::Command(c) => Some(c.as_str()),
+                MenuHookRow::Item(i) => match &i.action {
+                    MenuHookAction::Command(c) => Some(c.as_str()),
                     _ => None,
                 },
                 _ => None,
             })
             .collect();
-        assert!(cmds.contains(&"AEC_WALLJOIN"));
-        assert!(cmds.contains(&"AEC_WALLEXTEND"));
-        assert!(cmds.contains(&"AEC_WALLREVERSE"));
-        assert!(cmds.contains(&"AEC_WINDOW"));
-        assert!(cmds.contains(&"AEC_DOOR"));
-        assert!(cmds.contains(&"AEC_OPENING"));
-        assert!(matches!(
-            rows.iter().find(|r| matches!(
-                r,
-                MenuRow::Submenu { id: SubmenuId::WallJustification, .. }
-            )),
-            Some(_)
-        ));
-        let isolate_idx = rows
-            .iter()
-            .position(|r| matches!(r, MenuRow::Submenu { id: SubmenuId::Isolate, .. }))
-            .unwrap();
-        let join_idx = rows
-            .iter()
-            .position(|r| matches!(
-                r,
-                MenuRow::Item(i) if i.action == MenuAction::Command("AEC_WALLJOIN".into())
-            ))
-            .unwrap();
-        assert!(join_idx < isolate_idx);
+        for c in [
+            "AEC_WALLJOIN",
+            "AEC_WALLEXTEND",
+            "AEC_WALLREVERSE",
+            "AEC_WINDOW",
+            "AEC_DOOR",
+            "AEC_OPENING",
+        ] {
+            assert!(cmds.contains(&c), "{c}");
+        }
+        assert!(before.iter().any(|r| matches!(
+            r,
+            MenuHookRow::Submenu { id, .. } if id == "aec.wall.justification"
+        )));
+        let (none, _) = idle_hook_rows(&AecMenuSnapshot::default());
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn action_ids_round_trip() {
+        let h = Handle::new(77);
+        for a in [
+            AecMenuAction::JunctionStyle(JoinOverrideStyle::NoExtend),
+            AecMenuAction::JunctionReset,
+            AecMenuAction::LayerPairStyle(JoinOverrideStyle::FarFace),
+            AecMenuAction::LayerPairCancel,
+            AecMenuAction::LayerPairPickStart(h, 1),
+            AecMenuAction::LayerGapPickStart(h, 0),
+            AecMenuAction::JunctionEditorOpen(h, 1),
+            AecMenuAction::PropGeomChoice {
+                field: "wall_justification",
+                value: "Center".into(),
+            },
+            AecMenuAction::OpeningMove(h, 50_000),
+            AecMenuAction::OpeningResize(h, 3),
+            AecMenuAction::OpeningFlipHinge(h),
+            AecMenuAction::OpeningFlipSwing(h),
+            AecMenuAction::OpeningSetStyle(h, "style:with:colons".into()),
+            AecMenuAction::OpeningSetSill(h, 0.9),
+            AecMenuAction::WallBaseOffsetPrompt(h),
+            AecMenuAction::WallTopMove(h),
+            AecMenuAction::WallSetElevation(h, -1.25),
+            AecMenuAction::WallSetStyle(h, "w".into()),
+            AecMenuAction::SlabThicknessPrompt(h),
+            AecMenuAction::SlabTopMove(h),
+            AecMenuAction::SlabSetElevation(h, 2.5),
+            AecMenuAction::SlabSetStyle(h, "s".into()),
+        ] {
+            assert_eq!(AecMenuAction::from_id(&a.to_id()), Some(a.clone()), "{a:?}");
+        }
+        assert_eq!(AecMenuAction::from_id("other:1"), None);
+        assert!(ocs_base::hooks::resolve_menu_action("aec.junction.reset").is_some());
     }
 
     #[test]
@@ -889,18 +1025,18 @@ mod tests {
             junction: None,
             exclusive: menu_op,
         };
-        let rows_op = exclusive_rows(&snap_op, None).expect("rows");
+        let rows_op = exclusive_rows(&snap_op).expect("rows");
         for row in rows_op {
             match row {
-                MenuRow::Item(item) => {
-                    if let MenuAction::Aec(aec_action) = item.action {
+                MenuHookRow::Item(item) => {
+                    if let Some(aec_action) = act(&item.action) {
                         let msg = aec_action.to_message();
                         let _ = app.update(msg);
                     }
                 }
-                MenuRow::Submenu { items, .. } => {
+                MenuHookRow::Submenu { items, .. } => {
                     for item in items {
-                        if let MenuAction::Aec(aec_action) = item.action {
+                        if let Some(aec_action) = act(&item.action) {
                             let msg = aec_action.to_message();
                             let _ = app.update(msg);
                         }
@@ -940,18 +1076,18 @@ mod tests {
             junction: None,
             exclusive: AecMenuExclusive::WallBaseGrip(wall_handle),
         };
-        let rows_wall = exclusive_rows(&snap_wall, None).expect("rows");
+        let rows_wall = exclusive_rows(&snap_wall).expect("rows");
         for row in rows_wall {
             match row {
-                MenuRow::Item(item) => {
-                    if let MenuAction::Aec(aec_action) = item.action {
+                MenuHookRow::Item(item) => {
+                    if let Some(aec_action) = act(&item.action) {
                         let msg = aec_action.to_message();
                         let _ = app.update(msg);
                     }
                 }
-                MenuRow::Submenu { items, .. } => {
+                MenuHookRow::Submenu { items, .. } => {
                     for item in items {
-                        if let MenuAction::Aec(aec_action) = item.action {
+                        if let Some(aec_action) = act(&item.action) {
                             let msg = aec_action.to_message();
                             let _ = app.update(msg);
                         }
@@ -988,18 +1124,18 @@ mod tests {
             junction: None,
             exclusive: menu_slab,
         };
-        let rows_slab = exclusive_rows(&snap_slab, None).expect("rows");
+        let rows_slab = exclusive_rows(&snap_slab).expect("rows");
         for row in rows_slab {
             match row {
-                MenuRow::Item(item) => {
-                    if let MenuAction::Aec(aec_action) = item.action {
+                MenuHookRow::Item(item) => {
+                    if let Some(aec_action) = act(&item.action) {
                         let msg = aec_action.to_message();
                         let _ = app.update(msg);
                     }
                 }
-                MenuRow::Submenu { items, .. } => {
+                MenuHookRow::Submenu { items, .. } => {
                     for item in items {
-                        if let MenuAction::Aec(aec_action) = item.action {
+                        if let Some(aec_action) = act(&item.action) {
                             let msg = aec_action.to_message();
                             let _ = app.update(msg);
                         }
