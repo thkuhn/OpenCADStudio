@@ -122,3 +122,12 @@ Alternative zu `ocs_base`: ein neues kleines Crate `ocs_hooks`. Vorteil: keine �
 - `src/ui/properties.rs` enthält kein `modules::aec` mehr im Picker-Pfad (`render_picker_row`, `render_picker_row_for_active_command`).
 - Offen für den Merge: Beim Umzug nach `ocs_ui` braucht die Crate eine neutrale Nachricht statt `Message`.
 - Test: `cargo test --lib -j1 modules::aec` 1332 bestanden, `cargo test -p ocs_base hooks` 4 bestanden. Nicht in der App geprüft.
+
+## Hooks für `ocs_render` (H2 Abgeleitete Objekte)
+
+Umgesetzt in `crates/ocs_base/src/hooks.rs`:
+- `DerivedDisplayHook` / `is_derived_display(&dyn Any)`: ersetzt `is_derived_display_solid` in `scene/mod.rs` (Masseberechnung für abgeleitete Körper überspringen).
+- `LayerOffRevealHook` / `reveal_on_off_layer(layer, highlighted)`: ersetzt `AEC_WALL_AXIS_LAYER` in `scene/mod.rs` (Achse bleibt sichtbar, wenn gewählt oder gehovert).
+- AEC trägt beide in `engine/wall_package.rs` per `inventory::submit!` ein.
+
+Stand: `src/scene/**` enthält keine direkten AEC-Aufrufe mehr. `cargo test --lib -j1 modules::aec` (1332) und `cargo test -p ocs_base hooks` (5) bestehen. In der App nicht geprüft. Beim Merge muss die `&dyn Any`-Entität in `ocs_render` auf den dortigen `EntityType` zeigen.

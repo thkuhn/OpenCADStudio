@@ -529,3 +529,21 @@ pub fn prefix_layer(layer: &str, prefix: Option<&str>) -> String {
         format!("{p}{layer}")
     }
 }
+
+fn derived_display_hook(entity: &dyn std::any::Any) -> bool {
+    entity
+        .downcast_ref::<EntityType>()
+        .is_some_and(is_derived_display_solid)
+}
+
+fn layer_off_reveal_hook(layer: &str, highlighted: bool) -> bool {
+    highlighted && layer == super::wall_regen::AEC_WALL_AXIS_LAYER
+}
+
+inventory::submit! {
+    ocs_base::hooks::DerivedDisplayHook { is_derived: derived_display_hook }
+}
+
+inventory::submit! {
+    ocs_base::hooks::LayerOffRevealHook { reveal: layer_off_reveal_hook }
+}

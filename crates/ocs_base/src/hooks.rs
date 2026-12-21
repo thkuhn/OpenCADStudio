@@ -167,9 +167,44 @@ pub fn picker_open_message(field: &str, handles: &[u64]) -> Option<Box<dyn Any>>
         .find_map(|hook| (hook.open)(field, handles))
 }
 
+/// Marks entities a module derives from other data (display-only solids).
+/// `entity` is the core's entity type; implementors downcast it.
+pub struct DerivedDisplayHook {
+    pub is_derived: fn(entity: &dyn Any) -> bool,
+}
+
+inventory::collect!(DerivedDisplayHook);
+
+/// True when any registered hook calls `entity` a derived display object.
+pub fn is_derived_display(entity: &dyn Any) -> bool {
+    inventory::iter::<DerivedDisplayHook>
+        .into_iter()
+        .any(|hook| (hook.is_derived)(entity))
+}
+
+/// Lets an entity on a switched-off layer stay visible, e.g. while it is
+/// selected or hovered. `highlighted` is true then.
+pub struct LayerOffRevealHook {
+    pub reveal: fn(layer: &str, highlighted: bool) -> bool,
+}
+
+inventory::collect!(LayerOffRevealHook);
+
+pub fn reveal_on_off_layer(layer: &str, highlighted: bool) -> bool {
+    inventory::iter::<LayerOffRevealHook>
+        .into_iter()
+        .any(|hook| (hook.reveal)(layer, highlighted))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_hooks_are_inert_without_registration() {
+        assert!(!is_derived_display(&0u8));
+        assert!(!reveal_on_off_layer("L", true));
+    }
 
     #[test]
     fn picker_hook_is_inert_without_registration() {

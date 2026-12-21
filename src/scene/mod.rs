@@ -4307,7 +4307,7 @@ impl Scene {
         let with_mass = !self
             .document
             .get_entity(handle)
-            .is_some_and(crate::modules::aec::engine::wall_package::is_derived_display_solid);
+            .is_some_and(|e| ocs_base::hooks::is_derived_display(e));
         let (mut set, wires, center) = crate::scene::model::solid_model::display_from_solid_with_mass(
             solid,
             color,
@@ -11452,11 +11452,9 @@ impl Scene {
             .map(|l| l.flags.off || l.flags.frozen)
             .unwrap_or(false);
         if layer_off {
-            let wall_axis_selected = c.layer
-                == crate::modules::aec::engine::wall_regen::AEC_WALL_AXIS_LAYER
-                && (self.selected.contains(&c.handle)
-                    || self.hover_highlight == Some(c.handle));
-            if !wall_axis_selected {
+            let highlighted =
+                self.selected.contains(&c.handle) || self.hover_highlight == Some(c.handle);
+            if !ocs_base::hooks::reveal_on_off_layer(&c.layer, highlighted) {
                 return false;
             }
         }
