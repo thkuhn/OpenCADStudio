@@ -32,7 +32,7 @@ const PATTERN_PREVIEW_H: f32 = 58.0;
 pub(crate) const PATTERN_PICKER_W: f32 = 348.0;
 pub(crate) const PATTERN_PICKER_H: f32 = 720.0;
 const LINETYPE_MENU_W: f32 = 220.0;
-use crate::app::{AecMessage, Message};
+use crate::app::Message;
 use crate::scene::model::object::{PropSection, PropValue};
 
 const VARIES_LABEL: &str = "*VARIES*";
@@ -2143,7 +2143,10 @@ fn render_picker_row<'a>(
     value: &'a str,
     handles: Vec<acadrust::Handle>,
 ) -> Element<'a, Message> {
-    let press = crate::modules::aec::ui::aec_style_picker::open_for_properties_message(field, handles);
+    let raw: Vec<u64> = handles.iter().map(|h| h.value()).collect();
+    let press = ocs_base::hooks::picker_open_message(field, &raw)
+        .and_then(|b| b.downcast::<Message>().ok())
+        .map(|b| *b);
     let btn = button(
         row![
             text(crate::ui::text_util::elide(value, 20)).size(ui_text::UI),
@@ -2153,7 +2156,7 @@ fn render_picker_row<'a>(
         .padding([0, 4])
         .align_y(iced::Alignment::Center),
     )
-    .on_press(press)
+    .on_press_maybe(press)
     .style(button::subtle)
     .padding(0)
     .width(Length::Fill);
@@ -2192,7 +2195,11 @@ fn render_picker_row_for_active_command<'a>(label: &'a str, value: &'a str) -> E
         .padding([0, 4])
         .align_y(iced::Alignment::Center),
     )
-    .on_press(Message::Aec(AecMessage::AecStylePickerOpenForActiveCommand))
+    .on_press_maybe(
+        ocs_base::hooks::picker_open_message("", &[])
+            .and_then(|b| b.downcast::<Message>().ok())
+            .map(|b| *b),
+    )
     .style(button::subtle)
     .padding(0)
     .width(Length::Fill);

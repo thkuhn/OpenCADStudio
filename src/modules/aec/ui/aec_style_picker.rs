@@ -53,6 +53,20 @@ pub fn open_for_properties_message(field: &str, handles: Vec<acadrust::Handle>) 
     })
 }
 
+fn picker_open_hook(field: &str, handles: &[u64]) -> Option<Box<dyn std::any::Any>> {
+    if field.is_empty() {
+        return Some(Box::new(Message::Aec(
+            AecMessage::AecStylePickerOpenForActiveCommand,
+        )));
+    }
+    let handles = handles.iter().map(|v| acadrust::Handle::new(*v)).collect();
+    Some(Box::new(open_for_properties_message(field, handles)))
+}
+
+inventory::submit! {
+    ocs_base::hooks::PickerOpenHook { open: picker_open_hook }
+}
+
 pub fn view_window<'a>(
     library: Option<&'a StyleLibrary>,
     project: Option<&'a ProjectFile>,

@@ -152,9 +152,29 @@ pub fn resolve_menu_action(id: &str) -> Option<Box<dyn Any>> {
         .find_map(|hook| (hook.resolve)(id))
 }
 
+/// Builds the core's message that opens a module's style picker.
+/// `field` names the properties row (empty = the active command); `handles`
+/// are the target entities. The box holds the core's message type.
+pub struct PickerOpenHook {
+    pub open: fn(field: &str, handles: &[u64]) -> Option<Box<dyn Any>>,
+}
+
+inventory::collect!(PickerOpenHook);
+
+pub fn picker_open_message(field: &str, handles: &[u64]) -> Option<Box<dyn Any>> {
+    inventory::iter::<PickerOpenHook>
+        .into_iter()
+        .find_map(|hook| (hook.open)(field, handles))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_hook_is_inert_without_registration() {
+        assert!(picker_open_message("x", &[1]).is_none());
+    }
 
     #[test]
     fn menu_hooks_are_inert_without_registration() {

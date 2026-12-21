@@ -114,3 +114,11 @@ Alternative zu `ocs_base`: ein neues kleines Crate `ocs_hooks`. Vorteil: keine �
 - Core: `SubmenuId::Hook(u32)` und `MenuAction::Hook(String)` ersetzen alle AEC-Varianten; `ui/popup/context_menu.rs` und `app/update/context_menu.rs` enthalten kein `modules::aec` im Menüpfad mehr (`MenuContext::Idle` trägt `hook`).
 - Offen: Die Id wird im Root-Crate zu `Message` umgewandelt (`Box<dyn Any>`); in `ocs_ui` braucht es eine neutrale Nachricht. Nicht in der App geprüft.
 - Geprüft: `cargo test --lib` (8821 Tests), `cargo test -p ocs_base hooks`.
+
+## Hook Stil-Picker (Properties-Panel) — umgesetzt
+
+- `ocs_base::hooks::PickerOpenHook` und `picker_open_message(field, handles: &[u64])` liefern die Nachricht (boxed) zum Öffnen des Stil-Pickers. Leeres `field` = laufender Befehl. Ohne Hook: keine Nachricht, der Button ist inaktiv.
+- AEC trägt sich in `src/modules/aec/ui/aec_style_picker.rs` per `inventory::submit!` ein.
+- `src/ui/properties.rs` enthält kein `modules::aec` mehr im Picker-Pfad (`render_picker_row`, `render_picker_row_for_active_command`).
+- Offen für den Merge: Beim Umzug nach `ocs_ui` braucht die Crate eine neutrale Nachricht statt `Message`.
+- Test: `cargo test --lib -j1 modules::aec` 1332 bestanden, `cargo test -p ocs_base hooks` 4 bestanden. Nicht in der App geprüft.
