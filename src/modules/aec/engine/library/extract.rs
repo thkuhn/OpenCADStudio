@@ -154,20 +154,20 @@ where
     lib
 }
 
-pub(super) fn slab_layer_signature(layers: &[crate::modules::aec::engine::slab::SlabLayer]) -> Vec<(String, String, i64)> {
+pub(super) fn slab_layer_signature(layers: &[crate::app::aec::engine::slab::SlabLayer]) -> Vec<(String, String, i64)> {
     layers
         .iter()
         .map(|l| {
             (
                 l.material.clone(),
-                crate::modules::aec::engine::slab_xdata::layer_function_to_str(&l.function),
+                crate::app::aec::engine::slab_xdata::layer_function_to_str(&l.function),
                 (l.thickness * 1_000_000.0).round() as i64,
             )
         })
         .collect()
 }
 
-pub(super) fn slab_layers_to_style_layers(layers: &[crate::modules::aec::engine::slab::SlabLayer]) -> Vec<SlabStyleLayer> {
+pub(super) fn slab_layers_to_style_layers(layers: &[crate::app::aec::engine::slab::SlabLayer]) -> Vec<SlabStyleLayer> {
     layers
         .iter()
         .map(|l| SlabStyleLayer {
@@ -190,7 +190,7 @@ where
 {
     let mut lib = StyleLibrary::empty();
     let standard = load_or_seed();
-    let mut variants: Vec<(String, String, Vec<crate::modules::aec::engine::slab::SlabLayer>)> = Vec::new();
+    let mut variants: Vec<(String, String, Vec<crate::app::aec::engine::slab::SlabLayer>)> = Vec::new();
     let mut style_sigs: std::collections::HashMap<String, Vec<(String, String, i64)>> =
         std::collections::HashMap::new();
     let mut style_dupes: std::collections::HashMap<String, usize> =
@@ -275,7 +275,7 @@ where
 /// the project library. Identical or colliding ids are not copied.
 pub fn session_library_excluding_existing(
     extracted: &StyleLibrary,
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> StyleLibrary {
     let standard = load_or_seed();
     let project_lib = project.map(|p| &p.material_wall_style_library);

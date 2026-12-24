@@ -12,7 +12,7 @@ pub(super) fn find_end_peer_layers(
     let pt = self_axis_2d[handled_end];
     let tol = join::JUNCTION_TOLERANCE.max(1e-4);
 
-    let candidates = engine::owner_index::peers_of(&scene.document, wall_handle);
+    let candidates = engine::owner_index::peers_of(&scene.session.document, wall_handle);
     if candidates.is_empty() {
         return None;
     }
@@ -187,8 +187,8 @@ pub(super) fn filter_opening_surface_edges(
         };
         process_segment_cb(p0, p1, &mut emit);
     }
-    set.edge_verts = new_verts;
-    set.edge_verts_low = new_verts_low;
+    set.edge_verts = new_verts.into();
+    set.edge_verts_low = new_verts_low.into();
 
     let old_wires = std::mem::take(wires);
     let mut new_wires = Vec::with_capacity(old_wires.len());
@@ -231,7 +231,7 @@ pub(super) fn dist_to_segment_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64)) ->
 pub fn partition_footprint_by_facets(
     footprint: &[(f64, f64)],
     footprint_bulges: &[f64],
-    facets: &[crate::modules::aec::engine::control_plane::ControlPlaneFacet],
+    facets: &[crate::app::aec::engine::control_plane::ControlPlaneFacet],
 ) -> Vec<(Vec<(f64, f64)>, Vec<f64>)> {
     let n = footprint.len();
     if n < 3 || facets.is_empty() {
@@ -329,7 +329,7 @@ pub fn piece_z_base_top_at_xy(
     let cy: f64 = piece_footprint.iter().map(|p| p.1).sum::<f64>() / m as f64;
 
     let dominant_top_facet = if !wall.top_facets.is_empty() {
-        let dummy = crate::modules::aec::engine::control_plane::ControlPlane {
+        let dummy = crate::app::aec::engine::control_plane::ControlPlane {
             id: uuid::Uuid::nil(),
             name: String::new(),
             origin: wall.top_origin,
@@ -345,7 +345,7 @@ pub fn piece_z_base_top_at_xy(
     };
 
     let dominant_base_facet = if !wall.base_facets.is_empty() {
-        let dummy = crate::modules::aec::engine::control_plane::ControlPlane {
+        let dummy = crate::app::aec::engine::control_plane::ControlPlane {
             id: uuid::Uuid::nil(),
             name: String::new(),
             origin: wall.base_origin,
@@ -718,8 +718,8 @@ pub fn filter_facet_partition_edges(
         };
         process_segment_cb(p0, p1, &mut emit);
     }
-    set.edge_verts = new_verts;
-    set.edge_verts_low = new_verts_low;
+    set.edge_verts = new_verts.into();
+    set.edge_verts_low = new_verts_low.into();
 
     let old_wires = std::mem::take(wires);
     let mut new_wires = Vec::with_capacity(old_wires.len());
@@ -826,8 +826,8 @@ pub(super) fn filter_miter_deck_edges(
             }
         }
     }
-    set.edge_verts = new_verts;
-    set.edge_verts_low = new_verts_low;
+    set.edge_verts = new_verts.into();
+    set.edge_verts_low = new_verts_low.into();
 
     let old_wires = std::mem::take(wires);
     let mut new_wires = Vec::with_capacity(old_wires.len());

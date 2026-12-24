@@ -65,7 +65,7 @@ impl OpenCADStudio {
             .tabs
             .get(self.active_tab)
             .filter(|tab| !tab.is_start)
-            .map(|tab| items(&tab.scene.document, &retained_names))
+            .map(|tab| items(&tab.scene.session.document, &retained_names))
             .unwrap_or_default();
 
         self.aec.styles.material_linetype_combo =
@@ -81,7 +81,7 @@ impl OpenCADStudio {
         else {
             return;
         };
-        if crate::io::linetypes::ensure_catalog_linetype(&mut tab.scene.document, name) {
+        if crate::io::linetypes::ensure_catalog_linetype(&mut tab.scene.session.document, name) {
             tab.scene.bump_geometry();
             tab.dirty = true;
         }
@@ -92,7 +92,7 @@ impl OpenCADStudio {
 mod tests {
     use super::{OpenCADStudio, items};
     use crate::app::AecMessage;
-    use crate::modules::aec::ui::style_manager::StylesNode;
+    use crate::app::aec::ui::style_manager::StylesNode;
 
     fn app_with_drawing() -> OpenCADStudio {
         let mut app = OpenCADStudio::new_for_test();
@@ -149,7 +149,7 @@ mod tests {
             .find(|(name, _)| !name.eq_ignore_ascii_case("Continuous"))
             .map(|(name, _)| name)
             .expect("a bundled linetype should be missing from a new drawing");
-        app.tabs[tab_index].scene.document.line_types.remove(&name);
+        app.tabs[tab_index].scene.session.document.line_types.remove(&name);
 
         let _ = app.update_aec(AecMessage::AecStylesOpen(StylesNode::Wall));
         assert!(
@@ -166,7 +166,7 @@ mod tests {
         assert!(
             app.tabs[tab_index]
                 .scene
-                .document
+                .session.document
                 .line_types
                 .contains(&name)
         );

@@ -376,7 +376,7 @@ pub fn change_wall_justification(
     library_override: Option<&StyleLibrary>,
 ) -> bool {
     let wall_handle = resolve_wall_package(scene, wall_handle);
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(v2) = wall_from_entity(entity) else {
@@ -406,7 +406,7 @@ pub fn change_wall_justification(
     let mut wall = v2;
     wall.justification = new_justification;
     record.values = wall_record_for_wall(&wall);
-    if !write_aec_record(&mut scene.document, wall_handle, record) {
+    if !write_aec_record(&mut scene.session.document, wall_handle, record) {
         return false;
     }
 

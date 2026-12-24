@@ -10,13 +10,13 @@ use acadrust::{CadDocument, EntityType, Handle};
 use codec::entities::MultiLeader;
 use serde::{Deserialize, Serialize};
 
-use crate::modules::aec::engine::owner_index;
-use crate::modules::aec::engine::views::viewpoint::{SectionPath, SectionSegment};
-use crate::modules::aec::engine::views::{Point2, Vector2, ViewpointId};
-use crate::modules::aec::engine::xdata::{
+use crate::app::aec::engine::owner_index;
+use crate::app::aec::engine::views::viewpoint::{SectionPath, SectionSegment};
+use crate::app::aec::engine::views::{Point2, Vector2, ViewpointId};
+use crate::app::aec::engine::xdata::{
     aec_value_as_handle, ensure_app_id, write_aec_record, AEC_APPID,
 };
-use crate::modules::aec::properties::{
+use crate::app::aec::properties::{
     SECTION_MARKER_DEPTH_GRIP, SECTION_MARKER_END_GRIP, SECTION_MARKER_FLIP_GRIP,
     SECTION_MARKER_JOG_BASE, SECTION_MARKER_START_GRIP,
 };
@@ -729,8 +729,8 @@ pub fn find_section_marker_by_carrier(
 /// If the carrier has `UpdatePolicy::Automatic`, regenerates its primitives immediately.
 /// If `UpdatePolicy::Manual`, marks the carrier as outdated.
 pub fn sync_marker_to_carrier(doc: &mut CadDocument, marker: &Din1356SectionMarker) -> bool {
-    let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     sync_marker_to_carrier_with_libraries(
         doc,
         marker,
@@ -743,18 +743,18 @@ pub fn sync_marker_to_carrier(doc: &mut CadDocument, marker: &Din1356SectionMark
 pub fn sync_marker_to_carrier_with_libraries(
     doc: &mut CadDocument,
     marker: &Din1356SectionMarker,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> bool {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         find_view_carrier_by_handle, find_view_carrier_by_viewpoint,
         read_view_carrier_definitions, write_view_carrier, write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::update_ops::regenerate_or_mark_outdated_with_libraries;
-    use crate::modules::aec::engine::views::viewpoint::{VerticalRange, ViewAxes, ViewKind, ViewOrigin};
-    use crate::modules::aec::engine::views::{Metres, Point3, PositiveMetres};
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::update_ops::regenerate_or_mark_outdated_with_libraries;
+    use crate::app::aec::engine::views::viewpoint::{VerticalRange, ViewAxes, ViewKind, ViewOrigin};
+    use crate::app::aec::engine::views::{Metres, Point3, PositiveMetres};
 
     let carrier_handle = if let Some(h) = marker.carrier_handle {
         h
@@ -1507,56 +1507,56 @@ mod tests {
     fn test_marker_commit_sync_children_and_carrier_viewpoint() {
         let mut doc = CadDocument::new();
         let vp_id = ViewpointId::new();
-        let mv_id = crate::modules::aec::engine::views::ModelViewId::new();
+        let mv_id = crate::app::aec::engine::views::ModelViewId::new();
 
-        let carrier = crate::modules::aec::engine::views::carrier::create_view_carrier(
+        let carrier = crate::app::aec::engine::views::carrier::create_view_carrier(
             &mut doc,
             vp_id,
             mv_id,
             Point2::new(50.0, 0.0),
             1.0,
             0.0,
-            crate::modules::aec::engine::views::model_view::UpdatePolicy::Manual,
+            crate::app::aec::engine::views::model_view::UpdatePolicy::Manual,
         ).expect("carrier created");
 
-        let vp = crate::modules::aec::engine::views::viewpoint::Viewpoint {
+        let vp = crate::app::aec::engine::views::viewpoint::Viewpoint {
             id: vp_id,
             name: "Initial Section".into(),
-            revision: crate::modules::aec::engine::views::Revision(1),
-            origin: crate::modules::aec::engine::views::viewpoint::ViewOrigin::World(
-                crate::modules::aec::engine::views::Point3::new(0.0, 0.0, 0.0),
+            revision: crate::app::aec::engine::views::Revision(1),
+            origin: crate::app::aec::engine::views::viewpoint::ViewOrigin::World(
+                crate::app::aec::engine::views::Point3::new(0.0, 0.0, 0.0),
             ),
-            axes: crate::modules::aec::engine::views::viewpoint::ViewAxes::section(
+            axes: crate::app::aec::engine::views::viewpoint::ViewAxes::section(
                 Vector2::new(1.0, 0.0),
             ).unwrap(),
-            kind: crate::modules::aec::engine::views::viewpoint::ViewKind::Section {
-                path: crate::modules::aec::engine::views::viewpoint::SectionPath::straight(
+            kind: crate::app::aec::engine::views::viewpoint::ViewKind::Section {
+                path: crate::app::aec::engine::views::viewpoint::SectionPath::straight(
                     Point2::new(0.0, 0.0),
                     Point2::new(10.0, 0.0),
                 ),
                 far_depth: None,
             },
-            z_range: crate::modules::aec::engine::views::viewpoint::VerticalRange::new(
-                crate::modules::aec::engine::views::Metres::new(0.0).unwrap(),
-                crate::modules::aec::engine::views::Metres::new(3.0).unwrap(),
+            z_range: crate::app::aec::engine::views::viewpoint::VerticalRange::new(
+                crate::app::aec::engine::views::Metres::new(0.0).unwrap(),
+                crate::app::aec::engine::views::Metres::new(3.0).unwrap(),
             ).unwrap(),
             mapping: Default::default(),
             crop: None,
         };
-        let mv = crate::modules::aec::engine::views::model_view::ModelView {
+        let mv = crate::app::aec::engine::views::model_view::ModelView {
             id: mv_id,
             name: "Initial MV".into(),
             viewpoint_id: vp_id,
-            profile_id: crate::modules::aec::engine::views::ViewProfileId::new(),
-            scale: crate::modules::aec::engine::views::ScaleDenominator::new(100.0).unwrap(),
-            detail: crate::modules::aec::engine::views::model_view::DetailPolicy::FromProfileAndScale,
+            profile_id: crate::app::aec::engine::views::ViewProfileId::new(),
+            scale: crate::app::aec::engine::views::ScaleDenominator::new(100.0).unwrap(),
+            detail: crate::app::aec::engine::views::model_view::DetailPolicy::FromProfileAndScale,
             excluded_elements: Default::default(),
             graphic_overrides: Vec::new(),
             annotation_ids: Vec::new(),
-            update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Manual,
+            update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Manual,
             revisions: Default::default(),
         };
-        crate::modules::aec::engine::views::carrier::write_view_carrier_definitions(
+        crate::app::aec::engine::views::carrier::write_view_carrier_definitions(
             &mut doc,
             carrier.handle,
             &vp,
@@ -1565,7 +1565,7 @@ mod tests {
 
         let mut marker = Din1356SectionMarker::new_section(
             "Initial Section",
-            crate::modules::aec::engine::views::viewpoint::SectionPath::straight(
+            crate::app::aec::engine::views::viewpoint::SectionPath::straight(
                 Point2::new(0.0, 0.0),
                 Point2::new(10.0, 0.0),
             ),
@@ -1589,7 +1589,7 @@ mod tests {
         }
 
         // 2. Modify marker geometry and properties
-        marker.path = crate::modules::aec::engine::views::viewpoint::SectionPath::straight(
+        marker.path = crate::app::aec::engine::views::viewpoint::SectionPath::straight(
             Point2::new(2.0, 1.0),
             Point2::new(14.0, 1.0),
         );
@@ -1604,13 +1604,13 @@ mod tests {
         assert!(carrier_synced);
 
         // Verify carrier's embedded definitions are updated
-        let (updated_vp, _) = crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(
+        let (updated_vp, _) = crate::app::aec::engine::views::carrier::read_view_carrier_definitions(
             &doc,
             carrier.handle,
         ).expect("carrier definitions exist");
 
         match updated_vp.kind {
-            crate::modules::aec::engine::views::viewpoint::ViewKind::Section { path, far_depth } => {
+            crate::app::aec::engine::views::viewpoint::ViewKind::Section { path, far_depth } => {
                 assert_eq!(path.cut_length(), 12.0);
                 assert_eq!(far_depth.map(|d| d.get()), Some(7.5));
             }
@@ -1620,18 +1620,18 @@ mod tests {
         assert_eq!(updated_vp.z_range.z_max.get(), 4.0);
         assert_eq!(updated_vp.axes.forward.y, -1.0);
 
-        let updated_carrier = crate::modules::aec::engine::views::carrier::find_view_carrier_by_handle(&doc, carrier.handle).unwrap();
+        let updated_carrier = crate::app::aec::engine::views::carrier::find_view_carrier_by_handle(&doc, carrier.handle).unwrap();
         assert!(updated_carrier.is_outdated);
     }
 
     #[test]
     fn test_marker_grip_undo_restores_marker_children_and_carrier() {
         use crate::app::OpenCADStudio;
-        use crate::modules::aec::engine::owner_index;
-        use crate::modules::aec::engine::views::carrier::{create_view_carrier, read_view_carrier_definitions, write_view_carrier_definitions};
-        use crate::modules::aec::engine::views::model_view::{DetailPolicy, ModelView, UpdatePolicy};
-        use crate::modules::aec::engine::views::viewpoint::{SectionPath, VerticalRange, ViewAxes, ViewKind, ViewOrigin, Viewpoint};
-        use crate::modules::aec::engine::views::{Metres, ModelViewId, Point2, Point3, Revision, ScaleDenominator, Vector2, ViewProfileId, ViewpointId};
+        use crate::app::aec::engine::owner_index;
+        use crate::app::aec::engine::views::carrier::{create_view_carrier, read_view_carrier_definitions, write_view_carrier_definitions};
+        use crate::app::aec::engine::views::model_view::{DetailPolicy, ModelView, UpdatePolicy};
+        use crate::app::aec::engine::views::viewpoint::{SectionPath, VerticalRange, ViewAxes, ViewKind, ViewOrigin, Viewpoint};
+        use crate::app::aec::engine::views::{Metres, ModelViewId, Point2, Point3, Revision, ScaleDenominator, Vector2, ViewProfileId, ViewpointId};
 
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -1641,7 +1641,7 @@ mod tests {
         let mv_id = ModelViewId::new();
 
         let carrier = create_view_carrier(
-            &mut app.tabs[i].scene.document,
+            &mut app.tabs[i].scene.session.document,
             vp_id,
             mv_id,
             Point2::new(30.0, 0.0),
@@ -1677,7 +1677,7 @@ mod tests {
             update_policy: UpdatePolicy::Automatic,
             revisions: Default::default(),
         };
-        write_view_carrier_definitions(&mut app.tabs[i].scene.document, carrier.handle, &vp, &mv);
+        write_view_carrier_definitions(&mut app.tabs[i].scene.session.document, carrier.handle, &vp, &mv);
 
         let marker = Din1356SectionMarker::new_section(
             "Cut A",
@@ -1685,9 +1685,9 @@ mod tests {
             vp_id,
             Some(carrier.handle),
         );
-        let marker_handle = create_section_marker(&mut app.tabs[i].scene.document, &marker);
+        let marker_handle = create_section_marker(&mut app.tabs[i].scene.session.document, &marker);
 
-        let initial_children = owner_index::children_of(&app.tabs[i].scene.document, marker_handle);
+        let initial_children = owner_index::children_of(&app.tabs[i].scene.session.document, marker_handle);
         assert!(!initial_children.is_empty());
 
         // Prepare viewport for camera projection and hit testing
@@ -1715,8 +1715,8 @@ mod tests {
 
         // Verify committed state
         let committed_marker = read_section_marker(
-            &app.tabs[i].scene.document,
-            app.tabs[i].scene.document.get_entity(marker_handle).unwrap(),
+            &app.tabs[i].scene.session.document,
+            app.tabs[i].scene.session.document.get_entity(marker_handle).unwrap(),
         ).unwrap();
         let p = committed_marker.path.segments()[0].start;
         assert!((p.x_m - 2.0).abs() < 1e-4 && (p.y_m - 3.0).abs() < 1e-4, "got {p:?}");
@@ -1732,20 +1732,20 @@ mod tests {
         assert_eq!(undo_res["ok"], true, "undo failed: {undo_res}");
 
         let restored_marker = read_section_marker(
-            &app.tabs[i].scene.document,
-            app.tabs[i].scene.document.get_entity(marker_handle).unwrap(),
+            &app.tabs[i].scene.session.document,
+            app.tabs[i].scene.session.document.get_entity(marker_handle).unwrap(),
         ).unwrap();
         let p_restored = restored_marker.path.segments()[0].start;
         assert!((p_restored.x_m - 0.0).abs() < 1e-4 && (p_restored.y_m - 0.0).abs() < 1e-4, "got {p_restored:?}");
 
-        let restored_children = owner_index::children_of(&app.tabs[i].scene.document, marker_handle);
+        let restored_children = owner_index::children_of(&app.tabs[i].scene.session.document, marker_handle);
         assert_eq!(restored_children, initial_children);
         for &child in &restored_children {
-            assert!(app.tabs[i].scene.document.get_entity(child).is_some());
+            assert!(app.tabs[i].scene.session.document.get_entity(child).is_some());
         }
 
         let (restored_vp, _) = read_view_carrier_definitions(
-            &app.tabs[i].scene.document,
+            &app.tabs[i].scene.session.document,
             carrier.handle,
         ).unwrap();
         match restored_vp.kind {

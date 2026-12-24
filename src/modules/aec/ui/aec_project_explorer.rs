@@ -5,7 +5,7 @@ use iced::widget::{button, column, container, row, scrollable, text, text_input,
 use iced::{Element, Fill};
 
 use crate::app::{AecMessage, AecProjectExplorerDeleteTarget, Message};
-use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
+use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
 use crate::t;
 use crate::tr;
 use super::aec_ui_util::*;
@@ -42,23 +42,23 @@ pub fn view_window<'a>(
 
     let mut migrate_button = button(text(t!("Bibliotheken migrieren")).size(11)).padding([5, 10]);
     if project.is_some() {
-        migrate_button = migrate_button.on_press(Message::Aec(AecMessage::AecProjectExplorerMigrateLibraries));
+        migrate_button = migrate_button.on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerMigrateLibraries));
     }
 
     let toolbar = row![
         button(text(t!("New Project")).size(11))
             .padding([5, 10])
-            .on_press(Message::Aec(AecMessage::AecProjectExplorerNew)),
+            .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerNew)),
         button(text(t!("Open…")).size(11))
             .padding([5, 10])
-            .on_press(Message::Aec(AecMessage::AecProjectExplorerLoad)),
+            .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerLoad)),
         button(text(t!("Save")).size(11))
             .style(button::primary)
             .padding([5, 10])
-            .on_press(Message::Aec(AecMessage::AecProjectExplorerSave)),
+            .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerSave)),
         button(text(t!("Save As…")).size(11))
             .padding([5, 10])
-            .on_press(Message::Aec(AecMessage::AecProjectExplorerSaveAs)),
+            .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerSaveAs)),
         migrate_button,
         Space::new().width(Fill),
         text(path_label).size(10).style(muted),
@@ -81,7 +81,7 @@ pub fn view_window<'a>(
     let nn_row = row![
         text(crate::tr!("aec", "ffl0-nn")).size(11).style(muted),
         text_input(crate::tr!("aec", "ffl0-nn-placeholder").as_ref(), state.ffl0_nn)
-            .on_input(|v| Message::Aec(AecMessage::AecProjectExplorerFfl0NnChanged(v)))
+            .on_input(|v| crate::app::aec::msg(AecMessage::AecProjectExplorerFfl0NnChanged(v)))
             .size(11)
             .padding([4, 6])
             .width(120),
@@ -136,11 +136,11 @@ fn delete_confirm_bar<'a>(
                 Space::new().width(Fill),
                 button(text(t!("Cancel")).size(11))
                     .padding([4, 10])
-                    .on_press(Message::Aec(AecMessage::AecProjectExplorerCancelDelete)),
+                    .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerCancelDelete)),
                 button(text(t!("Delete")).size(11))
                     .style(button::danger)
                     .padding([4, 10])
-                    .on_press(Message::Aec(AecMessage::AecProjectExplorerConfirmDelete)),
+                    .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerConfirmDelete)),
             ]
             .spacing(8)
             .align_y(iced::Center),
@@ -199,7 +199,7 @@ fn building_row<'a>(
         .spacing(6)
         .align_y(iced::Center),
     )
-    .on_press(Message::Aec(AecMessage::AecProjectExplorerSelectBuilding(bid)))
+    .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerSelectBuilding(bid)))
     .style(list_style(selected))
     .padding([6, 9])
     .width(Fill);
@@ -217,18 +217,18 @@ fn building_row<'a>(
             Space::new().width(20),
             text(t!("Name")).size(10).style(muted),
             text_input("", state.edit_building_name)
-                .on_input(move |v| Message::Aec(AecMessage::AecProjectExplorerEditBuildingName(bid, v)))
+                .on_input(move |v| crate::app::aec::msg(AecMessage::AecProjectExplorerEditBuildingName(bid, v)))
                 .size(11)
                 .padding([3, 6])
                 .width(Fill),
             button(text(t!("Save")).size(10))
                 .style(button::primary)
                 .padding([3, 8])
-                .on_press(Message::Aec(AecMessage::AecProjectExplorerSaveBuildingEdits(bid))),
+                .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerSaveBuildingEdits(bid))),
             button(text(t!("Delete")).size(10))
                 .style(button::danger)
                 .padding([3, 8])
-                .on_press(Message::Aec(AecMessage::AecProjectExplorerRequestDeleteBuilding(bid))),
+                .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerRequestDeleteBuilding(bid))),
         ]
         .spacing(8)
         .align_y(iced::Center),
@@ -251,11 +251,11 @@ fn storey_row<'a>(
         .style(button::primary)
         .padding([4, 8]);
     if has_drawing {
-        open_button = open_button.on_press(Message::Aec(AecMessage::AecProjectExplorerOpenStorey(bid, sid)));
+        open_button = open_button.on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerOpenStorey(bid, sid)));
     }
     let settings_button = button(text(t!("Settings…")).size(10))
         .padding([4, 8])
-        .on_press(Message::Aec(AecMessage::AecStoreySettingsOpen(bid, sid)));
+        .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsOpen(bid, sid)));
     row![
         button(
             row![
@@ -278,7 +278,7 @@ fn storey_row<'a>(
             .spacing(8)
             .align_y(iced::Center),
         )
-        .on_press(Message::Aec(AecMessage::AecProjectExplorerSelectStorey(bid, sid)))
+        .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerSelectStorey(bid, sid)))
         .style(list_style(selected))
         .padding([6, 9])
         .width(Fill),
@@ -296,12 +296,12 @@ fn add_building_form<'a>(name: &'a str) -> Element<'a, Message> {
         section_title(t!("Add Building")),
         row![
             text_input(t!("Building name").as_ref(), name)
-                .on_input(|v| Message::Aec(AecMessage::AecProjectExplorerNewBuildingNameChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecProjectExplorerNewBuildingNameChanged(v)))
                 .size(11)
                 .padding([4, 6]),
             button(text(t!("Add")).size(11))
                 .padding([4, 10])
-                .on_press(Message::Aec(AecMessage::AecProjectExplorerAddBuilding)),
+                .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerAddBuilding)),
         ]
         .spacing(6),
     ]
@@ -327,7 +327,7 @@ fn add_storey_form<'a>(project: &'a ProjectFile, state: &ProjectExplorerState<'a
         row![
             text(t!("Name")).size(10).style(muted).width(70),
             text_input("", state.new_storey_name)
-                .on_input(|v| Message::Aec(AecMessage::AecProjectExplorerNewStoreyNameChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecProjectExplorerNewStoreyNameChanged(v)))
                 .size(11)
                 .padding([4, 6]),
         ]
@@ -336,7 +336,7 @@ fn add_storey_form<'a>(project: &'a ProjectFile, state: &ProjectExplorerState<'a
         row![
             text(crate::tr!("aec", "storey-location")).size(10).style(muted).width(70),
             text_input("0.0", state.new_storey_elevation)
-                .on_input(|v| Message::Aec(AecMessage::AecProjectExplorerNewStoreyElevationChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecProjectExplorerNewStoreyElevationChanged(v)))
                 .size(11)
                 .padding([4, 6]),
         ]
@@ -345,19 +345,19 @@ fn add_storey_form<'a>(project: &'a ProjectFile, state: &ProjectExplorerState<'a
         row![
             text(t!("Drawing")).size(10).style(muted).width(70),
             text_input(t!("path/to/storey.dwg").as_ref(), state.new_storey_drawing)
-                .on_input(|v| Message::Aec(AecMessage::AecProjectExplorerNewStoreyDrawingChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecProjectExplorerNewStoreyDrawingChanged(v)))
                 .size(11)
                 .padding([4, 6]),
             button(text("…").size(11))
                 .padding([4, 8])
-                .on_press(Message::Aec(AecMessage::AecProjectExplorerPickStoreyDrawing)),
+                .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerPickStoreyDrawing)),
         ]
         .spacing(6)
         .align_y(iced::Center),
         button(text(t!("Add Storey")).size(11))
             .style(button::primary)
             .padding([5, 12])
-            .on_press(Message::Aec(AecMessage::AecProjectExplorerAddStorey)),
+            .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerAddStorey)),
     ]
     .spacing(5)
     .into()

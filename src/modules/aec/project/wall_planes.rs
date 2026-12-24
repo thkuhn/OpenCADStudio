@@ -5,11 +5,11 @@ use acadrust::xdata::ExtendedDataRecord;
 use acadrust::Handle;
 use uuid::Uuid;
 
-use crate::modules::aec::engine::control_plane::ControlPlane;
-use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-use crate::modules::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::control_plane::ControlPlane;
+use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+use crate::app::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::engine::project::ProjectFile;
 use crate::scene::Scene;
 
 pub const UNBOUND_LABEL: &str = "(none)";
@@ -180,7 +180,7 @@ pub fn apply_wall_plane_choice(
     choice: &str,
     library: Option<&StyleLibrary>,
 ) -> bool {
-    let Some(entity) = scene.document.get_entity(handle) else {
+    let Some(entity) = scene.session.document.get_entity(handle) else {
         return false;
     };
     let (x, y) = match entity {
@@ -223,8 +223,8 @@ pub fn apply_wall_plane_choice(
     }
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, handle, record);
-    if let Some(acadrust::EntityType::LwPolyline(pl)) = scene.document.get_entity_mut(handle) {
+    write_aec_record(&mut scene.session.document, handle, record);
+    if let Some(acadrust::EntityType::LwPolyline(pl)) = scene.session.document.get_entity_mut(handle) {
         pl.elevation = wall.base_origin[2];
     }
     if let Ok(touched) = regenerate_wall_representation(scene, handle, library) {
@@ -240,7 +240,7 @@ pub fn apply_wall_plane_choice(
 }
 
 pub fn apply_wall_base_z(scene: &mut Scene, handle: Handle, z: f64) -> bool {
-    let Some(entity) = scene.document.get_entity(handle) else {
+    let Some(entity) = scene.session.document.get_entity(handle) else {
         return false;
     };
     let Some(mut wall) = wall_from_entity(entity) else {
@@ -252,9 +252,9 @@ pub fn apply_wall_base_z(scene: &mut Scene, handle: Handle, z: f64) -> bool {
     wall.base_origin[2] = z;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    let ok = write_aec_record(&mut scene.document, handle, record);
+    let ok = write_aec_record(&mut scene.session.document, handle, record);
     if ok {
-        if let Some(acadrust::EntityType::LwPolyline(pl)) = scene.document.get_entity_mut(handle) {
+        if let Some(acadrust::EntityType::LwPolyline(pl)) = scene.session.document.get_entity_mut(handle) {
             pl.elevation = z;
         }
     }
@@ -333,7 +333,7 @@ pub(crate) fn parse_plane_choice(project: Option<&ProjectFile>, choice: &str) ->
 /// Deletes a custom control plane from a storey in the project, refusing to delete
 /// the main floor or ceiling plane. Returns true if the plane was removed.
 pub fn delete_control_plane_from_storey(
-    storey: &mut crate::modules::aec::engine::project::StoreyRef,
+    storey: &mut crate::app::aec::engine::project::StoreyRef,
     plane_id: Uuid,
 ) -> bool {
     storey.delete_plane(plane_id)
@@ -343,9 +343,9 @@ pub fn delete_control_plane_from_storey(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::control_plane::resolve_wall_height;
-    use crate::modules::aec::engine::project::StoreyRef;
-    use crate::modules::aec::engine::wall::Wall;
+    use crate::app::aec::engine::control_plane::resolve_wall_height;
+    use crate::app::aec::engine::project::StoreyRef;
+    use crate::app::aec::engine::wall::Wall;
 
     #[test]
     fn offset_changes_resolved_height() {
@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn parse_plane_choice_by_name() {
-        use crate::modules::aec::engine::project::{Building, ProjectFile};
+        use crate::app::aec::engine::project::{Building, ProjectFile};
         let storey = StoreyRef::new_with_height("EG", 0.0, 3.0, "eg.dwg");
         let floor_id = storey.floor_plane_id;
         let floor_name = storey.plane(floor_id).unwrap().name.clone();
@@ -407,7 +407,7 @@ mod tests {
     fn test_plane_choice_resets_offset_and_adapts_height() {
         use acadrust::entities::{LwPolyline, LwVertex};
         use acadrust::types::Vector2;
-        use crate::modules::aec::engine::project::{Building, ProjectFile};
+        use crate::app::aec::engine::project::{Building, ProjectFile};
         let mut project = ProjectFile::default();
         let mut building = Building::new("Haus");
         let eg = StoreyRef::new_with_height("EG", 0.0, 2.80, "eg.dwg");
@@ -426,18 +426,18 @@ mod tests {
         let handle = scene.add_entity(acadrust::EntityType::LwPolyline(poly));
         let mut rec = ExtendedDataRecord::new(AEC_APPID);
         rec.values = wall_record_for_wall(&wall);
-        write_aec_record(&mut scene.document, handle, rec);
+        write_aec_record(&mut scene.session.document, handle, rec);
 
         // Bind BasePlane to EG_ELEVATION
         let ok_base = apply_wall_plane_choice(&mut scene, Some(&project), handle, true, "EG_ELEVATION", None);
         assert!(ok_base);
-        let w_base = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_base = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(w_base.base_offset, 0.0);
 
         // Bind TopPlane to OG_ELEVATION (Z=2.80) -> Height should automatically adapt to 2.80m
         let ok_top = apply_wall_plane_choice(&mut scene, Some(&project), handle, false, "OG_ELEVATION", None);
         assert!(ok_top);
-        let w_top = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_top = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(w_top.top_offset, 0.0);
         assert!((w_top.height - 2.80).abs() < 1e-5);
     }
@@ -446,8 +446,8 @@ mod tests {
     fn explicit_unbound_choice_clears_plane_id_and_facets_and_sets_flat_height() {
         use acadrust::entities::{LwPolyline, LwVertex};
         use acadrust::types::Vector2;
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-        use crate::modules::aec::engine::project::{Building, ProjectFile};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::project::{Building, ProjectFile};
 
         let mut project = ProjectFile::default();
         let mut building = Building::new("Haus");
@@ -477,13 +477,13 @@ mod tests {
         let handle = scene.add_entity(acadrust::EntityType::LwPolyline(poly));
         let mut rec = ExtendedDataRecord::new(AEC_APPID);
         rec.values = wall_record_for_wall(&wall);
-        write_aec_record(&mut scene.document, handle, rec);
+        write_aec_record(&mut scene.session.document, handle, rec);
 
         // Bind Base and Top planes
         apply_wall_plane_choice(&mut scene, Some(&project), handle, true, "EG_ELEVATION", None);
         apply_wall_plane_choice(&mut scene, Some(&project), handle, false, "ShedRoof", None);
 
-        let w_bound = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_bound = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(w_bound.top_plane_id, Some(roof_id));
         assert!(w_bound.is_sloped());
         assert_eq!(w_bound.top_facets.len(), 1);
@@ -491,7 +491,7 @@ mod tests {
         // Explicit unbind to "(none)"
         apply_wall_plane_choice(&mut scene, Some(&project), handle, false, "(none)", None);
 
-        let w_unbound = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_unbound = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(w_unbound.top_plane_id, None);
         assert_eq!(w_unbound.top_plane_name, None);
         assert!(!w_unbound.is_sloped());
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn delete_control_plane_from_storey_removes_custom_plane_and_refuses_floor_ceiling() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
 
         let mut eg = StoreyRef::new_with_height("EG", 0.0, 2.80, "eg.dwg");
         let floor_id = eg.floor_plane_id;
@@ -529,8 +529,8 @@ mod tests {
 
     #[test]
     fn test_dropdown_plane_formatting_and_disambiguation() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-        use crate::modules::aec::engine::project::{Building, ProjectFile};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::project::{Building, ProjectFile};
 
         let mut project = ProjectFile::default();
         let mut building = Building::new("Hauptgebaeude");
@@ -622,8 +622,8 @@ mod tests {
 
     #[test]
     fn test_parse_plane_choice_resilience_and_stale_labels() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-        use crate::modules::aec::engine::project::{Building, ProjectFile};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::project::{Building, ProjectFile};
 
         let mut project = ProjectFile::default();
         let mut building = Building::new("Haus");
@@ -722,8 +722,8 @@ mod tests {
     fn test_apply_wall_plane_choice_stores_pure_name_in_xdata() {
         use acadrust::entities::{LwPolyline, LwVertex};
         use acadrust::types::Vector2;
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-        use crate::modules::aec::engine::project::{Building, ProjectFile};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::project::{Building, ProjectFile};
 
         let mut project = ProjectFile::default();
         let mut building = Building::new("Haus");
@@ -759,7 +759,7 @@ mod tests {
         let handle = scene.add_entity(acadrust::EntityType::LwPolyline(poly));
         let mut rec = ExtendedDataRecord::new(AEC_APPID);
         rec.values = wall_record_for_wall(&wall);
-        write_aec_record(&mut scene.document, handle, rec);
+        write_aec_record(&mut scene.session.document, handle, rec);
 
         // Apply formatted choice with storey disambiguation and Z value
         let ok_base = apply_wall_plane_choice(
@@ -771,7 +771,7 @@ mod tests {
             None,
         );
         assert!(ok_base);
-        let w_base = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_base = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         // XDATA must store pure name "Floor", NOT "Floor [EG] (Z = 0.000 m)"
         assert_eq!(w_base.base_plane_name, Some("Floor".to_string()));
 
@@ -785,13 +785,13 @@ mod tests {
             None,
         );
         assert!(ok_top);
-        let w_top = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_top = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         // XDATA must store pure name "Dach (Nord)", NOT "Dach (Nord) (Z ≈ ...)"
         assert_eq!(w_top.top_plane_name, Some("Dach (Nord)".to_string()));
 
         // Explicit unbind
         apply_wall_plane_choice(&mut scene, Some(&project), handle, false, "(none)", None);
-        let w_unbound = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_unbound = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(w_unbound.top_plane_name, None);
         assert_eq!(w_unbound.top_plane_id, None);
     }

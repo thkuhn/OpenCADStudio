@@ -3,7 +3,7 @@
 use iced::Task;
 
 use crate::app::{Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_style_wall_edit(&mut self, msg: AecMessage) -> Task<Message> {
@@ -13,7 +13,7 @@ impl OpenCADStudio {
                 Task::none()
             }
             AecMessage::AecStyleManagerSelectMaterial(id) => {
-                let material = crate::modules::aec::engine::library::combined_material_entries(
+                let material = crate::app::aec::engine::library::combined_material_entries(
                     self.aec.aec_project_explorer_file.as_ref(),
                 )
                 .into_iter()
@@ -56,7 +56,7 @@ impl OpenCADStudio {
             }
             AecMessage::AecStyleManagerSelectWallStyle(id) => {
                 self.refresh_aec_material_linetype_combo();
-                let wall_style = crate::modules::aec::engine::library::combined_wall_style_entries(
+                let wall_style = crate::app::aec::engine::library::combined_wall_style_entries(
                     self.aec.aec_project_explorer_file.as_ref(),
                 )
                 .into_iter()
@@ -85,22 +85,22 @@ impl OpenCADStudio {
                             // formula strings alike.
                             thickness: l.thickness.to_cm_display_string(),
                             function: match &l.function {
-                                crate::modules::aec::engine::wall_style::LayerFunction::Structural => {
+                                crate::app::aec::engine::wall_style::LayerFunction::Structural => {
                                     "Structural".to_string()
                                 }
-                                crate::modules::aec::engine::wall_style::LayerFunction::Insulation => {
+                                crate::app::aec::engine::wall_style::LayerFunction::Insulation => {
                                     "Insulation".to_string()
                                 }
-                                crate::modules::aec::engine::wall_style::LayerFunction::Finish => {
+                                crate::app::aec::engine::wall_style::LayerFunction::Finish => {
                                     "Finish".to_string()
                                 }
-                                crate::modules::aec::engine::wall_style::LayerFunction::Other(s) => s.clone(),
+                                crate::app::aec::engine::wall_style::LayerFunction::Other(s) => s.clone(),
                             },
                             axis_offset: l.axis_offset.to_cm_display_string(),
-                            bottom_offset: crate::modules::aec::engine::wall_style::LayerValue::format_cm(
+                            bottom_offset: crate::app::aec::engine::wall_style::LayerValue::format_cm(
                                 l.bottom_offset * 100.0,
                             ),
-                            top_offset: crate::modules::aec::engine::wall_style::LayerValue::format_cm(
+                            top_offset: crate::app::aec::engine::wall_style::LayerValue::format_cm(
                                 l.top_offset * 100.0,
                             ),
                             layer_override: l.layer_override.clone().unwrap_or_default(),

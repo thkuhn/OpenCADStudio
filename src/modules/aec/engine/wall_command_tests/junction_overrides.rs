@@ -44,13 +44,13 @@ fn junction_override_absent_on_old_format_entity_is_backward_compatible() {
     // tag. Reading must not panic and must simply report `None`.
     let mut scene = Scene::new();
     let wall = add_multi_layer_wall(&mut scene);
-    let entity = scene.document.get_entity(wall).unwrap();
+    let entity = scene.session.document.get_entity(wall).unwrap();
     assert!(wall_from_entity(entity).is_some(), "old-format wall still loads");
     assert_eq!(read_junction_override(&scene, wall, 0), None);
     assert_eq!(read_junction_override(&scene, wall, 1), None);
 }
 
-/// Mirrors the `Message::Aec(AecMessage::WallJunctionOverrideSetStyle)` handler in
+/// Mirrors the `crate::app::aec::msg(AecMessage::WallJunctionOverrideSetStyle)` handler in
 /// `app/update/mod.rs`: read the existing override (if any), set
 /// `default_style`, write it back, then trigger the same immediate
 /// regeneration the context-menu action performs.
@@ -74,7 +74,7 @@ fn wall_junction_context_menu_set_style_persists_and_regenerates() {
     );
 }
 
-/// Mirrors the `Message::Aec(AecMessage::WallJunctionOverrideReset)` handler: remove the
+/// Mirrors the `crate::app::aec::msg(AecMessage::WallJunctionOverrideReset)` handler: remove the
 /// override for the junction and regenerate. `read_junction_override`
 /// must report `None` afterward.
 #[test]
@@ -535,12 +535,12 @@ fn t_junction_multilayer_regeneration_preserves_boundaries() {
     let stem_geom = get_wall_vertices(&scene, stem);
     assert_eq!(stem_geom.len(), 2);
 
-    let stem_wall = wall_from_entity(scene.document.get_entity(stem).unwrap()).unwrap();
+    let stem_wall = wall_from_entity(scene.session.document.get_entity(stem).unwrap()).unwrap();
     assert!(!stem_wall.derived_handles.is_empty(), "stem must have derived display entities");
 
     let mut contour_min_ys: Vec<f64> = Vec::new();
     for dh in &stem_wall.derived_handles {
-        if let Some(entity) = scene.document.get_entity(*dh) {
+        if let Some(entity) = scene.session.document.get_entity(*dh) {
             if let Some(rec) = read_aec_record(entity) {
                 if let [XDataValue::String(kind), _, XDataValue::String(role)] = rec.values.as_slice() {
                     if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {
@@ -582,12 +582,12 @@ fn x_crossing_multilayer_regeneration_preserves_boundaries() {
     assert!(regenerate_wall_representation(&mut scene, through, None).is_ok());
     assert!(regenerate_wall_representation(&mut scene, cross, None).is_ok());
 
-    let cross_wall = wall_from_entity(scene.document.get_entity(cross).unwrap()).unwrap();
+    let cross_wall = wall_from_entity(scene.session.document.get_entity(cross).unwrap()).unwrap();
     assert!(!cross_wall.derived_handles.is_empty(), "crossing wall must have derived entities");
 
     let mut cross_contour_polys: Vec<LwPolyline> = Vec::new();
     for dh in &cross_wall.derived_handles {
-        if let Some(entity) = scene.document.get_entity(*dh) {
+        if let Some(entity) = scene.session.document.get_entity(*dh) {
             if let Some(rec) = read_aec_record(entity) {
                 if let [XDataValue::String(kind), _, XDataValue::String(role)] = rec.values.as_slice() {
                     if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {
@@ -622,10 +622,10 @@ fn x_crossing_multilayer_regeneration_preserves_boundaries() {
     }
 
     // Through wall finish (insulation on y in [0.1, 0.15]) receives notch around x=5
-    let through_wall = wall_from_entity(scene.document.get_entity(through).unwrap()).unwrap();
+    let through_wall = wall_from_entity(scene.session.document.get_entity(through).unwrap()).unwrap();
     let mut through_contour_polys: Vec<LwPolyline> = Vec::new();
     for dh in &through_wall.derived_handles {
-        if let Some(entity) = scene.document.get_entity(*dh) {
+        if let Some(entity) = scene.session.document.get_entity(*dh) {
             if let Some(rec) = read_aec_record(entity) {
                 if let [XDataValue::String(kind), _, XDataValue::String(role)] = rec.values.as_slice() {
                     if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {
@@ -685,10 +685,10 @@ fn x_crossing_preserves_endpoint_l_miter_on_regeneration() {
     assert!(regenerate_wall_representation(&mut scene, cross, None).is_ok());
     assert!(regenerate_wall_representation(&mut scene, corner, None).is_ok());
 
-    let cross_wall = wall_from_entity(scene.document.get_entity(cross).unwrap()).unwrap();
+    let cross_wall = wall_from_entity(scene.session.document.get_entity(cross).unwrap()).unwrap();
     let mut cross_contour_polys: Vec<LwPolyline> = Vec::new();
     for dh in &cross_wall.derived_handles {
-        if let Some(entity) = scene.document.get_entity(*dh) {
+        if let Some(entity) = scene.session.document.get_entity(*dh) {
             if let Some(rec) = read_aec_record(entity) {
                 if let [XDataValue::String(kind), _, XDataValue::String(role)] = rec.values.as_slice() {
                     if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {
@@ -753,10 +753,10 @@ fn x_crossing_multiple_crossings_splits_into_three_rings() {
     assert!(regenerate_wall_representation(&mut scene, through2, None).is_ok());
     assert!(regenerate_wall_representation(&mut scene, cross, None).is_ok());
 
-    let cross_wall = wall_from_entity(scene.document.get_entity(cross).unwrap()).unwrap();
+    let cross_wall = wall_from_entity(scene.session.document.get_entity(cross).unwrap()).unwrap();
     let mut cross_contour_polys: Vec<LwPolyline> = Vec::new();
     for dh in &cross_wall.derived_handles {
-        if let Some(entity) = scene.document.get_entity(*dh) {
+        if let Some(entity) = scene.session.document.get_entity(*dh) {
             if let Some(rec) = read_aec_record(entity) {
                 if let [XDataValue::String(kind), _, XDataValue::String(role)] = rec.values.as_slice() {
                     if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {
@@ -853,10 +853,10 @@ fn x_crossing_l_miter_plus_two_crossings_three_rings() {
         assert!(regenerate_wall_representation(&mut scene, h, None).is_ok());
     }
 
-    let cross_wall = wall_from_entity(scene.document.get_entity(cross).unwrap()).unwrap();
+    let cross_wall = wall_from_entity(scene.session.document.get_entity(cross).unwrap()).unwrap();
     let mut cross_contour_polys: Vec<LwPolyline> = Vec::new();
     for dh in &cross_wall.derived_handles {
-        if let Some(entity) = scene.document.get_entity(*dh) {
+        if let Some(entity) = scene.session.document.get_entity(*dh) {
             if let Some(rec) = read_aec_record(entity) {
                 if let [XDataValue::String(kind), _, XDataValue::String(role)] = rec.values.as_slice() {
                     if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {
@@ -937,10 +937,10 @@ fn x_crossing_join_two_walls_in_document_direct_command_path() {
 
     // Crossing wall: must have 2 split stem rings per layer (6 contour polylines total),
     // and neither ring penetrates the through core band y in [-0.10, 0.10].
-    let cross_wall = wall_from_entity(scene.document.get_entity(cross).unwrap()).unwrap();
+    let cross_wall = wall_from_entity(scene.session.document.get_entity(cross).unwrap()).unwrap();
     let mut cross_polys: Vec<LwPolyline> = Vec::new();
     for dh in &cross_wall.derived_handles {
-        if let Some(entity) = scene.document.get_entity(*dh) {
+        if let Some(entity) = scene.session.document.get_entity(*dh) {
             if let Some(rec) = read_aec_record(entity) {
                 if let [XDataValue::String(kind), _, XDataValue::String(role)] = rec.values.as_slice() {
                     if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {
@@ -1042,10 +1042,10 @@ fn x_crossing_polyline_double_cross_via_direct_command_join() {
     );
 
     // Polyline crossing wall: all contour polylines must be clear of through core band y in [-0.10, 0.10]
-    let poly_wall = wall_from_entity(scene.document.get_entity(poly).unwrap()).unwrap();
+    let poly_wall = wall_from_entity(scene.session.document.get_entity(poly).unwrap()).unwrap();
     let mut poly_polys: Vec<LwPolyline> = Vec::new();
     for dh in &poly_wall.derived_handles {
-        if let Some(entity) = scene.document.get_entity(*dh) {
+        if let Some(entity) = scene.session.document.get_entity(*dh) {
             if let Some(rec) = read_aec_record(entity) {
                 if let [XDataValue::String(kind), _, XDataValue::String(role)] = rec.values.as_slice() {
                     if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {

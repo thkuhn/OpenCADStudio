@@ -9,19 +9,19 @@ use iced::widget::{
 use iced::{Alignment, Border, Color, Element, Fill, Length, Point, Rectangle, Theme};
 
 use crate::app::{AecMessage, Message, StylePickerTarget};
-use crate::modules::aec::engine::display_component::SlabComponentSlot;
-use crate::modules::aec::engine::library::{LibrarySource, StyleLibrary};
-use crate::modules::aec::engine::project::ProjectFile;
-use crate::modules::aec::engine::slab_style::SlabStyleLayer;
-use crate::modules::aec::state::AecSlabPreviewMode;
-use crate::modules::aec::styles::slab_style_manager::{
+use crate::app::aec::engine::display_component::SlabComponentSlot;
+use crate::app::aec::engine::library::{LibrarySource, StyleLibrary};
+use crate::app::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::slab_style::SlabStyleLayer;
+use crate::app::aec::state::AecSlabPreviewMode;
+use crate::app::aec::styles::slab_style_manager::{
     preview_paths_for_mode, SlabPreviewPath, EDITABLE_SLOTS,
 };
-use crate::modules::aec::engine::style_common::StyleOrigin;
-use crate::modules::aec::ui::aec_ui_util::muted;
-use crate::modules::aec::ui::style_manager::actions::{self, ActionMessages};
-use crate::modules::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
-use crate::modules::aec::ui::style_manager::StyleParts;
+use crate::app::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::ui::aec_ui_util::muted;
+use crate::app::aec::ui::style_manager::actions::{self, ActionMessages};
+use crate::app::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
+use crate::app::aec::ui::style_manager::StyleParts;
 use crate::t;
 
 
@@ -33,8 +33,8 @@ pub struct SlabStyleFormState<'a> {
     pub parent_name: Option<String>,
     pub structural_style_id: Option<&'a str>,
     pub finish_style_id: Option<&'a str>,
-    pub referenced_structural: Option<&'a crate::modules::aec::engine::slab_style::SlabStructuralStyle>,
-    pub referenced_finish: Option<&'a crate::modules::aec::engine::slab_style::FloorFinishStyle>,
+    pub referenced_structural: Option<&'a crate::app::aec::engine::slab_style::SlabStructuralStyle>,
+    pub referenced_finish: Option<&'a crate::app::aec::engine::slab_style::FloorFinishStyle>,
     pub all_slab_styles: Vec<(&'a str, &'a str)>,
     pub all_structural_styles: Vec<(&'a str, &'a str)>,
     pub all_finish_styles: Vec<(&'a str, &'a str)>,
@@ -58,7 +58,7 @@ pub fn parts<'a>(
     selected_id: Option<&'a str>,
     form: Option<SlabStyleFormState<'a>>,
 ) -> StyleParts<'a> {
-    let entries = crate::modules::aec::engine::library::combined_slab_style_entries_with_session(
+    let entries = crate::app::aec::engine::library::combined_slab_style_entries_with_session(
         project,
         session_library,
     );
@@ -99,9 +99,9 @@ pub fn parts<'a>(
             new_label: t!("+ Neuer Deckenstil").into_owned(),
             filter,
             selected: selected_id,
-            on_filter: |s| Message::Aec(AecMessage::AecSlabStyleManagerFilter(s)),
-            on_select: |id| Message::Aec(AecMessage::AecSlabStyleManagerSelect(id)),
-            on_new: Message::Aec(AecMessage::AecSlabStyleManagerNew),
+            on_filter: |s| crate::app::aec::msg(AecMessage::AecSlabStyleManagerFilter(s)),
+            on_select: |id| crate::app::aec::msg(AecMessage::AecSlabStyleManagerSelect(id)),
+            on_new: crate::app::aec::msg(AecMessage::AecSlabStyleManagerNew),
         },
         &rows,
     );
@@ -110,7 +110,7 @@ pub fn parts<'a>(
     let is_new = form.as_ref().map(|f| f.is_new).unwrap_or(true);
     let selected_source = selected_id.and_then(|id| source_by_id.get(id).copied());
     let has_standard = selected_id.is_some_and(|id| {
-        crate::modules::aec::engine::library::load_or_seed()
+        crate::app::aec::engine::library::load_or_seed()
             .slab_styles
             .iter()
             .any(|s| s.style.id == id)
@@ -131,12 +131,12 @@ pub fn parts<'a>(
     let actions = open.then(|| {
         actions::view(
             ActionMessages {
-                save_apply: Message::Aec(AecMessage::AecSlabStyleManagerSaveAndApply),
-                save: Message::Aec(AecMessage::AecSlabStyleManagerSave),
-                duplicate: Message::Aec(AecMessage::AecSlabStyleManagerDuplicate),
-                delete: Message::Aec(AecMessage::AecSlabStyleManagerDelete),
-                to_standard: Message::Aec(AecMessage::AecStyleManagerCopySlabStyleToGlobal),
-                to_project: Message::Aec(AecMessage::AecStyleManagerCopySlabStyleToProject),
+                save_apply: crate::app::aec::msg(AecMessage::AecSlabStyleManagerSaveAndApply),
+                save: crate::app::aec::msg(AecMessage::AecSlabStyleManagerSave),
+                duplicate: crate::app::aec::msg(AecMessage::AecSlabStyleManagerDuplicate),
+                delete: crate::app::aec::msg(AecMessage::AecSlabStyleManagerDelete),
+                to_standard: crate::app::aec::msg(AecMessage::AecStyleManagerCopySlabStyleToGlobal),
+                to_project: crate::app::aec::msg(AecMessage::AecStyleManagerCopySlabStyleToProject),
             },
             is_new,
             selected_source.map(StyleOrigin::from),
@@ -150,7 +150,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
     let name_input = text_input(t!("Style name").as_ref(), form.name)
         .size(11)
         .padding([4, 8])
-        .on_input(|s| Message::Aec(AecMessage::AecSlabStyleManagerNameChanged(s)));
+        .on_input(|s| crate::app::aec::msg(AecMessage::AecSlabStyleManagerNameChanged(s)));
 
     let parent_label = form
         .parent_name
@@ -161,7 +161,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
     let parent_btn = button(text(format!("{}: {}", t!("Basisstil"), parent_label)).size(11))
         .padding([4, 8])
         .style(button::secondary)
-        .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
+        .on_press(crate::app::aec::msg(AecMessage::AecStylePickerOpen(
             StylePickerTarget::SlabStyleParent,
         )));
 
@@ -185,7 +185,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
     let struct_pick = pick_list(struct_selected, struct_options, |opt| opt.1.clone())
         .on_select(|(id, _)| {
             let val = if id.is_empty() { None } else { Some(id) };
-            Message::Aec(AecMessage::AecSlabStyleManagerStructuralStyleChanged(val))
+            crate::app::aec::msg(AecMessage::AecSlabStyleManagerStructuralStyleChanged(val))
         })
         .text_size(10)
         .padding([3, 6]);
@@ -200,7 +200,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
     let finish_pick = pick_list(finish_selected, finish_options, |opt| opt.1.clone())
         .on_select(|(id, _)| {
             let val = if id.is_empty() { None } else { Some(id) };
-            Message::Aec(AecMessage::AecSlabStyleManagerFinishStyleChanged(val))
+            crate::app::aec::msg(AecMessage::AecSlabStyleManagerFinishStyleChanged(val))
         })
         .text_size(10)
         .padding([3, 6]);
@@ -229,7 +229,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
                 button::secondary
             })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecSlabStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecSlabStyleManagerSetPreviewMode(
                 AecSlabPreviewMode::CrossSection,
             ))),
         button(text(t!("Deckenspiegel (2D)")).size(10))
@@ -239,7 +239,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
                 button::secondary
             })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecSlabStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecSlabStyleManagerSetPreviewMode(
                 AecSlabPreviewMode::ReflectedCeilingPlan,
             ))),
         button(text(t!("Isometrie (3D)")).size(10))
@@ -249,7 +249,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
                 button::secondary
             })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecSlabStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecSlabStyleManagerSetPreviewMode(
                 AecSlabPreviewMode::Model3D,
             ))),
     ]
@@ -263,7 +263,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
             mode: form.preview_mode,
             layers: form.effective_layers.clone(),
             selected: form.selected_layer,
-            on_select: |i| Message::Aec(AecMessage::AecSlabStyleManagerPreviewLayerSelect(i)),
+            on_select: |i| crate::app::aec::msg(AecMessage::AecSlabStyleManagerPreviewLayerSelect(i)),
         })
         .width(Fill)
         .height(140),
@@ -302,7 +302,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
 
         for (i, layer) in fs.layers.iter().enumerate() {
             let th = match layer.thickness {
-                crate::modules::aec::engine::slab_style::LayerValue::Fixed(v) => v * 100.0,
+                crate::app::aec::engine::slab_style::LayerValue::Fixed(v) => v * 100.0,
                 _ => 0.0,
             };
             finish_th_cm += th;
@@ -369,7 +369,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
 
         for (i, layer) in ss.layers.iter().enumerate() {
             let th = match layer.thickness {
-                crate::modules::aec::engine::slab_style::LayerValue::Fixed(v) => v * 100.0,
+                crate::app::aec::engine::slab_style::LayerValue::Fixed(v) => v * 100.0,
                 _ => 0.0,
             };
             struct_th_cm += th;
@@ -447,16 +447,16 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
     .spacing(4);
 
     let slots_title = text(t!("Komponenten-Sichtbarkeit:")).size(10).style(muted);
-    let profile_picker = crate::modules::aec::ui::style_manager::forms::plan_overrides::plan_override_section(
-        crate::modules::aec::ui::style_manager::forms::plan_overrides::PlanOverrideProps {
+    let profile_picker = crate::app::aec::ui::style_manager::forms::plan_overrides::plan_override_section(
+        crate::app::aec::ui::style_manager::forms::plan_overrides::PlanOverrideProps {
             all_names: &form.display_config_names,
             existing: &form.existing_overrides,
             selected: form.profile_selected,
             default_key: "",
         },
-        |n| Message::Aec(AecMessage::AecSlabStyleManagerProfileSelect(n)),
-        |n| Message::Aec(AecMessage::AecSlabStyleManagerProfileSelect(n)),
-        |n| Message::Aec(AecMessage::AecSlabStyleManagerProfileRemove(n)),
+        |n| crate::app::aec::msg(AecMessage::AecSlabStyleManagerProfileSelect(n)),
+        |n| crate::app::aec::msg(AecMessage::AecSlabStyleManagerProfileSelect(n)),
+        |n| crate::app::aec::msg(AecMessage::AecSlabStyleManagerProfileRemove(n)),
     );
     let mut slots_row = row![slots_title].spacing(8).align_y(Alignment::Center);
     for slot in EDITABLE_SLOTS {
@@ -478,7 +478,7 @@ fn form_view<'a>(form: SlabStyleFormState<'a>) -> Element<'a, Message> {
                 button::secondary
             })
             .padding([2, 6])
-            .on_press(Message::Aec(
+            .on_press(crate::app::aec::msg(
                 AecMessage::AecSlabStyleManagerProfileSlotVisibilityToggle(slot_copy, !is_vis),
             ));
         slots_row = slots_row.push(btn);
@@ -711,13 +711,13 @@ impl Program<Message> for SlabPreviewCanvas {
 #[cfg(test)]
 mod hit_tests {
     use super::*;
-    use crate::modules::aec::engine::slab_style::{LayerValue, SlabStyleLayer};
+    use crate::app::aec::engine::slab_style::{LayerValue, SlabStyleLayer};
 
     fn layer(th_m: f64) -> SlabStyleLayer {
         SlabStyleLayer::new(
             "mat",
             LayerValue::Fixed(th_m),
-            crate::modules::aec::engine::wall_style::LayerFunction::Structural,
+            crate::app::aec::engine::wall_style::LayerFunction::Structural,
         )
     }
 

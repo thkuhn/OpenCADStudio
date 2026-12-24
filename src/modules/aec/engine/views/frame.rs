@@ -76,11 +76,11 @@ pub fn resolve_view_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::views::provenance::{
+    use crate::app::aec::engine::views::provenance::{
         DepthInterval, ElementRef, FeatureKey, Geometry2d, PrimitiveId, ResolvedStyle,
         SourceReference, SourceSet,
     };
-    use crate::modules::aec::engine::views::{ElementId, ModelId, ModelViewId, PaperMm, Point2};
+    use crate::app::aec::engine::views::{ElementId, ModelId, ModelViewId, PaperMm, Point2};
 
     #[test]
     fn frame_collects_occluders_and_graphics_without_losing_primitives() {

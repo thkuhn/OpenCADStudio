@@ -113,7 +113,7 @@ pub fn write_storey_link(scene: &mut Scene, storey_ref: &StoreyRef) -> Handle {
         storey_ref.derived_elevation(),
         storey_ref.derived_height(),
     );
-    let existing_link = scene.document.entities().find_map(|entity| {
+    let existing_link = scene.session.document.entities().find_map(|entity| {
         let (storey_id, storey, project_id) = storey_from_entity(entity)?;
         project_id.map(|project_id| (storey_id, storey, project_id, entity.common().handle))
     });
@@ -134,7 +134,7 @@ pub fn write_storey_link(scene: &mut Scene, storey_ref: &StoreyRef) -> Handle {
         }
     };
     write_aec_record(
-        &mut scene.document,
+        &mut scene.session.document,
         handle,
         storey_record(storey_id, &cache, Some(storey_ref.id)),
     );
@@ -156,7 +156,7 @@ pub fn find_storey_handle(doc: &CadDocument, storey_id: u32) -> Option<Handle> {
 /// Ensure a storey entity exists for `storey_id`. Creates a POINT carrier with
 /// `STOREY` XDATA when missing (using `storey` metadata, or a default Level N).
 pub fn ensure_storey_entity(scene: &mut Scene, storey_id: u32, storey: Option<&Storey>) -> Handle {
-    if let Some(h) = find_storey_handle(&scene.document, storey_id) {
+    if let Some(h) = find_storey_handle(&scene.session.document, storey_id) {
         return h;
     }
     let s = storey.cloned().unwrap_or_else(|| {
@@ -168,7 +168,7 @@ pub fn ensure_storey_entity(scene: &mut Scene, storey_id: u32, storey: Option<&S
     });
     let point = EntityType::Point(Point::at(Vector3::new(0.0, 0.0, s.elevation)));
     let handle = scene.add_entity(point);
-    write_aec_record(&mut scene.document, handle, storey_record(storey_id, &s, None));
+    write_aec_record(&mut scene.session.document, handle, storey_record(storey_id, &s, None));
     handle
 }
 
@@ -182,15 +182,15 @@ mod storey_link_tests {
         let storey_ref = StoreyRef::new_with_height("First Floor", 3.25, 2.85, "first.dwg");
 
         let handle = write_storey_link(&mut scene, &storey_ref);
-        let (storey_id, storey, project_id) = linked_storey(&scene.document).unwrap();
+        let (storey_id, storey, project_id) = linked_storey(&scene.session.document).unwrap();
 
         assert_eq!(storey_id, 0);
         assert_eq!(project_id, storey_ref.id);
         assert_eq!(storey.name, "First Floor");
         assert_eq!(storey.elevation, storey_ref.derived_elevation());
         assert_eq!(storey.height, storey_ref.derived_height());
-        assert_eq!(scene.document.get_entity(handle).unwrap().common().handle, handle);
-        assert!(linked_storey(&Scene::new().document).is_none());
+        assert_eq!(scene.session.document.get_entity(handle).unwrap().common().handle, handle);
+        assert!(linked_storey(&Scene::new().session.document).is_none());
     }
 
     #[test]
@@ -199,16 +199,16 @@ mod storey_link_tests {
         let storey = Storey::new("Legacy", 1.5, 3.0);
         let handle = scene.add_entity(EntityType::Point(Point::at(Vector3::new(0.0, 0.0, 1.5))));
         write_aec_record(
-            &mut scene.document,
+            &mut scene.session.document,
             handle,
             storey_record(4, &storey, None),
         );
 
         assert_eq!(
-            storey_from_entity(scene.document.get_entity(handle).unwrap()),
+            storey_from_entity(scene.session.document.get_entity(handle).unwrap()),
             Some((4, storey, None))
         );
-        assert!(linked_storey(&scene.document).is_none());
+        assert!(linked_storey(&scene.session.document).is_none());
     }
 
     #[test]
@@ -220,8 +220,8 @@ mod storey_link_tests {
         let link_handle = write_storey_link(&mut scene, &storey_ref);
 
         assert_ne!(index_handle, link_handle);
-        assert_eq!(storey_from_entity(scene.document.get_entity(index_handle).unwrap()).unwrap().2, None);
-        assert_eq!(linked_storey(&scene.document).unwrap().2, storey_ref.id);
+        assert_eq!(storey_from_entity(scene.session.document.get_entity(index_handle).unwrap()).unwrap().2, None);
+        assert_eq!(linked_storey(&scene.session.document).unwrap().2, storey_ref.id);
     }
 
     #[test]
@@ -231,7 +231,7 @@ mod storey_link_tests {
         let original = Storey::new("Cached old", 0.0, 3.0);
         let handle = scene.add_entity(EntityType::Point(Point::at(Vector3::new(0.0, 0.0, 0.0))));
         write_aec_record(
-            &mut scene.document,
+            &mut scene.session.document,
             handle,
             storey_record(12, &original, Some(original_ref.id)),
         );
@@ -239,13 +239,13 @@ mod storey_link_tests {
         let updated_ref = StoreyRef::new_with_height("Updated", 4.0, 2.75, "updated.dwg");
         assert_eq!(write_storey_link(&mut scene, &updated_ref), handle);
 
-        let (storey_id, storey, project_id) = linked_storey(&scene.document).unwrap();
+        let (storey_id, storey, project_id) = linked_storey(&scene.session.document).unwrap();
         assert_eq!(storey_id, 12);
         assert_eq!(project_id, updated_ref.id);
         assert_eq!(storey.name, "Updated");
         assert_eq!(storey.elevation, updated_ref.derived_elevation());
         assert_eq!(storey.height, updated_ref.derived_height());
-        assert_eq!(scene.document.entities().count(), 1);
+        assert_eq!(scene.session.document.entities().count(), 1);
     }
 }
 
@@ -253,8 +253,8 @@ mod storey_link_tests {
 /// Filters `CHILD_HANDLES` down to entities that parse as `WALL`.
 pub fn walls_for_storey(scene: &Scene, storey_handle: Handle) -> Vec<Handle> {
     let mut out = Vec::new();
-    for child in engine::owner_index::children_of(&scene.document, storey_handle) {
-        let Some(entity) = scene.document.get_entity(child) else {
+    for child in engine::owner_index::children_of(&scene.session.document, storey_handle) {
+        let Some(entity) = scene.session.document.get_entity(child) else {
             continue;
         };
         if wall_from_entity(entity).is_some() {
@@ -266,33 +266,33 @@ pub fn walls_for_storey(scene: &Scene, storey_handle: Handle) -> Vec<Handle> {
 
 /// Register `wall_handle` under its current `storey_id` owner index.
 pub fn register_wall_in_storey(scene: &mut Scene, wall_handle: Handle) {
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return;
     };
     let Some(wall) = wall_from_entity(entity) else {
         return;
     };
     let storey_h = ensure_storey_entity(scene, wall.storey_id, None);
-    engine::owner_index::add_child(&mut scene.document, storey_h, wall_handle);
+    engine::owner_index::add_child(&mut scene.session.document, storey_h, wall_handle);
 }
 
 /// Drop `wall_handle` from its current storey owner index (if any).
 pub fn unregister_wall_from_storey(scene: &mut Scene, wall_handle: Handle) {
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return;
     };
     let Some(wall) = wall_from_entity(entity) else {
         return;
     };
-    if let Some(storey_h) = find_storey_handle(&scene.document, wall.storey_id) {
-        engine::owner_index::remove_child(&mut scene.document, storey_h, wall_handle);
+    if let Some(storey_h) = find_storey_handle(&scene.session.document, wall.storey_id) {
+        engine::owner_index::remove_child(&mut scene.session.document, storey_h, wall_handle);
     }
 }
 
 /// Change a wall's `storey_id`, reparenting the owner-index entry between
 /// storey entities and rewriting WALL XDATA.
 pub fn set_wall_storey(scene: &mut Scene, wall_handle: Handle, new_storey_id: u32) -> bool {
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(mut wall) = wall_from_entity(entity) else {
@@ -301,20 +301,20 @@ pub fn set_wall_storey(scene: &mut Scene, wall_handle: Handle, new_storey_id: u3
     if wall.storey_id == new_storey_id {
         // Still ensure membership is recorded.
         let storey_h = ensure_storey_entity(scene, new_storey_id, None);
-        engine::owner_index::add_child(&mut scene.document, storey_h, wall_handle);
+        engine::owner_index::add_child(&mut scene.session.document, storey_h, wall_handle);
         return true;
     }
-    if let Some(old_h) = find_storey_handle(&scene.document, wall.storey_id) {
-        engine::owner_index::remove_child(&mut scene.document, old_h, wall_handle);
+    if let Some(old_h) = find_storey_handle(&scene.session.document, wall.storey_id) {
+        engine::owner_index::remove_child(&mut scene.session.document, old_h, wall_handle);
     }
     wall.storey_id = new_storey_id;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    if !write_aec_record(&mut scene.document, wall_handle, record) {
+    if !write_aec_record(&mut scene.session.document, wall_handle, record) {
         return false;
     }
     let new_h = ensure_storey_entity(scene, new_storey_id, None);
-    engine::owner_index::add_child(&mut scene.document, new_h, wall_handle);
+    engine::owner_index::add_child(&mut scene.session.document, new_h, wall_handle);
     true
 }
 

@@ -4,8 +4,8 @@
 //! storey id, multi-layer snapshot, derived representation handles, and
 //! justification.
 
-use crate::modules::aec::engine::display_component::ComponentStyleOverride;
-use crate::modules::aec::engine::plan_view::PlanPhase;
+use crate::app::aec::engine::display_component::ComponentStyleOverride;
+use crate::app::aec::engine::plan_view::PlanPhase;
 use acadrust::Handle;
 
 /// A parametric multi-layer wall: a baseline polyline (owned by the host
@@ -45,9 +45,9 @@ pub struct Wall {
     pub base_normal: [f64; 3],
     pub top_origin: [f64; 3],
     pub top_normal: [f64; 3],
-    pub base_facets: Vec<crate::modules::aec::engine::control_plane::ControlPlaneFacet>,
-    pub top_facets: Vec<crate::modules::aec::engine::control_plane::ControlPlaneFacet>,
-    pub formulas: crate::modules::aec::engine::formulas::AecFormulas,
+    pub base_facets: Vec<crate::app::aec::engine::control_plane::ControlPlaneFacet>,
+    pub top_facets: Vec<crate::app::aec::engine::control_plane::ControlPlaneFacet>,
+    pub formulas: crate::app::aec::engine::formulas::AecFormulas,
 }
 
 /// One material layer in a wall's cross-section snapshot.
@@ -62,7 +62,7 @@ pub struct WallLayer {
     pub layer_override: Option<String>,
     /// Optional hatch pattern override, taking precedence over the
     /// material's own hatch pattern when rendering this layer's 2D hatch.
-    /// Additive field (mirrors [`crate::modules::aec::engine::wall_style::Layer::hatch_override`]).
+    /// Additive field (mirrors [`crate::app::aec::engine::wall_style::Layer::hatch_override`]).
     pub hatch_override: Option<String>,
     /// Stable identity copied from the style layer.
     pub layer_id: uuid::Uuid,
@@ -134,14 +134,14 @@ impl Wall {
             top_normal: [0.0, 0.0, 1.0],
             base_facets: Vec::new(),
             top_facets: Vec::new(),
-            formulas: crate::modules::aec::engine::formulas::AecFormulas::default(),
+            formulas: crate::app::aec::engine::formulas::AecFormulas::default(),
         }
     }
 
     /// Bind floor/ceiling of `storey` and bake height at `(x, y)`.
     pub fn bind_storey_planes(
         &mut self,
-        storey: &crate::modules::aec::engine::project::StoreyRef,
+        storey: &crate::app::aec::engine::project::StoreyRef,
         x: f64,
         y: f64,
     ) {
@@ -154,7 +154,7 @@ impl Wall {
 
     pub fn rebake_planes(
         &mut self,
-        storey: &crate::modules::aec::engine::project::StoreyRef,
+        storey: &crate::app::aec::engine::project::StoreyRef,
         x: f64,
         y: f64,
     ) {
@@ -163,7 +163,7 @@ impl Wall {
 
     pub fn rebake_from_project(
         &mut self,
-        project: &crate::modules::aec::engine::project::ProjectFile,
+        project: &crate::app::aec::engine::project::ProjectFile,
         x: f64,
         y: f64,
     ) {
@@ -172,11 +172,11 @@ impl Wall {
 
     fn rebake_lookup(
         &mut self,
-        lookup: impl Fn(uuid::Uuid) -> Option<crate::modules::aec::engine::control_plane::ControlPlane>,
+        lookup: impl Fn(uuid::Uuid) -> Option<crate::app::aec::engine::control_plane::ControlPlane>,
         x: f64,
         y: f64,
     ) {
-        use crate::modules::aec::engine::control_plane::{
+        use crate::app::aec::engine::control_plane::{
             intersect_vertical_at_xy, resolve_wall_height,
         };
         let base = self.base_plane_id.and_then(&lookup);
@@ -254,7 +254,7 @@ impl Wall {
     /// Evaluates base Z-height at world (x, y).
     pub fn base_z_at_xy(&self, x: f64, y: f64) -> f64 {
         if !self.base_facets.is_empty() {
-            let dummy = crate::modules::aec::engine::control_plane::ControlPlane {
+            let dummy = crate::app::aec::engine::control_plane::ControlPlane {
                 id: uuid::Uuid::nil(),
                 name: String::new(),
                 origin: self.base_origin,
@@ -282,7 +282,7 @@ impl Wall {
     /// Evaluates top Z-height at world (x, y).
     pub fn top_z_at_xy(&self, x: f64, y: f64) -> f64 {
         if !self.top_facets.is_empty() {
-            let dummy = crate::modules::aec::engine::control_plane::ControlPlane {
+            let dummy = crate::app::aec::engine::control_plane::ControlPlane {
                 id: uuid::Uuid::nil(),
                 name: String::new(),
                 origin: self.top_origin,
@@ -366,7 +366,7 @@ impl Wall {
     /// folded into [`Self::base_origin`] / [`Self::top_origin`] by rebake
     /// and must not be applied again.
     pub fn height_from_snapshot(&self) -> Option<f64> {
-        let base = crate::modules::aec::engine::control_plane::ControlPlane {
+        let base = crate::app::aec::engine::control_plane::ControlPlane {
             id: uuid::Uuid::nil(),
             name: String::new(),
             origin: self.base_origin,
@@ -376,7 +376,7 @@ impl Wall {
             preview_handle: None,
             visible: true,
         };
-        let top = crate::modules::aec::engine::control_plane::ControlPlane {
+        let top = crate::app::aec::engine::control_plane::ControlPlane {
             id: uuid::Uuid::nil(),
             name: String::new(),
             origin: self.top_origin,
@@ -386,7 +386,7 @@ impl Wall {
             preview_handle: None,
             visible: true,
         };
-        crate::modules::aec::engine::control_plane::resolve_wall_height(
+        crate::app::aec::engine::control_plane::resolve_wall_height(
             self.base_origin[0],
             self.base_origin[1],
             &base,
@@ -479,7 +479,7 @@ mod tests {
 
     #[test]
     fn base_plane_sets_wall_base_z() {
-        use crate::modules::aec::engine::project::StoreyRef;
+        use crate::app::aec::engine::project::StoreyRef;
         let storey = StoreyRef::new_with_height("EG", 3.0, 2.8, "eg.dwg");
         let mut wall = Wall::new("s", 2.5, 0);
         wall.base_origin[2] = 0.0;
@@ -494,7 +494,7 @@ mod tests {
 
     #[test]
     fn rebake_bakes_offset_top_and_snapshot_matches_height() {
-        use crate::modules::aec::engine::project::StoreyRef;
+        use crate::app::aec::engine::project::StoreyRef;
         let storey = StoreyRef::new_with_height("EG", 0.0, 3.0, "eg.dwg");
         let mut wall = Wall::new("s", 2.5, 0);
         wall.bind_storey_planes(&storey, 1.0, 2.0);
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn rebake_base_and_top_from_different_storeys() {
-        use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
+        use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
         let eg = StoreyRef::new_with_height("EG", 0.0, 3.0, "eg.dwg");
         let og = StoreyRef::new_with_height("OG", 3.0, 3.0, "og.dwg");
         let eg_floor = eg.floor_plane_id;
@@ -590,7 +590,7 @@ mod tests {
         wall.base_origin = [0.0, 0.0, 0.0];
         wall.base_normal = [0.0, 0.0, 1.0]; // flat base
         // top plane slopes at 30 deg along X: normal = [-sin(30), 0, cos(30)] = [-0.5, 0, 0.8660254]
-        let p = crate::modules::aec::engine::control_plane::ControlPlane::from_slope(
+        let p = crate::app::aec::engine::control_plane::ControlPlane::from_slope(
             "Roof",
             [0.0, 0.0, 2.5],
             30.0,
@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn multi_facet_wall_top_evaluation_and_step_heights() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
         let f1 = ControlPlaneFacet::new(
             "Roof1",
             vec![
@@ -669,7 +669,7 @@ mod tests {
 
     #[test]
     fn partial_facet_wall_falls_back_to_wall_height_outside_facets() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
         let f1 = ControlPlaneFacet::new(
             "PartialRoof",
             vec![
@@ -698,8 +698,8 @@ mod tests {
 
     #[test]
     fn wall_rebake_only_adopts_assigned_plane_facets() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-        use crate::modules::aec::engine::project::StoreyRef;
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::project::StoreyRef;
 
         let mut storey = StoreyRef::new_with_height("EG", 0.0, 2.8, "eg.dwg");
         let ceiling_id = storey.ceiling_plane_id;
@@ -745,8 +745,8 @@ mod tests {
 
     #[test]
     fn rebake_lookup_keeps_baked_snapshots_on_missing_lookup() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-        use crate::modules::aec::engine::project::StoreyRef;
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::project::StoreyRef;
 
         let mut storey = StoreyRef::new_with_height("EG", 0.0, 2.8, "eg.dwg");
         let floor_id = storey.floor_plane_id;

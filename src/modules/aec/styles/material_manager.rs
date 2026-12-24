@@ -1,10 +1,10 @@
 //! `AEC_MATERIAL` / `AEC_MATERIALMANAGER`.
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::xdata::unique_id;
-use crate::modules::aec::engine;
-use crate::modules::aec::engine::library::load_or_seed;
-use crate::modules::aec::engine::material::Material;
+use crate::app::aec::engine::xdata::unique_id;
+use crate::app::aec::engine;
+use crate::app::aec::engine::library::load_or_seed;
+use crate::app::aec::engine::material::Material;
 use glam::DVec3;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::ui::command_line::CommandLine;

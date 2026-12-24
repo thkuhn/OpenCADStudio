@@ -13,7 +13,7 @@ fn g(t: f64) -> MiterLayer {
 /// Multi-layer helper: centered stack matching the legacy gap_before=0 layout.
 fn gs(thicknesses: &[f64]) -> Vec<MiterLayer> {
     let pairs: Vec<(f64, f64)> = thicknesses.iter().map(|&th| (th, 0.0)).collect();
-    let offsets = crate::modules::aec::engine::wall_style::migrate_gap_before_to_axis_offset(&pairs);
+    let offsets = crate::app::aec::engine::wall_style::migrate_gap_before_to_axis_offset(&pairs);
     thicknesses
         .iter()
         .zip(offsets)

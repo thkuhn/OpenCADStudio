@@ -12,11 +12,11 @@
 //! `aec_display_configs.toml`, see `library.rs`) remain as the fallback for
 //! drawings that are not (yet) part of a project.
 
-use crate::modules::aec::engine::control_plane::{
+use crate::app::aec::engine::control_plane::{
     default_floor_ceiling, preview_rectangle, ControlPlane, ControlPlaneFacet,
     intersect_vertical_at_xy, DEFAULT_PREVIEW_SIZE,
 };
-use crate::modules::aec::engine::library::{DisplayConfigLibrary, StyleLibrary};
+use crate::app::aec::engine::library::{DisplayConfigLibrary, StyleLibrary};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -56,13 +56,13 @@ pub struct ProjectFile {
     pub ffl0_nn_m: Option<f64>,
     /// Persistent 2D derived views, viewpoints, and layout placements.
     #[serde(default)]
-    pub view_document: crate::modules::aec::engine::views::ViewDocument,
+    pub view_document: crate::app::aec::engine::views::ViewDocument,
 }
 
 impl ProjectFile {
     /// Derives the overall vertical Z-range across all storeys in the project (min floor elevation to max ceiling elevation).
     /// Used as the default Z-bounds for sections and elevations.
-    pub fn default_vertical_range(&self) -> crate::modules::aec::engine::views::VerticalRange {
+    pub fn default_vertical_range(&self) -> crate::app::aec::engine::views::VerticalRange {
         let mut min_z = f64::INFINITY;
         let mut max_z = f64::NEG_INFINITY;
 
@@ -84,14 +84,14 @@ impl ProjectFile {
             max_z = 3.0;
         }
 
-        let z_min = crate::modules::aec::engine::views::Metres::new(min_z)
-            .unwrap_or_else(|_| crate::modules::aec::engine::views::Metres::new(0.0).unwrap());
-        let z_max = crate::modules::aec::engine::views::Metres::new(max_z)
-            .unwrap_or_else(|_| crate::modules::aec::engine::views::Metres::new(3.0).unwrap());
-        crate::modules::aec::engine::views::VerticalRange::new(z_min, z_max).unwrap_or_else(|_| {
-            crate::modules::aec::engine::views::VerticalRange {
-                z_min: crate::modules::aec::engine::views::Metres::new(0.0).unwrap(),
-                z_max: crate::modules::aec::engine::views::Metres::new(3.0).unwrap(),
+        let z_min = crate::app::aec::engine::views::Metres::new(min_z)
+            .unwrap_or_else(|_| crate::app::aec::engine::views::Metres::new(0.0).unwrap());
+        let z_max = crate::app::aec::engine::views::Metres::new(max_z)
+            .unwrap_or_else(|_| crate::app::aec::engine::views::Metres::new(3.0).unwrap());
+        crate::app::aec::engine::views::VerticalRange::new(z_min, z_max).unwrap_or_else(|_| {
+            crate::app::aec::engine::views::VerticalRange {
+                z_min: crate::app::aec::engine::views::Metres::new(0.0).unwrap(),
+                z_max: crate::app::aec::engine::views::Metres::new(3.0).unwrap(),
             }
         })
     }
@@ -325,7 +325,7 @@ impl StoreyRef {
     }
 
     /// Deletes a specific facet from a control plane.
-    pub fn delete_facet(&mut self, id: Uuid, facet_idx: usize) -> Option<crate::modules::aec::engine::control_plane::ControlPlaneFacet> {
+    pub fn delete_facet(&mut self, id: Uuid, facet_idx: usize) -> Option<crate::app::aec::engine::control_plane::ControlPlaneFacet> {
         self.plane_mut(id).and_then(|p| p.remove_facet(facet_idx))
     }
 
@@ -397,7 +397,7 @@ impl ProjectFile {
                 let mut value: serde_json::Value = serde_json::from_str(&text)
                     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                 if let Some(library) = value.get_mut("material_wall_style_library") {
-                    crate::modules::aec::engine::library::discard_unreadable_opening_styles(
+                    crate::app::aec::engine::library::discard_unreadable_opening_styles(
                         library,
                     );
                 }
@@ -410,7 +410,7 @@ impl ProjectFile {
                 }
                 project
                     .material_wall_style_library
-                    .stamp_origin(crate::modules::aec::engine::style_common::StyleOrigin::Project);
+                    .stamp_origin(crate::app::aec::engine::style_common::StyleOrigin::Project);
                 for config in &mut project.display_config_library.configs {
                     config.apply_detail_defaults_if_unset();
                     config.apply_preset_defaults_if_unset();
@@ -448,18 +448,18 @@ fn style_library_is_empty(lib: &StyleLibrary) -> bool {
 /// global". If `project` is given and its embedded
 /// `material_wall_style_library` is non-empty, a clone of it is returned;
 /// otherwise this falls back to the existing machine-wide global library
-/// (`crate::modules::aec::engine::library::load_or_seed`), preserving
+/// (`crate::app::aec::engine::library::load_or_seed`), preserving
 /// today's standalone-drawing behavior.
 pub fn resolve_style_library(project: Option<&ProjectFile>) -> StyleLibrary {
     if let Some(project) = project {
         if !style_library_is_empty(&project.material_wall_style_library) {
             let mut lib = project.material_wall_style_library.clone();
-            lib.stamp_origin(crate::modules::aec::engine::style_common::StyleOrigin::Project);
+            lib.stamp_origin(crate::app::aec::engine::style_common::StyleOrigin::Project);
             return lib;
         }
     }
-    let mut lib = crate::modules::aec::engine::library::load_or_seed();
-    lib.stamp_origin(crate::modules::aec::engine::style_common::StyleOrigin::Default);
+    let mut lib = crate::app::aec::engine::library::load_or_seed();
+    lib.stamp_origin(crate::app::aec::engine::style_common::StyleOrigin::Default);
     lib
 }
 
@@ -471,7 +471,7 @@ pub fn resolve_display_config_library(project: Option<&ProjectFile>) -> DisplayC
             return project.display_config_library.clone();
         }
     }
-    crate::modules::aec::engine::library::load_or_seed_display_config_library()
+    crate::app::aec::engine::library::load_or_seed_display_config_library()
 }
 
 /// Writes `lib` into `project`'s embedded material/wall-style library and
@@ -515,11 +515,11 @@ pub fn save_display_config_library_to_project(
 /// ever lost on either side.
 pub fn migrate_file_library_to_project(project: &mut ProjectFile) {
     if style_library_is_empty(&project.material_wall_style_library) {
-        project.material_wall_style_library = crate::modules::aec::engine::library::load_or_seed();
+        project.material_wall_style_library = crate::app::aec::engine::library::load_or_seed();
     }
     if project.display_config_library.configs.is_empty() {
         project.display_config_library =
-            crate::modules::aec::engine::library::load_or_seed_display_config_library();
+            crate::app::aec::engine::library::load_or_seed_display_config_library();
     }
 }
 
@@ -744,11 +744,11 @@ mod tests {
     }
 
     fn seeded_style_library() -> StyleLibrary {
-        crate::modules::aec::engine::library::seed_default_library()
+        crate::app::aec::engine::library::seed_default_library()
     }
 
     fn seeded_display_config_library() -> DisplayConfigLibrary {
-        use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+        use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
         let mut lib = DisplayConfigLibrary::empty();
         lib.upsert(DisplayConfig::new(
             "Architekt 1:50".to_string(),
@@ -802,7 +802,7 @@ mod tests {
 
     #[test]
     fn project_display_config_library_scale_mappings_still_load() {
-        use crate::modules::aec::engine::plan_view::ScaleDisplayConfigMapping;
+        use crate::app::aec::engine::plan_view::ScaleDisplayConfigMapping;
 
         let mut project = ProjectFile::default();
         project.display_config_library = seeded_display_config_library();
@@ -863,11 +863,11 @@ mod tests {
         assert_eq!(cfg.name, "Architekt 1:50");
         assert_eq!(
             cfg.planning_stage,
-            crate::modules::aec::engine::plan_view::PlanningStage::Design
+            crate::app::aec::engine::plan_view::PlanningStage::Design
         );
         assert_eq!(
             cfg.view_type,
-            crate::modules::aec::engine::plan_view::ViewType::FloorPlan
+            crate::app::aec::engine::plan_view::ViewType::FloorPlan
         );
     }
 
@@ -908,10 +908,10 @@ mod tests {
     #[test]
     fn project_library_containing_only_section_profiles_is_not_empty() {
         let mut project = ProjectFile::default();
-        let profile = crate::modules::aec::engine::section_profile::SectionProfile::new(
+        let profile = crate::app::aec::engine::section_profile::SectionProfile::new(
             "project_frame",
             "Project frame",
-            crate::modules::aec::engine::section_profile::SectionShape::Rectangle {
+            crate::app::aec::engine::section_profile::SectionShape::Rectangle {
                 face: 0.07,
                 depth: 0.08,
             },
@@ -932,9 +932,9 @@ mod tests {
         assert!(style_library_is_empty(&project.material_wall_style_library));
         assert!(project.display_config_library.configs.is_empty());
 
-        let global_style_before = crate::modules::aec::engine::library::load_or_seed();
+        let global_style_before = crate::app::aec::engine::library::load_or_seed();
         let global_display_before =
-            crate::modules::aec::engine::library::load_or_seed_display_config_library();
+            crate::app::aec::engine::library::load_or_seed_display_config_library();
 
         migrate_file_library_to_project(&mut project);
 
@@ -942,9 +942,9 @@ mod tests {
         assert_eq!(project.display_config_library, global_display_before);
 
         // Migration must not mutate the global libraries themselves.
-        let global_style_after = crate::modules::aec::engine::library::load_or_seed();
+        let global_style_after = crate::app::aec::engine::library::load_or_seed();
         let global_display_after =
-            crate::modules::aec::engine::library::load_or_seed_display_config_library();
+            crate::app::aec::engine::library::load_or_seed_display_config_library();
         assert_eq!(global_style_before, global_style_after);
         assert_eq!(global_display_before, global_display_after);
     }
@@ -1120,7 +1120,7 @@ mod tests {
 
     #[test]
     fn facet_z_relative_and_delete_operations() {
-        use crate::modules::aec::engine::control_plane::ControlPlaneFacet;
+        use crate::app::aec::engine::control_plane::ControlPlaneFacet;
         let mut s = StoreyRef::new_with_height("EG", 1.0, 3.0, "eg.dwg");
         let f1 = ControlPlaneFacet::new("FacetA", vec![[0.0, 0.0, 3.5], [5.0, 0.0, 3.5], [5.0, 5.0, 3.5], [0.0, 5.0, 3.5]]);
         let f2 = ControlPlaneFacet::new("FacetB", vec![[5.0, 0.0, 2.8], [10.0, 0.0, 2.8], [10.0, 5.0, 2.8], [5.0, 5.0, 2.8]]);

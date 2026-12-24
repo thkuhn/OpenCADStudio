@@ -4,7 +4,7 @@
 use iced::Task;
 
 use crate::app::{Message, OpenCADStudio};
-use crate::modules::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY;
+use crate::app::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY;
 
 impl OpenCADStudio {
     pub(crate) fn aec_wall_style_manager_duplicate(&mut self) -> Task<Message> {

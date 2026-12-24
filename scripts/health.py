@@ -20,10 +20,11 @@ to read the results.
       lines that made a measure worse. FILE is the list of untested files the
       Code Health wiki page publishes; edited files on it get a note.
 
-  python3 scripts/health.py lint CLIPPY_JSON FMT_LIST CHANGED_FILES [--markdown]
+  python3 scripts/health.py lint CLIPPY_JSON FMT_LIST CHANGED_FILES [--markdown] [--check]
       Report the clippy warnings (from `cargo clippy --message-format=json`)
       and the files rustfmt would change (from `cargo fmt -- --check -l`) that
-      are in the files a pull request touches (one path per line).
+      are in the files a pull request touches (one path per line). With
+      --check, exit 1 if any touched file has warnings or rustfmt diffs.
 
   python3 scripts/health.py credits FROM TO [--repo DIR]
       Replay each first-parent commit in FROM..TO with the source measures
@@ -72,18 +73,37 @@ LONG_FUNCTION = 150       # lines, signature to closing brace
 LARGE_FILE = 3000         # lines
 PANIC = re.compile(r"\.unwrap\(\)|\.expect\(|\bpanic!\s*\(")
 UNSAFE = re.compile(r"\bunsafe\s*(\{|fn\b|impl\b)")
+# Direct file reads (HEALTH.md#direct-file-reads), matched by their last path
+# segments: `std::fs::read(` and `fs::read(` both count, a `use`d bare `read(`
+# does not. The count cannot see the thread, so it is watched, not enforced.
+FILE_READ = re.compile(r"\b(?:fs\s*::\s*read(?:_to_string)?|File\s*::\s*open|image\s*::\s*open"
+                       r"|ImageReader\s*::\s*open|Mmap\s*::\s*map)\s*\(")
 FN = re.compile(r"\bfn\s+([A-Za-z_]\w*)")
 GENERATED = re.compile(r"^\s*//[!/]?\s*(?:@generated\b|Generated\b)", re.M)
 TEST_FN = re.compile(r"#\[test\]")
 TEST_ROOTS = ("src", "tests", "crates")   # where test functions are counted
 GOALS = Path(__file__).resolve().parent.parent / "docs" / "architecture" / "health-goals.json"
-FILE_LOAD = ("io/",)      # file import and export: a panic here is a crash on a bad file
+# Top modules for file import and export: a panic here is a crash on a bad
+# file. Matched by module, not by path, so the count follows the module into
+# its crate (src/io/ moved to crates/ocs_io/src/io/).
+FILE_LOAD = {"io"}
+# Process-wide state (TARGET.md, step 3): a static item whose type can change
+# after start, and each thread_local! block.
+STATIC_ITEM = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?static[ \t]+(mut[ \t]+)?([A-Za-z_]\w*)[ \t]*:([^=;]*)", re.M)
+MUTABLE_TYPE = re.compile(r"\b(?:Atomic\w+|Mutex|RwLock|OnceLock|OnceCell|Cell|RefCell|UnsafeCell|Condvar)\b")
+THREAD_LOCAL = re.compile(r"\bthread_local!\s*[{(]")
+# A match arm on a string (HEALTH.md#string-arms): a line of blanked code
+# that starts with a string pattern, or `|` and one, before `=>`, `|` or
+# `if`. Strings are `""` after blanking. Counted in the command dispatch
+# (STRING_ARMS_IN), where each verb should move to a registration.
+STRING_ARM = re.compile(r'^[ \t]*(?:\|[ \t]*)?""(?:[ \t]*\|[ \t]*"")*[ \t]*(?:=>|\||if\b)', re.M)
+STRING_ARMS_IN = "src/app/commands/"
 
 # Source measures: fast, per pull request, credited to the pull request.
 SOURCE_MEASURES = [
     "upward_pairs", "upward_files", "mutual_pairs", "large_files", "long_functions",
     "message_variants", "panic_sites", "panic_sites_file_load", "unsafe_undocumented",
-    "test_functions",
+    "process_statics", "thread_local_blocks", "direct_file_reads", "string_arms", "test_functions",
 ]
 # Measures where a higher number is better; every other measure should fall.
 UP_MEASURES = {"test_functions", "tests", "coverage_core", "coverage_all"}
@@ -91,10 +111,42 @@ UP_MEASURES = {"test_functions", "tests", "coverage_core", "coverage_all"}
 
 # ---- Reading a checkout ------------------------------------------------------
 
-def production_files(root: Path):
-    """(rel, top module, raw text, code) for each production .rs file;
-    code has comments, strings and #[cfg(test)] blocks blanked, keeping lines."""
-    src = root / "src"
+def source_roots(root: Path):
+    """The folders that hold the root package's code, relative to the
+    checkout: src/ and each crate of TARGET.md (arch_check.CRATES) that
+    exists under crates/. Code that moves into one of these crates is still
+    measured; the other workspace crates are not."""
+    roots = [Path("src")]
+    for name, _, _ in arch_check.CRATES:
+        if (root / "crates" / name / "src").is_dir():
+            roots.append(Path("crates") / name / "src")
+    return roots
+
+
+def coverage_roots(root: Path):
+    """source_roots plus the src/ of each other workspace crate under crates/
+    (arch_check.OTHER_CRATES). Coverage reads all of them: a goal that leaves
+    out the geometry kernels and the plugin API reads higher than the code
+    is. The source measures keep source_roots, so their trends do not jump."""
+    roots = source_roots(root)
+    for name in sorted(arch_check.OTHER_CRATES):
+        if (root / "crates" / name / "src").is_dir():
+            roots.append(Path("crates") / name / "src")
+    return roots
+
+
+def production_files(root: Path, roots=None):
+    """(path, top module, raw text, code) for each production .rs file in
+    roots (source_roots by default); path is relative to the checkout. code
+    has comments, strings and #[cfg(test)] blocks blanked, keeping lines."""
+    out = []
+    for base in source_roots(root) if roots is None else roots:
+        out += [(base / rel, mod, raw, code) for rel, mod, raw, code in _production_files(root / base)]
+    return out
+
+
+def _production_files(src: Path):
+    """production_files for one source folder; rel is relative to it."""
     files = sorted(p.relative_to(src) for p in src.rglob("*.rs"))
     raw, codes, test_files = {}, {}, set()
     for rel in files:
@@ -192,15 +244,21 @@ def count_test_functions(root: Path):
     return out
 
 
-def message_variants(root: Path):
-    path = root / "src" / "app" / "mod.rs"
-    if not path.exists():
+MESSAGE_ENUM = re.compile(r"^pub enum Message\b[^{]*\{", re.M)
+
+
+def message_variants(root: Path, files=None):
+    """The top-level variants of the app's `pub enum Message`, looked for in
+    every production file of source_roots, so the count follows the enum when
+    it moves (src/app/mod.rs to crates/ocs_ui/src/ui/message.rs). None when
+    no file, or more than one file, declares it: two such enums give no
+    single count."""
+    found = [code for _, _, _, code in (production_files(root) if files is None else files)
+             if MESSAGE_ENUM.search(code)]
+    if len(found) != 1:
         return None
-    code = arch_check.blank(path.read_text(encoding="utf-8", errors="replace"))
-    m = re.search(r"^pub enum Message\b[^{]*\{", code, re.M)
-    if not m:
-        return None
-    return len(re.findall(r"^    [A-Z][A-Za-z0-9]*\b", arch_check.braced(code, m.end() - 1), re.M))
+    m = MESSAGE_ENUM.search(found[0])
+    return len(re.findall(r"^    [A-Z][A-Za-z0-9]*\b", arch_check.braced(found[0], m.end() - 1), re.M))
 
 
 def module_graph(root: Path, files=None):
@@ -212,7 +270,7 @@ def module_graph(root: Path, files=None):
             continue
         for dst, _, _ in arch_check.references(code):
             if dst != mod and dst in arch_check.LAYERS:
-                graph[(mod, dst)].add(f"src/{rel.as_posix()}")
+                graph[(mod, dst)].add(rel.as_posix())
     return graph
 
 
@@ -231,6 +289,54 @@ def line_findings(code: str, raw: str):
     return tuple(panics), tuple(unsafe_undoc)
 
 
+@cached
+def read_findings(code: str, raw: str):
+    """One file's direct file reads (FILE_READ), each as (line, text)."""
+    raw_lines = raw.split("\n")
+    lines = (line_of(code, m.start()) for m in FILE_READ.finditer(code))
+    return tuple((line, raw_lines[line - 1].strip()[:160]) for line in lines)
+
+
+def group_end(code: str, start: int) -> int:
+    """The index after the bracket that closes the one at code[start]
+    (`{` or `(`), counting only that kind of bracket."""
+    open_, close = code[start], "}" if code[start] == "{" else ")"
+    depth, j = 1, start + 1
+    while j < len(code) and depth:
+        depth += (code[j] == open_) - (code[j] == close)
+        j += 1
+    return j
+
+
+@cached
+def arm_findings(code: str, raw: str):
+    """One file's string match arms (STRING_ARM), each as (line, text)."""
+    raw_lines = raw.split("\n")
+    lines = (line_of(code, m.start()) for m in STRING_ARM.finditer(code))
+    return tuple((line, raw_lines[line - 1].strip()[:160]) for line in lines)
+
+
+@cached
+def state_findings(code: str, raw: str):
+    """One file's process-wide state: the mutable statics as (line, name,
+    text) and the thread_local! blocks as (line, text). A static inside a
+    thread_local! block belongs to the block and is not counted again."""
+    raw_lines = raw.split("\n")
+    blocks, spans = [], []
+    for m in THREAD_LOCAL.finditer(code):
+        line = line_of(code, m.start())
+        blocks.append((line, raw_lines[line - 1].strip()[:160]))
+        spans.append((m.end() - 1, group_end(code, m.end() - 1)))
+    statics = []
+    for m in STATIC_ITEM.finditer(code):
+        if any(a <= m.start() < b for a, b in spans):
+            continue
+        if m.group(1) or MUTABLE_TYPE.search(m.group(3)):
+            line = line_of(code, m.start())
+            statics.append((line, m.group(2), raw_lines[line - 1].strip()[:160]))
+    return tuple(statics), tuple(blocks)
+
+
 def measure_source(root: Path):
     """The source measures, with the findings behind each."""
     edges, unlayered = arch_check.measure(root)
@@ -239,26 +345,43 @@ def measure_source(root: Path):
     mutual = sorted({tuple(sorted(p)) for p in graph if (p[1], p[0]) in graph})
 
     large, long_fns, panics, unsafe_undoc, skipped = {}, [], [], [], []
-    for p in sorted((root / "src").rglob("*.rs")):
+    statics, thread_locals, state = [], [], defaultdict(lambda: {"statics": 0, "thread_local_blocks": 0})
+    reads = []
+    arms = []
+    for p in sorted(p for base in source_roots(root) for p in (root / base).rglob("*.rs")):
         text = p.read_text(encoding="utf-8", errors="replace")
-        key = f"src/{p.relative_to(root / 'src').as_posix()}"
+        key = p.relative_to(root).as_posix()
         if generated(text):
             skipped.append(key)
             continue
         n = len(text.splitlines())
         if n > LARGE_FILE:
             large[key] = n
+    file_load = []
     for rel, mod, raw, code in prod:
-        key = f"src/{rel.as_posix()}"
+        key = rel.as_posix()
         if key not in skipped:
             for name, start, n in functions(code):
                 if n > LONG_FUNCTION:
                     long_fns.append({"file": key, "line": start, "name": name, "lines": n})
         file_panics, file_unsafe = line_findings(code, raw)
-        panics += [{"file": key, "line": line, "text": text} for line, text in file_panics]
+        found = [{"file": key, "line": line, "text": text} for line, text in file_panics]
+        panics += found
+        if mod in FILE_LOAD:
+            file_load += found
         unsafe_undoc += [{"file": key, "line": line, "text": text} for line, text in file_unsafe]
+        reads += [{"file": key, "line": line, "text": text} for line, text in read_findings(code, raw)]
+        if key.startswith(STRING_ARMS_IN):
+            arms += [{"file": key, "line": line, "text": text} for line, text in arm_findings(code, raw)]
+        file_statics, file_blocks = state_findings(code, raw)
+        owner = mod or key
+        statics += [{"file": key, "line": line, "name": name, "text": text, "module": owner}
+                    for line, name, text in file_statics]
+        thread_locals += [{"file": key, "line": line, "text": text, "module": owner} for line, text in file_blocks]
+        if file_statics or file_blocks:
+            state[owner]["statics"] += len(file_statics)
+            state[owner]["thread_local_blocks"] += len(file_blocks)
 
-    file_load = [x for x in panics if x["file"].startswith(tuple("src/" + p for p in FILE_LOAD))]
     test_fns = count_test_functions(root)
     values = {
         "upward_pairs": len(edges),
@@ -266,10 +389,14 @@ def measure_source(root: Path):
         "mutual_pairs": len(mutual),
         "large_files": len(large),
         "long_functions": len(long_fns),
-        "message_variants": message_variants(root),
+        "message_variants": message_variants(root, prod),
         "panic_sites": len(panics),
         "panic_sites_file_load": len(file_load),
         "unsafe_undocumented": len(unsafe_undoc),
+        "process_statics": len(statics),
+        "thread_local_blocks": len(thread_locals),
+        "direct_file_reads": len(reads),
+        "string_arms": len(arms),
         "test_functions": sum(test_fns.values()),
     }
     details = {
@@ -281,7 +408,14 @@ def measure_source(root: Path):
         "large_files": dict(sorted(large.items(), key=lambda kv: -kv[1])),
         "long_functions": sorted(long_fns, key=lambda f: -f["lines"]),
         "panic_sites": panics,
+        "panic_sites_file_load": file_load,
         "unsafe_undocumented": unsafe_undoc,
+        "process_statics": statics,
+        "thread_local_blocks": thread_locals,
+        # {top module: {"statics": n, "thread_local_blocks": n}}, most first.
+        "process_state": dict(sorted(state.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))),
+        "direct_file_reads": reads,
+        "string_arms": arms,
         "test_functions": test_fns,
     }
     return values, details
@@ -343,7 +477,7 @@ def upward_items(root: Path, files=None):
         for dst, items, paths, line in references_with_paths(code):
             if dst == mod or not arch_check.upward(mod, dst) or arch_check.allowed(mod, dst, items):
                 continue
-            entry = out[f"{mod} -> {dst}"].setdefault(f"src/{rel.as_posix()}", {"line": line, "items": []})
+            entry = out[f"{mod} -> {dst}"].setdefault(rel.as_posix(), {"line": line, "items": []})
             entry["line"] = min(entry["line"], line)
             for i in paths:
                 i = i or "(module)"
@@ -472,6 +606,22 @@ def parse_lcov(text: str):
     return cov
 
 
+def coverage_layer(rel: Path, mod):
+    """The layer a production file counts towards in the coverage figure. A
+    file of a planned crate (arch_check.CRATES) takes the layer of its module
+    when the crate lists that module, and the crate's layer otherwise: a crate
+    such as ocs_session has modules no src/ module was ever called, and a
+    name it shares with a module of another crate (ocs_session's `display`)
+    must not borrow that crate's layer. A file of another workspace crate
+    (arch_check.OTHER_CRATES) takes that crate's layer."""
+    if rel.parts[:1] == ("crates",) and len(rel.parts) > 1:
+        for name, layer, mods in arch_check.CRATES:
+            if name == rel.parts[1]:
+                return arch_check.LAYERS.get(mod, layer) if mod in mods else layer
+        return arch_check.OTHER_CRATES.get(rel.parts[1])
+    return arch_check.LAYERS.get(mod) if mod else None
+
+
 def coverage_from_lcov(root: Path, text: str, cfg):
     """Line coverage of production code: test files, lines inside inline
     test modules, generated files and excluded paths are left out. Returns
@@ -481,12 +631,12 @@ def coverage_from_lcov(root: Path, text: str, cfg):
     for path, lines in parse_lcov(text).items():
         p = Path(path)
         try:
-            rel = (p if p.is_absolute() else root / p).resolve().relative_to((root / "src").resolve())
+            rel = (p if p.is_absolute() else root / p).resolve().relative_to(root.resolve())
         except ValueError:
-            continue                      # another workspace crate
+            continue                      # outside the checkout
         cov[rel] = lines
     files, all_lines, all_hit = {}, 0, 0
-    for rel, mod, raw, code in production_files(root):
+    for rel, mod, raw, code in production_files(root, coverage_roots(root)):
         if rel not in cov or generated(raw):
             continue
         kept = code.split("\n")
@@ -494,8 +644,8 @@ def coverage_from_lcov(root: Path, text: str, cfg):
         da = {n: c for n, c in cov[rel].items() if n not in test_lines}
         n, hit = len(da), sum(1 for c in da.values() if c)
         all_lines, all_hit = all_lines + n, all_hit + hit
-        key = f"src/{rel.as_posix()}"
-        layer = arch_check.LAYERS.get(mod) if mod else None
+        key = rel.as_posix()
+        layer = coverage_layer(rel, mod)
         if layer in cfg["layers"] and not excluded(key, cfg["exclude"]) and n:
             files[key] = {"layer": layer, "lines": n, "covered": hit,
                           "uncovered_lines": sorted(k for k, c in da.items() if not c)}
@@ -515,8 +665,9 @@ def coverage_from_lcov(root: Path, text: str, cfg):
 
 
 def churn(root: Path, days: int = 28):
-    """{src file: landings on main's first-parent line} in the `days` days
-    before HEAD's commit date (a merged pull request counts once)."""
+    """{source file (coverage_roots): landings on main's first-parent line}
+    in the `days` days before HEAD's commit date (a merged pull request counts
+    once). It weights the coverage files, so it reads the same roots."""
     # The commit time in seconds: `%cI` gives `Z` for a UTC commit (the
     # release bot's), which `fromisoformat` rejects before Python 3.11.
     head = run(["git", "log", "-1", "--format=%ct", "HEAD"], root).stdout.strip()
@@ -525,7 +676,7 @@ def churn(root: Path, days: int = 28):
     from datetime import datetime, timedelta, timezone
     since = (datetime.fromtimestamp(int(head), timezone.utc) - timedelta(days=days)).isoformat()
     log = run(["git", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", f"--since={since}",
-               "--numstat", "--format=@%H", "HEAD", "--", "src"], root).stdout
+               "--numstat", "--format=@%H", "HEAD", "--", *(b.as_posix() for b in coverage_roots(root))], root).stdout
     out = Counter()
     for line in log.splitlines():
         parts = line.split("\t")
@@ -555,8 +706,11 @@ LABELS = {
     "mutual_pairs": "modules that use each other", "large_files": "files over 3,000 lines",
     "long_functions": "functions over 150 lines", "message_variants": "top-level Message variants",
     "panic_sites": "unwrap/expect/panic! in production code",
-    "panic_sites_file_load": "unwrap/expect/panic! in file import and export (src/io)",
+    "panic_sites_file_load": "unwrap/expect/panic! in file import and export (io module)",
     "unsafe_undocumented": "unsafe without a SAFETY comment",
+    "process_statics": "process-wide mutable statics", "thread_local_blocks": "thread_local! blocks",
+    "direct_file_reads": "direct file reads (fs::read, File::open, ...)",
+    "string_arms": "string match arms in src/app/commands",
     "test_functions": "test functions (#[test])",
 }
 
@@ -585,6 +739,10 @@ def compare(base, head):
                          if f not in bd["upward"].get(p, {})),
         "panic_sites": new_lines(bd["panic_sites"], hd["panic_sites"]),
         "unsafe_undocumented": new_lines(bd["unsafe_undocumented"], hd["unsafe_undocumented"]),
+        "process_statics": new_lines(bd["process_statics"], hd["process_statics"], key=lambda x: (x["file"], x["name"])),
+        "thread_local_blocks": new_lines(bd["thread_local_blocks"], hd["thread_local_blocks"]),
+        "direct_file_reads": new_lines(bd["direct_file_reads"], hd["direct_file_reads"]),
+        "string_arms": new_lines(bd["string_arms"], hd["string_arms"]),
         # Only functions that crossed the limit: one that was already long and
         # grew is the existing debt, not this change's.
         "long_functions": new_lines(bd["long_functions"], hd["long_functions"],
@@ -603,9 +761,10 @@ def better(k, a, b):
 
 
 def edited_files(base_root: Path, head_root: Path):
-    """src files that differ between the two checkouts (added or changed)."""
+    """Source files (source_roots) that differ between the two checkouts
+    (added or changed)."""
     out = []
-    for p in sorted((head_root / "src").rglob("*.rs")):
+    for p in sorted(p for base in source_roots(head_root) for p in (head_root / base).rglob("*.rs")):
         rel = p.relative_to(head_root)
         other = base_root / rel
         if not other.exists() or other.read_bytes() != p.read_bytes():
@@ -644,6 +803,10 @@ def diff(base_dir: str, markdown: bool, untested_file=None) -> int:
             ("New upward dependencies", [f"`{f}:{l}` ({p})" for p, f, l in added["upward"]]),
             ("New unwrap/expect/panic!", [f"`{x['file']}:{x['line']}`" for x in added["panic_sites"]]),
             ("New unsafe without a SAFETY comment", [f"`{x['file']}:{x['line']}`" for x in added["unsafe_undocumented"]]),
+            ("New process-wide mutable statics", [f"`{x['file']}:{x['line']}` `{x['name']}`" for x in added["process_statics"]]),
+            ("New thread_local! blocks", [f"`{x['file']}:{x['line']}`" for x in added["thread_local_blocks"]]),
+            ("New direct file reads", [f"`{x['file']}:{x['line']}`" for x in added["direct_file_reads"]]),
+            ("New string match arms in src/app/commands", [f"`{x['file']}:{x['line']}`" for x in added["string_arms"]]),
             ("Functions now over 150 lines", [f"`{x['file']}:{x['line']}` `{x['name']}` ({x['lines']} lines)" for x in added["long_functions"]]),
             ("Files now over 3,000 lines", [f"`{f}` ({head['details']['large_files'][f]:,} lines)" for f in added["large_files"]]),
             ("Modules that now use each other", [f"`{a}` and `{b}`" for a, b in added["mutual_pairs"]]),
@@ -673,6 +836,10 @@ def diff(base_dir: str, markdown: bool, untested_file=None) -> int:
                         for x in added["panic_sites"]]
                      + [(x["file"], x["line"], "Undocumented unsafe", "add a // SAFETY: comment explaining why this is sound")
                         for x in added["unsafe_undocumented"]]
+                     + [(x["file"], x["line"], "Direct file read",
+                         "on the UI thread this stops the window and a panic closes the app; "
+                         "read user files on a worker (background_task)")
+                        for x in added["direct_file_reads"]]
                      + [(x["file"], x["line"], "Long function", f"{x['name']} is {x['lines']} lines (guide: {LONG_FUNCTION})")
                         for x in added["long_functions"]])
             for f, l, title, msg in notes:
@@ -680,7 +847,7 @@ def diff(base_dir: str, markdown: bool, untested_file=None) -> int:
     return 0
 
 
-def lint(clippy_json: str, fmt_list: str, changed: str, markdown: bool) -> int:
+def lint(clippy_json: str, fmt_list: str, changed: str, markdown: bool, check: bool = False) -> int:
     touched = {l.strip() for l in Path(changed).read_text().splitlines() if l.strip()}
     clippy, rustc = parse_clippy(Path(clippy_json).read_text().splitlines())
     mine = [w for w in clippy + rustc if w["file"] in touched]
@@ -703,6 +870,16 @@ def lint(clippy_json: str, fmt_list: str, changed: str, markdown: bool) -> int:
     else:
         for w in mine:
             print(f"  {w['file']}:{w['line']} {w['code'] or 'rustc'} {w['message']}")
+        if check:
+            for f in fmt_mine:
+                print(f"  rustfmt: {f}")
+    if check and (mine or fmt_mine):
+        if markdown:
+            for w in mine:
+                print(f"  {w['file']}:{w['line']} {w['code'] or 'rustc'} {w['message']}", file=sys.stderr)
+            for f in fmt_mine:
+                print(f"  rustfmt: {f}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -833,7 +1010,7 @@ def main(argv) -> int:
     if args[:1] == ["diff"] and len(args) == 2:
         return diff(args[1], "--markdown" in flags, options.get("--untested"))
     if args[:1] == ["lint"] and len(args) == 4:
-        return lint(args[1], args[2], args[3], "--markdown" in flags)
+        return lint(args[1], args[2], args[3], "--markdown" in flags, "--check" in flags)
     if args[:1] == ["credits"] and len(args) == 3:
         repo = Path(options.get("--repo", "."))
         json.dump(credits(args[1], args[2], repo), sys.stdout, indent=1)

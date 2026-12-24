@@ -1,17 +1,17 @@
 use super::*;
 use crate::app::OpenCADStudio;
-use crate::modules::aec::engine::display_component::RepresentationMode;
-use crate::modules::aec::engine::library::DisplayConfigLibrary;
-use crate::modules::aec::engine::plan_view::{
+use crate::app::aec::engine::display_component::RepresentationMode;
+use crate::app::aec::engine::library::DisplayConfigLibrary;
+use crate::app::aec::engine::plan_view::{
     DetailProfile, DisplayConfig, LayerDetail, PlanningStage, ViewType,
 };
-use crate::modules::aec::engine::room::{Room, RoomFinish};
-use crate::modules::aec::engine::room_package::collect_room_display_children;
-use crate::modules::aec::engine::room_regen::regenerate_room_representation;
-use crate::modules::aec::engine::room_xdata::write_room_record;
-use crate::modules::aec::engine::slab::{Slab, SlabLayer};
-use crate::modules::aec::engine::slab_package::slab_package_handles;
-use crate::modules::aec::engine::wall_style::LayerFunction;
+use crate::app::aec::engine::room::{Room, RoomFinish};
+use crate::app::aec::engine::room_package::collect_room_display_children;
+use crate::app::aec::engine::room_regen::regenerate_room_representation;
+use crate::app::aec::engine::room_xdata::write_room_record;
+use crate::app::aec::engine::slab::{Slab, SlabLayer};
+use crate::app::aec::engine::slab_package::slab_package_handles;
+use crate::app::aec::engine::wall_style::LayerFunction;
 
 fn plan(name: &str, detail: DetailProfile) -> DisplayConfig {
     let mut c = DisplayConfig::new(name.into(), name.into(), PlanningStage::Design, ViewType::FloorPlan);
@@ -89,13 +89,13 @@ fn fixture() -> Fixture {
     let slab = scene.add_entity(rect(0.0, 5.0, 5.0, 9.0));
     let mut s = Slab::new("style_slab_concrete_20", 1);
     s.layers = vec![SlabLayer::new("Concrete", 0.20, LayerFunction::Structural)];
-    assert!(crate::modules::aec::engine::slab_xdata::write_slab_record(&mut scene.document, slab, &s));
+    assert!(crate::app::aec::engine::slab_xdata::write_slab_record(&mut scene.session.document, slab, &s));
     let room = scene.add_entity(rect(10.0, 0.0, 14.0, 4.0));
     let pts = [(10.0, 0.0), (14.0, 0.0), (14.0, 4.0), (10.0, 4.0)];
     let mut r = Room::from_polygon("Wohnen", &pts, 2.5, 0).with_number("EG-01");
     r.floor_finish = Some(vec![RoomFinish::new("Parkett", 0.015).with_hatch("ANSI31")]);
     r.ceiling_finish = Some(vec![RoomFinish::new("Putz", 0.01).with_hatch("ANSI31")]);
-    write_room_record(&mut scene.document, room, &r);
+    write_room_record(&mut scene.session.document, room, &r);
     assert!(regenerate_room_representation(scene, room, None).is_some());
     Fixture { app, tab, wall, opening, door, slab, room }
 }
@@ -114,19 +114,19 @@ fn activate(f: &mut Fixture, name: &str) {
     f.app.apply_active_display_config_to_tab(f.tab);
 }
 
-use crate::modules::aec::engine::display_component::{ComponentRuleSet, StyleDisplayOverlay};
-use crate::modules::aec::engine::room_package::{
+use crate::app::aec::engine::display_component::{ComponentRuleSet, StyleDisplayOverlay};
+use crate::app::aec::engine::room_package::{
     AEC_ROOM_CEILING_HATCH_LAYER, AEC_ROOM_HATCH_LAYER, AEC_ROOM_STAMP_LAYER,
     AEC_ROOM_THRESHOLD_LAYER,
 };
-use crate::modules::aec::engine::slab_package::{
+use crate::app::aec::engine::slab_package::{
     AEC_SLAB_CEILING_LAYER, AEC_SLAB_CONTOUR_LAYER, AEC_SLAB_HATCH_LAYER,
 };
-use crate::modules::aec::engine::wall_style::WallStyle;
+use crate::app::aec::engine::wall_style::WallStyle;
 use std::collections::BTreeMap;
 
 fn entity_kind(f: &Fixture, h: Handle) -> String {
-    let e = f.app.tabs[f.tab].scene.document.get_entity(h).expect("entity");
+    let e = f.app.tabs[f.tab].scene.session.document.get_entity(h).expect("entity");
     format!("{e:?}").split('(').next().unwrap_or("").to_string()
 }
 
@@ -151,7 +151,7 @@ fn opening_slots(f: &Fixture, opening: Handle) -> BTreeMap<String, usize> {
     let mut m = BTreeMap::new();
     for h in engine::opening_display::collect_opening_display_children(scene, opening) {
         let slot = scene
-            .document
+            .session.document
             .get_entity(h)
             .and_then(engine::opening_display::opening_rep_slot_from_entity)
             .map(|s| s.key().to_string())
@@ -164,7 +164,7 @@ fn opening_slots(f: &Fixture, opening: Handle) -> BTreeMap<String, usize> {
 fn layer_counts(f: &Fixture, handles: Vec<Handle>) -> BTreeMap<String, usize> {
     let mut m = BTreeMap::new();
     for h in handles {
-        if let Some(e) = f.app.tabs[f.tab].scene.document.get_entity(h) {
+        if let Some(e) = f.app.tabs[f.tab].scene.session.document.get_entity(h) {
             *m.entry(e.common().layer.clone()).or_insert(0) += 1;
         }
     }
@@ -200,7 +200,7 @@ fn vis(entries: &[(&str, bool)]) -> ComponentRuleSet {
 /// Project style library with the fixture's wall style `style1` and slab
 /// style carrying the given default profiles.
 fn set_style_defaults(f: &mut Fixture, wall: Option<ComponentRuleSet>, slab: Option<ComponentRuleSet>) {
-    let mut lib = crate::modules::aec::engine::library::load_or_seed();
+    let mut lib = crate::app::aec::engine::library::load_or_seed();
     let mut ws = WallStyle {
         style: Style {
             id: "style1".into(),
@@ -246,7 +246,7 @@ fn user_plan_switch_changes_wall_opening_slab_and_room_by_role() {
     if let Some(config) = f.app.aec.aec_plan_library.as_mut().and_then(|lib| {
         lib.configs.iter_mut().find(|config| config.name == "Grob")
     }) {
-        config.opening_levels.swing = Some(crate::modules::aec::engine::opening_style::SwingGlyph::Off);
+        config.opening_levels.swing = Some(crate::app::aec::engine::opening_style::SwingGlyph::Off);
     }
 
     activate(&mut f, "Voll");
@@ -293,7 +293,7 @@ fn opening_symbols_off_hides_thresholds_only() {
     if let Some(config) = f.app.aec.aec_plan_library.as_mut().and_then(|lib| {
         lib.configs.iter_mut().find(|config| config.name == "OhneSymbole")
     }) {
-        config.opening_levels.swing = Some(crate::modules::aec::engine::opening_style::SwingGlyph::Off);
+        config.opening_levels.swing = Some(crate::app::aec::engine::opening_style::SwingGlyph::Off);
     }
     activate(&mut f, "OhneSymbole");
     let r = room_layers(&f);
@@ -488,14 +488,14 @@ fn room_property_edit_keeps_active_plan() {
     let mut f = rough_room_fixture();
     let (tab, room) = (f.tab, f.room);
     assert!(f.app.aec_apply_property_field(tab, room, "room_name", "Umbenannt"));
-    let e = f.app.tabs[tab].scene.document.get_entity(room).unwrap();
-    assert_eq!(crate::modules::aec::engine::room_xdata::room_from_entity(e).unwrap().name, "Umbenannt");
+    let e = f.app.tabs[tab].scene.session.document.get_entity(room).unwrap();
+    assert_eq!(crate::app::aec::engine::room_xdata::room_from_entity(e).unwrap().name, "Umbenannt");
     assert!(room_layers(&f).is_empty(), "stamp/hatches stay hidden: {:?}", room_layers(&f));
 }
 
 #[test]
 fn room_creation_keeps_active_plan() {
-    use crate::modules::aec::rooms::room::RoomCommand;
+    use crate::app::aec::rooms::room::RoomCommand;
     let mut f = rough_room_fixture();
     let tab = f.tab;
     let display = f.app.resolve_active_display_config_room_display(tab);
@@ -511,7 +511,7 @@ fn room_creation_keeps_active_plan() {
 
 #[test]
 fn room_stamp_move_keeps_active_plan() {
-    use crate::modules::aec::rooms::room_grip::move_room_stamp_with_display;
+    use crate::app::aec::rooms::room_grip::move_room_stamp_with_display;
     let mut f = rough_room_fixture();
     let (tab, room) = (f.tab, f.room);
     let display = f.app.resolve_active_display_config_room_display(tab);
@@ -522,7 +522,7 @@ fn room_stamp_move_keeps_active_plan() {
     assert!(f.app.apply_aec_room_grip(
         tab,
         room,
-        crate::modules::aec::properties::ROOM_STAMP_GRIP_ID,
+        crate::app::aec::properties::ROOM_STAMP_GRIP_ID,
         &grip
     ));
     assert!(room_layers(&f).is_empty());
@@ -530,7 +530,7 @@ fn room_stamp_move_keeps_active_plan() {
 
 #[test]
 fn floor_finish_save_and_apply_keeps_active_plan() {
-    use crate::modules::aec::message::AecMessage;
+    use crate::app::aec::message::AecMessage;
     let mut f = rough_room_fixture();
     let tab = f.tab;
     let _ = f.app.update_aec(AecMessage::AecFloorFinishStyleManagerNew);
@@ -545,10 +545,10 @@ fn floor_finish_save_and_apply_keeps_active_plan() {
         .map(|s| s.style.id.clone())
         .expect("finish saved");
     let scene = &mut f.app.tabs[tab].scene;
-    let e = scene.document.get_entity(f.room).unwrap();
-    let mut room = crate::modules::aec::engine::room_xdata::room_from_entity(e).unwrap();
+    let e = scene.session.document.get_entity(f.room).unwrap();
+    let mut room = crate::app::aec::engine::room_xdata::room_from_entity(e).unwrap();
     room.finish_style_id = Some(id);
-    write_room_record(&mut scene.document, f.room, &room);
+    write_room_record(&mut scene.session.document, f.room, &room);
     let _ = f.app.update_aec(AecMessage::AecFloorFinishStyleManagerSaveAndApply);
     assert!(room_layers(&f).is_empty(), "plan hiding kept: {:?}", room_layers(&f));
 }

@@ -6,27 +6,27 @@ pub(super) fn shape_options() -> Vec<String> {
         OpeningShape::Rectangle.as_str().to_string(),
         OpeningShape::Circle.as_str().to_string(),
         OpeningShape::Triangle(
-            crate::modules::aec::engine::opening_shape::TriangleVariant::IsoscelesUp,
+            crate::app::aec::engine::opening_shape::TriangleVariant::IsoscelesUp,
         )
         .as_str()
         .to_string(),
         OpeningShape::Triangle(
-            crate::modules::aec::engine::opening_shape::TriangleVariant::IsoscelesDown,
+            crate::app::aec::engine::opening_shape::TriangleVariant::IsoscelesDown,
         )
         .as_str()
         .to_string(),
         OpeningShape::Triangle(
-            crate::modules::aec::engine::opening_shape::TriangleVariant::Equilateral,
+            crate::app::aec::engine::opening_shape::TriangleVariant::Equilateral,
         )
         .as_str()
         .to_string(),
         OpeningShape::Triangle(
-            crate::modules::aec::engine::opening_shape::TriangleVariant::RightLeft,
+            crate::app::aec::engine::opening_shape::TriangleVariant::RightLeft,
         )
         .as_str()
         .to_string(),
         OpeningShape::Triangle(
-            crate::modules::aec::engine::opening_shape::TriangleVariant::RightRight,
+            crate::app::aec::engine::opening_shape::TriangleVariant::RightRight,
         )
         .as_str()
         .to_string(),
@@ -61,7 +61,7 @@ pub fn apply_opening_property(
             }
         }
         "opening_width" => {
-            let Some(v) = crate::entities::common::parse_f64(val) else {
+            let Some(v) = crate::entities::common::parse_shown_number(val) else {
                 return false;
             };
             if v <= 0.0 {
@@ -76,7 +76,7 @@ pub fn apply_opening_property(
             true
         }
         "opening_height" => {
-            let Some(v) = crate::entities::common::parse_f64(val) else {
+            let Some(v) = crate::entities::common::parse_shown_number(val) else {
                 return false;
             };
             if v <= 0.0 {
@@ -95,7 +95,7 @@ pub fn apply_opening_property(
             true
         }
         "opening_sill" => {
-            let Some(v) = crate::entities::common::parse_f64(val) else {
+            let Some(v) = crate::entities::common::parse_shown_number(val) else {
                 return false;
             };
             let v = v.max(0.0);
@@ -107,11 +107,11 @@ pub fn apply_opening_property(
             true
         }
         "opening_spring" => {
-            let Some(v) = crate::entities::common::parse_f64(val) else {
+            let Some(v) = crate::entities::common::parse_shown_number(val) else {
                 return false;
             };
             let clamped =
-                crate::modules::aec::engine::opening_shape::clamp_spring(v, opening.height);
+                crate::app::aec::engine::opening_shape::clamp_spring(v, opening.height);
             if (opening.spring_height - clamped).abs() < 1e-9 {
                 return false;
             }
@@ -143,7 +143,7 @@ pub fn apply_opening_property(
             true
         }
         "opening_cross_offset" => {
-            if let Some(v) = crate::entities::common::parse_f64(val) {
+            if let Some(v) = crate::entities::common::parse_shown_number(val) {
                 if (opening.cross_axis_offset - v).abs() < 1e-9 {
                     return false;
                 }
@@ -158,7 +158,7 @@ pub fn apply_opening_property(
             true
         }
         "opening_depth" => {
-            let new_depth = if let Some(v) = crate::entities::common::parse_f64(val) {
+            let new_depth = if let Some(v) = crate::entities::common::parse_shown_number(val) {
                 if v > 0.0 {
                     Some(v)
                 } else {
@@ -212,7 +212,7 @@ pub fn opening_prop_section(
     opening: &Opening,
     opening_handle: Handle,
     style_library: Option<&StyleLibrary>,
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> crate::scene::model::object::PropSection {
     let style_name = opening
         .style_id
@@ -230,13 +230,13 @@ pub fn opening_prop_section(
                 .unwrap_or_else(|| crate::tr!("aec", "opening-no-style"))
         });
     let mut plane_options =
-        crate::modules::aec::project::wall_planes::build_project_plane_options(project);
-    let sill_label = crate::modules::aec::project::wall_planes::resolve_plane_display_label(
+        crate::app::aec::project::wall_planes::build_project_plane_options(project);
+    let sill_label = crate::app::aec::project::wall_planes::resolve_plane_display_label(
         project,
         opening.sill_plane_id,
         opening.sill_plane_name.as_deref(),
     );
-    let head_label = crate::modules::aec::project::wall_planes::resolve_plane_display_label(
+    let head_label = crate::app::aec::project::wall_planes::resolve_plane_display_label(
         project,
         opening.head_plane_id,
         opening.head_plane_name.as_deref(),

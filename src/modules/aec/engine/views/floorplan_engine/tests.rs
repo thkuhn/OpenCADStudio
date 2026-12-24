@@ -1,19 +1,19 @@
 use super::*;
-use crate::modules::aec::engine::opening_shape::OpeningShape;
-use crate::modules::aec::engine::opening_style::LeafOperation;
-use crate::modules::aec::engine::openings::{OpeningKind, OpeningReferenceSide};
-use crate::modules::aec::engine::views::model_view::{DetailPolicy, ViewRevisions};
-use crate::modules::aec::engine::views::scene_collector::{
+use crate::app::aec::engine::opening_shape::OpeningShape;
+use crate::app::aec::engine::opening_style::LeafOperation;
+use crate::app::aec::engine::openings::{OpeningKind, OpeningReferenceSide};
+use crate::app::aec::engine::views::model_view::{DetailPolicy, ViewRevisions};
+use crate::app::aec::engine::views::scene_collector::{
     CollectedOpening, CollectedSlab, CollectedSlabLayer, CollectedWall,
     CollectedWallJoinData, CollectedWallLayer,
 };
-use crate::modules::aec::engine::views::viewpoint::{PlanRange, VerticalRange, ViewAxes, ViewOrigin};
-use crate::modules::aec::engine::views::{
+use crate::app::aec::engine::views::viewpoint::{PlanRange, VerticalRange, ViewAxes, ViewOrigin};
+use crate::app::aec::engine::views::{
     ComponentId, ElementId, ElementRef, Metres, ModelId, ModelViewId, NonNegativeMetres, Point3,
     Revision, ScaleDenominator, ViewProfileId, ViewpointId,
 };
-use crate::modules::aec::engine::wall::WallJustification;
-use crate::modules::aec::engine::plan_view::PlanPhase;
+use crate::app::aec::engine::wall::WallJustification;
+use crate::app::aec::engine::plan_view::PlanPhase;
 
 #[test]
 fn test_floorplan_derivation_with_wall_and_slab() {
@@ -48,7 +48,7 @@ fn test_floorplan_derivation_with_wall_and_slab() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -93,7 +93,7 @@ fn test_floorplan_derivation_with_wall_and_slab() {
             Point2::new(0.0, 8.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -119,7 +119,7 @@ fn test_floorplan_derivation_with_wall_and_slab() {
 
 #[test]
 fn test_floorplan_hatchless_suppresses_cut_fill_and_retains_masks() {
-    use crate::modules::aec::engine::plan_view::{PlanningStage, ViewType};
+    use crate::app::aec::engine::plan_view::{PlanningStage, ViewType};
     let vp_id = ViewpointId::new();
     let mv_id = ModelViewId::new();
 
@@ -151,7 +151,7 @@ fn test_floorplan_hatchless_suppresses_cut_fill_and_retains_masks() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -241,7 +241,7 @@ fn plan_fixture() -> (Viewpoint, ModelView) {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
     (viewpoint, model_view)
@@ -283,9 +283,9 @@ fn style_wall(layers: Vec<CollectedWallLayer>, axis: [(f64, f64); 2]) -> Collect
 
 #[test]
 fn test_wall_join_input_preserves_bulges_overrides_and_l_footprint() {
-    use crate::modules::aec::engine::join::{JoinOverrideStyle, JunctionOverride};
-    use crate::modules::aec::engine::junction_solver::{self, SolvedJoinKind};
-    use crate::modules::aec::engine::join::JUNCTION_TOLERANCE;
+    use crate::app::aec::engine::join::{JoinOverrideStyle, JunctionOverride};
+    use crate::app::aec::engine::junction_solver::{self, SolvedJoinKind};
+    use crate::app::aec::engine::join::JUNCTION_TOLERANCE;
 
     let wall_a = style_wall(
         vec![style_layer("core", 0.2, -0.1, true)],
@@ -330,8 +330,8 @@ fn test_wall_join_input_preserves_bulges_overrides_and_l_footprint() {
     );
 }
 
-fn concrete_material() -> crate::modules::aec::engine::material::Material {
-    let mut mat = crate::modules::aec::engine::material::Material::new(
+fn concrete_material() -> crate::app::aec::engine::material::Material {
+    let mut mat = crate::app::aec::engine::material::Material::new(
         "Concrete".to_string(),
         "Stahlbeton".to_string(),
         "AR-CONC".to_string(),
@@ -376,7 +376,7 @@ fn test_floorplan_material_pattern_scale_angle_reach_cut_fill() {
 
 #[test]
 fn test_floorplan_structural_only_keeps_only_structural_layer() {
-    use crate::modules::aec::engine::plan_view::{LayerDetail, PlanningStage, ViewType};
+    use crate::app::aec::engine::plan_view::{LayerDetail, PlanningStage, ViewType};
     let (viewpoint, model_view) = plan_fixture();
     let wall = style_wall(
         vec![
@@ -390,7 +390,7 @@ fn test_floorplan_structural_only_keeps_only_structural_layer() {
     let mut lib = StyleLibrary::default();
     lib.materials.push(concrete_material());
     lib.wall_styles
-        .push(crate::modules::aec::engine::views::style_resolver::tests::wall_style_for(&wall));
+        .push(crate::app::aec::engine::views::style_resolver::tests::wall_style_for(&wall));
     let mut dc = DisplayConfig::new(
         "Statik".to_string(),
         "Statik".to_string(),
@@ -463,13 +463,13 @@ fn test_floorplan_derivation_is_deterministic_without_options() {
 
 #[test]
 fn test_floorplan_contour_hidden_while_hatch_visible_emits_no_cut_boundary() {
-    use crate::modules::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
+    use crate::app::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
     let (viewpoint, model_view) = plan_fixture();
     let wall = style_wall(vec![style_layer("Concrete", 0.24, 0.0, true)], [(0.0, 0.0), (10.0, 0.0)]);
     let mut lib = StyleLibrary::default();
     lib.materials.push(concrete_material());
 
-    let mut ws = crate::modules::aec::engine::views::style_resolver::tests::wall_style_for(&wall);
+    let mut ws = crate::app::aec::engine::views::style_resolver::tests::wall_style_for(&wall);
     let mut profile = ComponentRuleSet::default();
     profile.visibility.insert(WallComponentSlot::Contour2D.key().to_string(), false);
     profile.visibility.insert(WallComponentSlot::Layers2D.key().to_string(), false);
@@ -499,7 +499,7 @@ fn test_floorplan_contour_hidden_while_hatch_visible_emits_no_cut_boundary() {
 
 #[test]
 fn test_floorplan_hidden_core_does_not_occlude_but_structural_core_does() {
-    use crate::modules::aec::engine::plan_view::{LayerDetail, PlanningStage, ViewType};
+    use crate::app::aec::engine::plan_view::{LayerDetail, PlanningStage, ViewType};
     let (viewpoint, model_view) = plan_fixture();
 
     // 3-layer cut wall: plaster 0.02 | core 0.20 | plaster 0.02. Total thickness = 0.24m.
@@ -516,7 +516,7 @@ fn test_floorplan_hidden_core_does_not_occlude_but_structural_core_does() {
     let mut lib = StyleLibrary::default();
     lib.materials.push(concrete_material());
     lib.wall_styles
-        .push(crate::modules::aec::engine::views::style_resolver::tests::wall_style_for(&wall));
+        .push(crate::app::aec::engine::views::style_resolver::tests::wall_style_for(&wall));
 
     // Background slab below cut plane (z from -0.2 to 0.0, cut is at z=1.0).
     // It spans x from 1.0 to 3.0, y from -1.0 to 1.0.
@@ -544,7 +544,7 @@ fn test_floorplan_hidden_core_does_not_occlude_but_structural_core_does() {
             component_id: ComponentId::new(),
             is_structural: true,
         }],
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -665,7 +665,7 @@ fn test_localized_floorplan_projection_with_origin_offset() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -734,7 +734,7 @@ fn test_localized_floorplan_projection_with_origin_offset() {
             Point2::new(10.0, 28.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -831,7 +831,7 @@ fn test_floorplan_opening_lintel_overhead_edges() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -935,7 +935,7 @@ fn test_floorplan_full_height_opening_emits_no_lintel() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -1036,7 +1036,7 @@ fn test_floorplan_show_overhead_edges_false_emits_none() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -1137,7 +1137,7 @@ fn test_floorplan_overhead_opening_and_slab_above_cut() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -1207,7 +1207,7 @@ fn test_floorplan_overhead_opening_and_slab_above_cut() {
             Point2::new(1.0, 3.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Bottom,
+        justification: crate::app::aec::engine::slab::SlabJustification::Bottom,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -1280,7 +1280,7 @@ fn test_floorplan_slab_under_cut_wall_occlusion_and_hidden_lines() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -1331,7 +1331,7 @@ fn test_floorplan_slab_under_cut_wall_occlusion_and_hidden_lines() {
             Point2::new(1.0, 1.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -1411,7 +1411,7 @@ fn test_floorplan_overhead_slab_coinciding_with_cut_wall_suppressed() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -1462,7 +1462,7 @@ fn test_floorplan_overhead_slab_coinciding_with_cut_wall_suppressed() {
             Point2::new(0.0, 2.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Bottom,
+        justification: crate::app::aec::engine::slab::SlabJustification::Bottom,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -1547,7 +1547,7 @@ fn test_cut_opening_lintel_suppressed_when_above_z_max() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -1660,7 +1660,7 @@ fn test_floorplan_window_parapet_occludes_slab_and_preserves_door_transparency()
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -1757,7 +1757,7 @@ fn test_floorplan_window_parapet_occludes_slab_and_preserves_door_transparency()
             Point2::new(1.0, 0.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -1897,10 +1897,10 @@ fn test_floorplan_window_parapet_occludes_slab_and_preserves_door_transparency()
 
 #[test]
 fn test_floorplan_hidden_wall_does_not_emit_openings_or_occlude() {
-    use crate::modules::aec::engine::views::model_view::{
+    use crate::app::aec::engine::views::model_view::{
         GraphicOverride, GraphicPatch, OverrideSelector,
     };
-    use crate::modules::aec::engine::views::OverrideId;
+    use crate::app::aec::engine::views::OverrideId;
 
     let vp_id = ViewpointId::new();
     let mv_id = ModelViewId::new();
@@ -2016,7 +2016,7 @@ fn test_floorplan_hidden_wall_does_not_emit_openings_or_occlude() {
         base_z: -0.2,
         total_thickness: 0.20,
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         phase: PlanPhase::New,
     };
 
@@ -2044,7 +2044,7 @@ fn test_floorplan_hidden_wall_does_not_emit_openings_or_occlude() {
             },
         }],
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -2147,7 +2147,7 @@ fn test_floorplan_door_reaching_overhead_slab_underside_emits_no_lintel() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -2243,7 +2243,7 @@ fn test_floorplan_door_reaching_overhead_slab_underside_emits_no_lintel() {
             Point2::new(0.0, 1.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -2312,7 +2312,7 @@ fn test_floorplan_window_sill_at_cut_plane_emits_sill_lines() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -2427,7 +2427,7 @@ fn test_floorplan_nearby_slab_not_covering_door_does_not_suppress_lintel() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -2500,7 +2500,7 @@ fn test_floorplan_nearby_slab_not_covering_door_does_not_suppress_lintel() {
             Point2::new(0.0, 2.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };
@@ -2563,7 +2563,7 @@ fn test_floorplan_breakthrough_with_sill_occludes_slab() {
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
-        update_policy: crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic,
+        update_policy: crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
 
@@ -2633,7 +2633,7 @@ fn test_floorplan_breakthrough_with_sill_occludes_slab() {
             Point2::new(1.0, 0.0),
         ],
         layers: Vec::new(),
-        justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+        justification: crate::app::aec::engine::slab::SlabJustification::Top,
         openings: Vec::new(),
         phase: PlanPhase::New,
     };

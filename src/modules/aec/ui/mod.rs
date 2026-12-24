@@ -18,5 +18,5 @@ pub mod save_drop;
 pub mod style_manager;
 
 pub use aec_ui_util::{acad_color_to_editor_string, editor_string_to_acad_color};
-pub use color_pick::AecColorPickTarget;
-pub use modal_kind::AecModalKind;
+pub use color_pick::{color_target, from_color_target, AecColorPickTarget};
+pub use modal_kind::{from_modal, modal, open_modal, AecModalKind};

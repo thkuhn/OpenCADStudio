@@ -18,8 +18,8 @@ use super::provenance::{
 };
 use super::viewpoint::{ViewKind, Viewpoint};
 use super::{ElementId, ModelId, ModelViewId, Point2, Revision, ValidationError, ViewpointId};
-use crate::modules::aec::engine::owner_index;
-use crate::modules::aec::engine::xdata::{ensure_app_id, AEC_APPID};
+use crate::app::aec::engine::owner_index;
+use crate::app::aec::engine::xdata::{ensure_app_id, AEC_APPID};
 
 pub const VIEW_CARRIER_TAG: &str = "VIEW_CARRIER";
 pub const VIEW_CARRIER_VP_TAG: &str = "VIEW_CARRIER_VP";
@@ -1022,10 +1022,10 @@ fn attach_primitive_xdata(_doc: &CadDocument, entity: &mut EntityType, prim: &De
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::views::provenance::{
+    use crate::app::aec::engine::views::provenance::{
         DepthInterval, ElementRef, ResolvedStyle, SourceReference, SourceSet,
     };
-    use crate::modules::aec::engine::views::{ElementId, ModelId, PaperMm};
+    use crate::app::aec::engine::views::{ElementId, ModelId, PaperMm};
 
     #[test]
     fn test_create_and_read_carrier() {
@@ -1148,7 +1148,7 @@ mod tests {
             depth: DepthInterval::new(0.0, 1.0).unwrap(),
             style: ResolvedStyle {
                 line_weight_mm: PaperMm::new(0.25).unwrap(),
-                line_color: Some(crate::modules::aec::engine::views::provenance::Rgba8::new(200, 100, 50, 255)),
+                line_color: Some(crate::app::aec::engine::views::provenance::Rgba8::new(200, 100, 50, 255)),
                 line_type: None, // Test fallback to DASHED!
                 fill_color: None,
                 hatch_pattern: None,
@@ -1176,13 +1176,13 @@ mod tests {
             "Child entity must reference carrier in reactors"
         );
         assert_eq!(
-            crate::modules::aec::engine::owner_index::children_of(&doc, carrier.handle),
+            crate::app::aec::engine::owner_index::children_of(&doc, carrier.handle),
             vec![child_handle],
             "Carrier owner_index must list the derived child"
         );
 
         let mut scene = crate::scene::Scene::new();
-        scene.document = doc.clone().into();
+        scene.session.document = doc.clone().into();
         assert!(
             scene.entity_belongs_to_current_layout(child_handle),
             "Derived entity must belong to current layout / visible block"
@@ -1269,11 +1269,11 @@ mod tests {
         let read_carrier = find_view_carrier_by_handle(&doc, carrier.handle).expect("carrier exists");
         assert_eq!(read_carrier.marker_handle, Some(marker_handle));
         assert_eq!(
-            crate::modules::aec::engine::owner_index::peers_of(&doc, carrier.handle),
+            crate::app::aec::engine::owner_index::peers_of(&doc, carrier.handle),
             vec![marker_handle]
         );
         assert_eq!(
-            crate::modules::aec::engine::owner_index::peers_of(&doc, marker_handle),
+            crate::app::aec::engine::owner_index::peers_of(&doc, marker_handle),
             vec![carrier.handle]
         );
     }

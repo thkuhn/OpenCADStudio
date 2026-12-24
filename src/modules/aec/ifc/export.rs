@@ -1,10 +1,10 @@
 //! `AEC_IFCEXPORT` one-shot command.
 
-use crate::modules::aec::engine::room_xdata::room_from_entity;
-use crate::modules::aec::engine::slab_xdata::{slab_from_entity, slab_opening_from_entity};
-use crate::modules::aec::engine;
-use crate::modules::aec::engine::storey_xdata::linked_storey;
-use crate::modules::aec::engine::xdata::{read_aec_record, wall_from_entity};
+use crate::app::aec::engine::room_xdata::room_from_entity;
+use crate::app::aec::engine::slab_xdata::{slab_from_entity, slab_opening_from_entity};
+use crate::app::aec::engine;
+use crate::app::aec::engine::storey_xdata::linked_storey;
+use crate::app::aec::engine::xdata::{read_aec_record, wall_from_entity};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::Scene;
 use crate::ui::command_line::CommandLine;
@@ -29,14 +29,14 @@ fn collect_aec_ifc_scene(scene: &Scene) -> engine::Scene {
     let mut ifc_scene = engine::Scene::default();
 
     // Include the single project storey linked from this drawing, if present.
-    let linked_storey = linked_storey(&scene.document);
+    let linked_storey = linked_storey(&scene.session.document);
     let linked_storey_id = linked_storey.as_ref().map(|(id, _, _)| *id);
     if let Some((storey_id, storey, _)) = linked_storey {
         ifc_scene.storeys.push((storey_id, storey));
     }
 
     // Collect walls, rooms, slabs, and slab openings from document XDATA
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let Some(record) = read_aec_record(entity) else {
             continue;
         };
@@ -137,15 +137,15 @@ inventory::submit!(crate::command::CommandRegistration { names: &["AEC_IFCEXPORT
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::room::Room;
-    use crate::modules::aec::engine::project::StoreyRef;
-    use crate::modules::aec::engine::room_xdata::write_room_record;
-    use crate::modules::aec::engine::slab::Slab;
-    use crate::modules::aec::engine::slab_opening::{SlabOpening, SlabOpeningKind};
-    use crate::modules::aec::engine::slab_xdata::{write_slab_opening_record, write_slab_record};
-    use crate::modules::aec::engine::storey_xdata::write_storey_link;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::xdata::{wall_record_for_wall, write_aec_record, AEC_APPID};
+    use crate::app::aec::engine::room::Room;
+    use crate::app::aec::engine::project::StoreyRef;
+    use crate::app::aec::engine::room_xdata::write_room_record;
+    use crate::app::aec::engine::slab::Slab;
+    use crate::app::aec::engine::slab_opening::{SlabOpening, SlabOpeningKind};
+    use crate::app::aec::engine::slab_xdata::{write_slab_opening_record, write_slab_record};
+    use crate::app::aec::engine::storey_xdata::write_storey_link;
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::xdata::{wall_record_for_wall, write_aec_record, AEC_APPID};
     use acadrust::entities::{LwPolyline, LwVertex, Point};
     use acadrust::types::{Vector2, Vector3};
     use acadrust::{EntityType, xdata::ExtendedDataRecord};
@@ -159,7 +159,7 @@ mod tests {
         let entity = EntityType::LwPolyline(pl);
         let handle = scene.add_entity(entity);
         let slab = Slab::new(style_id, storey_id);
-        assert!(write_slab_record(&mut scene.document, handle, &slab));
+        assert!(write_slab_record(&mut scene.session.document, handle, &slab));
         handle
     }
 
@@ -180,7 +180,7 @@ mod tests {
             kind,
             vec![(1.0, 1.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0)],
         );
-        assert!(write_slab_opening_record(&mut scene.document, handle, &opening));
+        assert!(write_slab_opening_record(&mut scene.session.document, handle, &opening));
         handle
     }
 
@@ -192,14 +192,14 @@ mod tests {
         let wall = Wall::new("standard_wall", 2.8, storey_id);
         let mut record = ExtendedDataRecord::new(AEC_APPID);
         record.values = wall_record_for_wall(&wall);
-        assert!(write_aec_record(&mut scene.document, handle, record));
+        assert!(write_aec_record(&mut scene.session.document, handle, record));
         handle
     }
 
     fn add_room_carrier(scene: &mut Scene, storey_id: u32) -> acadrust::Handle {
         let handle = scene.add_entity(EntityType::Point(Point::at(Vector3::ZERO)));
         let room = Room::from_polygon("Office", &[(0.0, 0.0), (3.0, 0.0), (3.0, 2.0)], 2.8, storey_id);
-        assert!(write_room_record(&mut scene.document, handle, &room));
+        assert!(write_room_record(&mut scene.session.document, handle, &room));
         handle
     }
 
@@ -275,15 +275,15 @@ mod tests {
         assert_eq!(ifc_scene.rooms[0].storey_id, ifc_scene.storeys[0].0);
         assert_eq!(ifc_scene.slabs.len(), 1);
         assert_eq!(ifc_scene.slabs[0].1.storey_id, ifc_scene.storeys[0].0);
-        assert_eq!(wall_from_entity(scene.document.get_entity(wall_handle).unwrap()).unwrap().storey_id, 41);
-        assert_eq!(room_from_entity(scene.document.get_entity(room_handle).unwrap()).unwrap().storey_id, 42);
-        assert_eq!(slab_from_entity(scene.document.get_entity(slab_handle).unwrap()).unwrap().storey_id, 43);
+        assert_eq!(wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap()).unwrap().storey_id, 41);
+        assert_eq!(room_from_entity(scene.session.document.get_entity(room_handle).unwrap()).unwrap().storey_id, 42);
+        assert_eq!(slab_from_entity(scene.session.document.get_entity(slab_handle).unwrap()).unwrap().storey_id, 43);
     }
 
     #[test]
     fn owner_index_without_project_link_is_not_exported_as_a_storey() {
         let mut scene = Scene::new();
-        crate::modules::aec::engine::storey_xdata::ensure_storey_entity(&mut scene, 7, None);
+        crate::app::aec::engine::storey_xdata::ensure_storey_entity(&mut scene, 7, None);
         let wall_handle = add_wall_carrier(&mut scene, 51);
         let room_handle = add_room_carrier(&mut scene, 52);
         let slab_handle = add_slab_carrier(&mut scene, "style_slab_conc_20", 53);
@@ -294,8 +294,8 @@ mod tests {
         assert_eq!(ifc_scene.walls[0].storey_id, 51);
         assert_eq!(ifc_scene.rooms[0].storey_id, 52);
         assert_eq!(ifc_scene.slabs[0].1.storey_id, 53);
-        assert_eq!(wall_from_entity(scene.document.get_entity(wall_handle).unwrap()).unwrap().storey_id, 51);
-        assert_eq!(room_from_entity(scene.document.get_entity(room_handle).unwrap()).unwrap().storey_id, 52);
-        assert_eq!(slab_from_entity(scene.document.get_entity(slab_handle).unwrap()).unwrap().storey_id, 53);
+        assert_eq!(wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap()).unwrap().storey_id, 51);
+        assert_eq!(room_from_entity(scene.session.document.get_entity(room_handle).unwrap()).unwrap().storey_id, 52);
+        assert_eq!(slab_from_entity(scene.session.document.get_entity(slab_handle).unwrap()).unwrap().storey_id, 53);
     }
 }

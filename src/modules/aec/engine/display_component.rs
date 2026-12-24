@@ -4,7 +4,7 @@
 //! Each element type (currently only walls; windows/doors are a deliberately
 //! deferred later step, see `.junie/plans/aec-plan-view-display-variants.md`)
 //! exposes a fixed catalogue of named slots (see [`WallComponentSlot`]). A
-//! [`crate::modules::aec::engine::plan_view::DisplayConfig`] can then, per
+//! [`crate::app::aec::engine::plan_view::DisplayConfig`] can then, per
 //! slot, control visibility, override the style, and restrict which wall
 //! layers feed into contour/solid slots — without ever mutating the
 //! underlying wall data.
@@ -15,8 +15,8 @@
 //! "visible, standard style" when a slot is missing from the map (Key
 //! Decision 7/8 non-regression guarantee).
 
-use crate::modules::aec::engine::join::LayerRef;
-use crate::modules::aec::engine::wall_style::{base_width_from_layers, WallStyle};
+use crate::app::aec::engine::join::LayerRef;
+use crate::app::aec::engine::wall_style::{base_width_from_layers, WallStyle};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -490,7 +490,7 @@ pub struct StyleDisplayOverlay {
     pub rules: Option<ComponentRuleSet>,
     /// Plan-level slot geometry / visibility for an opening style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opening: Option<crate::modules::aec::engine::opening_style::OpeningDisplayProfile>,
+    pub opening: Option<crate::app::aec::engine::opening_style::OpeningDisplayProfile>,
 }
 
 /// A full, self-contained style override for a single slot or layer —
@@ -635,11 +635,11 @@ pub struct ComponentRuleSet {
     /// (copied from `DisplayConfig::style_overrides`); applied on top of the
     /// opening style's default profile.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub opening_profiles: HashMap<String, crate::modules::aec::engine::opening_style::OpeningDisplayProfile>,
+    pub opening_profiles: HashMap<String, crate::app::aec::engine::opening_style::OpeningDisplayProfile>,
     /// Explicit plan-level opening division detail. Slot visibility remains
     /// independent so 3D filters do not suppress plan-view posts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opening_division_level: Option<crate::modules::aec::engine::opening_style::DivisionLevel>,
+    pub opening_division_level: Option<crate::app::aec::engine::opening_style::DivisionLevel>,
 }
 
 impl ComponentRuleSet {
@@ -980,8 +980,8 @@ mod tests {
         id: &str,
         layers: Vec<(&str, f64)>,
     ) -> WallStyle {
-        use crate::modules::aec::engine::style::Style;
-        use crate::modules::aec::engine::wall_style::{Layer, LayerFunction, LayerValue};
+        use crate::app::aec::engine::style::Style;
+        use crate::app::aec::engine::wall_style::{Layer, LayerFunction, LayerValue};
         use uuid::Uuid;
         WallStyle {
             style: Style {

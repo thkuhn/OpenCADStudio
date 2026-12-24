@@ -96,7 +96,7 @@ pub fn build_effective_rule_set(
         }
     }
 
-    for slot in crate::modules::aec::engine::display_component::OpeningComponentSlot::all() {
+    for slot in crate::app::aec::engine::display_component::OpeningComponentSlot::all() {
         let key = slot.key().to_string();
         let allowed_by_mode = match mode {
             RepresentationMode::All => true,
@@ -123,10 +123,10 @@ pub fn build_effective_rule_set(
 /// visible so the style suggestion is not treated as hidden.
 pub(super) fn apply_opening_level_visibility(
     rules: &mut ComponentRuleSet,
-    levels: &crate::modules::aec::engine::opening_style::OpeningLevelOverride,
+    levels: &crate::app::aec::engine::opening_style::OpeningLevelOverride,
 ) {
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::opening_style::{
         DivisionLevel, ElevationFrameLevel, PlanFrameLevel, SwingGlyph,
     };
     rules.opening_division_level = levels.divisions;
@@ -162,9 +162,9 @@ pub fn build_effective_slab_rule_set(
     style: Option<&SlabStyle>,
     session: Option<RepresentationMode>,
 ) -> ComponentRuleSet {
-    use crate::modules::aec::engine::display_component::{LayerSelection, SlabComponentSlot};
-    use crate::modules::aec::engine::join::LayerRef;
-    use crate::modules::aec::engine::wall_style::LayerFunction;
+    use crate::app::aec::engine::display_component::{LayerSelection, SlabComponentSlot};
+    use crate::app::aec::engine::join::LayerRef;
+    use crate::app::aec::engine::wall_style::LayerFunction;
 
     let mut rules = resolve_effective_rule_set(
         style.and_then(|ss| ss.default_profile.as_ref()),
@@ -251,7 +251,7 @@ pub fn build_effective_slab_rule_set(
 /// Switches only ever *hide* (a `true` switch leaves visibility to the style
 /// default and the plan's `style_overrides`, which are merged afterwards).
 pub(super) fn apply_wall_detail(rules: &mut ComponentRuleSet, detail: &DetailProfile, style: Option<&WallStyle>) {
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
     let mut hide = |key: &str| {
         rules.visibility.insert(key.to_string(), false);
     };
@@ -400,7 +400,7 @@ pub(super) fn apply_overlay_slab_layer_visibility(
                 let included_by_existing = match &existing {
                     LayerSelection::All => true,
                     LayerSelection::Explicit(refs) => {
-                        crate::modules::aec::engine::display_apply::layer_ref_matches(&layer_ref, refs)
+                        crate::app::aec::engine::display_apply::layer_ref_matches(&layer_ref, refs)
                     }
                 };
                 (visibility.visible_2d && included_by_existing).then_some(layer_ref)
@@ -429,7 +429,7 @@ pub(super) fn apply_overlay_slab_layer_visibility(
                 let included_by_existing = match &existing {
                     LayerSelection::All => true,
                     LayerSelection::Explicit(refs) => {
-                        crate::modules::aec::engine::display_apply::layer_ref_matches(&layer_ref, refs)
+                        crate::app::aec::engine::display_apply::layer_ref_matches(&layer_ref, refs)
                     }
                 };
                 (visibility.visible_3d && included_by_existing).then_some(layer_ref)

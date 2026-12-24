@@ -4,7 +4,7 @@ use iced::widget::{button, row, text, Space};
 use iced::Element;
 
 use crate::app::Message;
-use crate::modules::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::engine::style_common::StyleOrigin;
 use crate::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

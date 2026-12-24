@@ -5,15 +5,15 @@
 
 use acadrust::Handle;
 
-use crate::modules::aec::engine::control_plane::intersect_vertical_at_xy;
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::engine::opening_display::commit_opening_instance;
-use crate::modules::aec::engine::opening_xdata::{opening_from_entity, write_opening_instance};
-use crate::modules::aec::engine::openings::Opening;
-use crate::modules::aec::engine::project::{ProjectFile, StoreyRef};
-use crate::modules::aec::engine::wall::Wall;
-use crate::modules::aec::engine::xdata::wall_from_entity;
-use crate::modules::aec::project::wall_planes::{
+use crate::app::aec::engine::control_plane::intersect_vertical_at_xy;
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::engine::opening_display::commit_opening_instance;
+use crate::app::aec::engine::opening_xdata::{opening_from_entity, write_opening_instance};
+use crate::app::aec::engine::openings::Opening;
+use crate::app::aec::engine::project::{ProjectFile, StoreyRef};
+use crate::app::aec::engine::wall::Wall;
+use crate::app::aec::engine::xdata::wall_from_entity;
+use crate::app::aec::project::wall_planes::{
     parse_plane_choice, resolve_plane_stored_name,
 };
 use crate::scene::Scene;
@@ -50,14 +50,14 @@ pub fn opening_xy(entity: &acadrust::EntityType) -> (f64, f64) {
 }
 
 fn load_opening(scene: &Scene, handle: Handle) -> Option<(Opening, (f64, f64))> {
-    let entity = scene.document.get_entity(handle)?;
+    let entity = scene.session.document.get_entity(handle)?;
     let opening = opening_from_entity(entity, handle)?;
     Some((opening, opening_xy(entity)))
 }
 
 fn host_wall(scene: &Scene, opening: &Opening) -> Option<Wall> {
     scene
-        .document
+        .session.document
         .get_entity(opening.host_wall)
         .and_then(wall_from_entity)
 }
@@ -81,7 +81,7 @@ fn persist_and_regen(
     scene: &mut Scene,
     opening: &Opening,
     library: Option<&StyleLibrary>,
-    rules: Option<&crate::modules::aec::engine::display_component::ComponentRuleSet>,
+    rules: Option<&crate::app::aec::engine::display_component::ComponentRuleSet>,
 ) {
     let _ = commit_opening_instance(scene, opening, library, rules);
 }
@@ -93,7 +93,7 @@ pub fn apply_opening_plane_choice(
     sill: bool,
     choice: &str,
     library: Option<&StyleLibrary>,
-    rules: Option<&crate::modules::aec::engine::display_component::ComponentRuleSet>,
+    rules: Option<&crate::app::aec::engine::display_component::ComponentRuleSet>,
 ) -> bool {
     let Some((mut opening, (x, y))) = load_opening(scene, handle) else {
         return false;
@@ -140,7 +140,7 @@ pub fn apply_opening_plane_offsets(
     sill_offset: Option<f64>,
     head_offset: Option<f64>,
     library: Option<&StyleLibrary>,
-    rules: Option<&crate::modules::aec::engine::display_component::ComponentRuleSet>,
+    rules: Option<&crate::app::aec::engine::display_component::ComponentRuleSet>,
 ) -> bool {
     let Some((mut opening, (x, y))) = load_opening(scene, handle) else {
         return false;
@@ -170,7 +170,7 @@ pub fn rebake_bound_openings(
     library: Option<&StyleLibrary>,
 ) {
     let mut jobs: Vec<Handle> = Vec::new();
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let handle = entity.common().handle;
         let Some(opening) = opening_from_entity(entity, handle) else {
             continue;
@@ -196,7 +196,7 @@ pub fn rebake_bound_openings(
     walls.dedup();
     for wall in walls {
         if let Ok(touched) =
-            crate::modules::aec::engine::wall_regen::regenerate_wall_representation(
+            crate::app::aec::engine::wall_regen::regenerate_wall_representation(
                 scene, wall, library,
             )
         {
@@ -240,7 +240,7 @@ pub fn rebake_opening_in_scene(
     project: Option<&ProjectFile>,
     handle: Handle,
     library: Option<&StyleLibrary>,
-    rules: Option<&crate::modules::aec::engine::display_component::ComponentRuleSet>,
+    rules: Option<&crate::app::aec::engine::display_component::ComponentRuleSet>,
 ) -> bool {
     let Some((mut opening, (x, y))) = load_opening(scene, handle) else {
         return false;
@@ -265,12 +265,12 @@ mod tests {
     use glam::DVec3;
 
     use super::*;
-    use crate::modules::aec::engine::opening_xdata::{opening_from_entity, place_wall_opening};
-    use crate::modules::aec::project::wall_planes::UNBOUND_LABEL;
-    use crate::modules::aec::engine::openings::{Opening, OpeningKind};
-    use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
-    use crate::modules::aec::engine::wall::{Wall, WallJustification, WallLayer};
-    use crate::modules::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
+    use crate::app::aec::engine::opening_xdata::{opening_from_entity, place_wall_opening};
+    use crate::app::aec::project::wall_planes::UNBOUND_LABEL;
+    use crate::app::aec::engine::openings::{Opening, OpeningKind};
+    use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
+    use crate::app::aec::engine::wall::{Wall, WallJustification, WallLayer};
+    use crate::app::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
     use crate::scene::Scene;
 
     fn sample_project() -> (ProjectFile, StoreyRef) {
@@ -411,7 +411,7 @@ mod tests {
             None,
         )
         .expect("place");
-        let parsed = opening_from_entity(scene.document.get_entity(opening).unwrap(), opening)
+        let parsed = opening_from_entity(scene.session.document.get_entity(opening).unwrap(), opening)
             .unwrap();
         assert!(parsed.sill_plane_id.is_none());
         assert!(parsed.head_plane_id.is_none());
@@ -448,7 +448,7 @@ mod tests {
             None,
             None,
         ));
-        let bound = opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+        let bound = opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert_eq!(bound.sill_plane_id, Some(storey.floor_plane_id));
         assert!((bound.sill_height - 0.0).abs() < 1e-9);
         let height = bound.height;
@@ -463,7 +463,7 @@ mod tests {
             None,
         ));
         let unbound =
-            opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+            opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert!(unbound.sill_plane_id.is_none());
         assert!((unbound.sill_height - 0.0).abs() < 1e-9);
         assert!((unbound.height - height).abs() < 1e-9);
@@ -512,14 +512,14 @@ mod tests {
         project.buildings.push(building);
         rebake_bound_openings(&mut scene, &storey, Some(&project), None);
 
-        let baked = opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+        let baked = opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert!((baked.sill_height - 2.0).abs() < 1e-9);
         assert!((baked.height - 3.0).abs() < 1e-6);
     }
 
     #[test]
     fn sloped_plane_unbind_resets_normal_and_keeps_sill_and_head_height() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
 
         let mut project = ProjectFile::default();
         let mut building = Building::new("B");
@@ -569,7 +569,7 @@ mod tests {
             None,
             None,
         ));
-        let bound = opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+        let bound = opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert_eq!(bound.sill_plane_id, Some(sloped_id));
         assert!((bound.sill_height - 2.0).abs() < 1e-9);
         assert!((bound.sill_normal[2] - 1.0).abs() > 1e-4);
@@ -585,7 +585,7 @@ mod tests {
             None,
             None,
         ));
-        let unbound = opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+        let unbound = opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert_eq!(unbound.sill_plane_id, None);
         assert_eq!(unbound.sill_plane_name, None);
         // Normal is reset to vertical [0, 0, 1]
@@ -604,7 +604,7 @@ mod tests {
             None,
             None,
         ));
-        let bound_head = opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+        let bound_head = opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert_eq!(bound_head.head_plane_id, Some(sloped_id));
         assert!((bound_head.head_normal[2] - 1.0).abs() > 1e-4);
 
@@ -617,7 +617,7 @@ mod tests {
             None,
             None,
         ));
-        let unbound_head = opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+        let unbound_head = opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert_eq!(unbound_head.head_plane_id, None);
         assert_eq!(unbound_head.head_plane_name, None);
         assert_eq!(unbound_head.head_normal, [0.0, 0.0, 1.0]);
@@ -627,7 +627,7 @@ mod tests {
 
     #[test]
     fn test_apply_opening_plane_choice_stores_pure_name_in_xdata() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
 
         let mut project = ProjectFile::default();
         let mut building = Building::new("B");
@@ -667,7 +667,7 @@ mod tests {
             None,
             None,
         ));
-        let o_bound = opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+        let o_bound = opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert_eq!(o_bound.sill_plane_name, Some("Floor".to_string()));
 
         // Apply formatted choice with bracketed name
@@ -680,7 +680,7 @@ mod tests {
             None,
             None,
         ));
-        let o_bound_bracket = opening_from_entity(scene.document.get_entity(handle).unwrap(), handle).unwrap();
+        let o_bound_bracket = opening_from_entity(scene.session.document.get_entity(handle).unwrap(), handle).unwrap();
         assert_eq!(o_bound_bracket.sill_plane_name, Some("FensterBank (EG)".to_string()));
     }
 }

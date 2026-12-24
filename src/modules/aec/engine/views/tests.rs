@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::BTreeSet;
-use crate::modules::aec::engine::openings::{OpeningKind, SwingSide};
-use crate::modules::aec::engine::opening_style::LeafOperation;
+use crate::app::aec::engine::openings::{OpeningKind, SwingSide};
+use crate::app::aec::engine::opening_style::LeafOperation;
 use super::floorplan_engine::{derive_floorplan_view, FloorPlanEngineOptions};
 
 #[test]
@@ -97,9 +97,9 @@ fn test_multi_storey_xref_scene_aggregation() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
 
     // 2. Referenced Upper Floor Wall from XREF (OG, Z_offset = 2.8m)
@@ -126,9 +126,9 @@ fn test_multi_storey_xref_scene_aggregation() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
 
     collector.walls.push(eg_wall);
@@ -195,9 +195,9 @@ fn test_straight_section_cut_multi_layer_wall() {
             },
         ],
         total_thickness: 0.36,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(wall);
 
@@ -328,9 +328,9 @@ fn test_slab_layer_stack_order_in_section_and_elevation() {
                 is_structural: true,
             },
         ],
-        justification: crate::modules::aec::engine::slab::SlabJustification::default(),
+        justification: crate::app::aec::engine::slab::SlabJustification::default(),
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     let expected_ranges = slab.layer_z_ranges();
     assert_eq!(expected_ranges.len(), 3);
@@ -406,7 +406,7 @@ fn test_slab_layer_stack_order_in_section_and_elevation() {
     )
     .is_none());
 
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     let style_ctx = style_resolver::ViewStyleContext::new(&mv, None, Some(&style_library), true);
     let mut elevation_primitives = Vec::new();
     let mut primitive_counter = 0;
@@ -526,9 +526,9 @@ fn stacked_slab(
                 is_structural: true,
             },
         ],
-        justification: crate::modules::aec::engine::slab::SlabJustification::default(),
+        justification: crate::app::aec::engine::slab::SlabJustification::default(),
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     (slab, components)
 }
@@ -596,9 +596,9 @@ fn test_wall_layer_top_offset_sign_in_section_and_elevation() {
         axis_points: vec![Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)],
         layers,
         total_thickness: 0.40,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     let mut collector = SceneGeometryCollector::new();
     collector.walls.push(wall);
@@ -693,7 +693,7 @@ fn test_slab_offsets_and_shifted_base_keep_top_down_stack() {
         "derived slab edges stay non-associative"
     );
 
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     let style_ctx = style_resolver::ViewStyleContext::new(&mv, None, Some(&style_library), true);
     let mut elevation = Vec::new();
     let mut counter = 0;
@@ -834,7 +834,7 @@ fn test_empty_slab_layers_do_not_panic() {
     assert!(section.iter().all(|primitive| {
         primitive.role != PrimitiveRole::CutFill && primitive.role != PrimitiveRole::SurfaceFill
     }));
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     let style_ctx = style_resolver::ViewStyleContext::new(&mv, None, Some(&style_library), true);
     let mut elevation = Vec::new();
     let mut counter = 0;
@@ -945,9 +945,9 @@ fn test_jogged_section_cut() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     });
 
     // Wall 2 at X = 8.0 (Y from -5 to 5)
@@ -973,9 +973,9 @@ fn test_jogged_section_cut() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     });
 
     let mut background_wall = collector.walls[1].clone();
@@ -1064,10 +1064,10 @@ fn test_section_cut_with_opening_and_handles() {
         height: 1.4,
         sill_height: 0.9,
         spring_height: 0.0,
-        shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+        shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
         hinge: LeafOperation::left(),
         swing_side: Default::default(),
-        reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Center,
+        reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Center,
         cross_axis_offset: 0.0,
         depth: None,
         world_center: Point3::new(5.0, 0.0, 1.6),
@@ -1097,9 +1097,9 @@ fn test_section_cut_with_opening_and_handles() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![opening],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     let mut background_opening = wall.openings[0].clone();
     background_opening.handle = acadrust::Handle::new(51);
@@ -1158,7 +1158,7 @@ fn test_section_cut_with_opening_and_handles() {
 
     let primitives = derive_section_view(&vp, &mv, &collector, &CutEngineOptions::default()).unwrap();
 
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     let style_ctx = style_resolver::ViewStyleContext::new(&mv, None, Some(&style_library), true);
     let background_wall = collector
         .walls
@@ -1234,7 +1234,7 @@ fn test_section_cut_with_opening_and_handles() {
     reversed_wall.axis_points.reverse();
     reversed_wall.openings[0].hinge = LeafOperation::right();
     reversed_wall.openings[0].swing_side =
-        crate::modules::aec::engine::openings::SwingSide::Interior;
+        crate::app::aec::engine::openings::SwingSide::Interior;
     let reversed_primitives =
         derive_section_view(&vp, &mv, &reversed_collector, &CutEngineOptions::default())
             .unwrap();
@@ -1317,9 +1317,9 @@ fn test_structural_only_filter_in_section() {
             },
         ],
         total_thickness: 0.30,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(wall);
 
@@ -1378,10 +1378,10 @@ fn test_elevation_view_derivation_with_opening_slots() {
         height: 1.4,
         sill_height: 0.9,
         spring_height: 0.0,
-        shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+        shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
         hinge: LeafOperation::left(),
         swing_side: Default::default(),
-        reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Center,
+        reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Center,
         cross_axis_offset: 0.0,
         depth: None,
         world_center: Point3::new(5.0, 0.0, 1.6),
@@ -1410,9 +1410,9 @@ fn test_elevation_view_derivation_with_opening_slots() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![opening],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(wall);
 
@@ -1536,9 +1536,9 @@ fn test_section_full_cut_boundaries_and_background_projection() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(cut_wall);
 
@@ -1565,9 +1565,9 @@ fn test_section_full_cut_boundaries_and_background_projection() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(bg_wall);
 
@@ -1643,9 +1643,9 @@ fn test_section_occlusion_behind_opaque_cut_wall() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(cut_wall);
 
@@ -1672,9 +1672,9 @@ fn test_section_occlusion_behind_opaque_cut_wall() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(bg_wall);
 
@@ -1758,9 +1758,9 @@ fn test_section_occlusion_in_hatchless_mode() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(cut_wall);
 
@@ -1787,9 +1787,9 @@ fn test_section_occlusion_in_hatchless_mode() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(bg_wall);
 
@@ -1822,11 +1822,11 @@ fn test_section_occlusion_in_hatchless_mode() {
         revisions: ViewRevisions::default(),
     };
 
-    let mut dc = crate::modules::aec::engine::plan_view::DisplayConfig::new(
+    let mut dc = crate::app::aec::engine::plan_view::DisplayConfig::new(
         "Entwurf 1:100".to_string(),
         "Architektur".to_string(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::Section,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::Section,
     );
     dc.detail.hatches = false;
 
@@ -1892,9 +1892,9 @@ fn section_style_fixture(wall_axis: [(f64, f64); 2]) -> (Viewpoint, ModelView, S
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     });
     let vp = Viewpoint {
         id: ViewpointId::new(),
@@ -1930,8 +1930,8 @@ fn section_style_fixture(wall_axis: [(f64, f64); 2]) -> (Viewpoint, ModelView, S
 fn test_section_material_pattern_scale_angle_reach_cut_fill() {
     // Wall runs along +Y (axis angle 90°) and is cut by a section along +X.
     let (vp, mv, collector) = section_style_fixture([(0.0, -2.0), (0.0, 2.0)]);
-    let mut lib = crate::modules::aec::engine::library::StyleLibrary::default();
-    let mut mat = crate::modules::aec::engine::material::Material::new(
+    let mut lib = crate::app::aec::engine::library::StyleLibrary::default();
+    let mut mat = crate::app::aec::engine::material::Material::new(
         "Concrete".to_string(),
         "Stahlbeton".to_string(),
         "AR-CONC".to_string(),
@@ -1975,11 +1975,11 @@ fn test_section_material_pattern_scale_angle_reach_cut_fill() {
 fn test_section_does_not_need_section_typed_display_config() {
     // The view kind is explicit: a FloorPlan-typed Planart must not turn a section into a plan.
     let (vp, mv, collector) = section_style_fixture([(0.0, -2.0), (0.0, 2.0)]);
-    let dc = crate::modules::aec::engine::plan_view::DisplayConfig::new(
+    let dc = crate::app::aec::engine::plan_view::DisplayConfig::new(
         "Architektur 1:50".to_string(),
         "Architektur".to_string(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     let primitives = derive_section_view(
         &vp,
@@ -2029,9 +2029,9 @@ fn test_section_hidden_lines_emitted_when_option_on() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(cut_wall);
 
@@ -2058,7 +2058,7 @@ fn test_section_hidden_lines_emitted_when_option_on() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![CollectedOpening {
             handle: acadrust::Handle::new(21),
             element_ref: ElementRef::new(model_id, ElementId::new()),
@@ -2072,16 +2072,16 @@ fn test_section_hidden_lines_emitted_when_option_on() {
             height: 1.2,
             sill_height: 0.9,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
             hinge: LeafOperation::left(),
             swing_side: Default::default(),
-            reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Center,
+            reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Center,
             cross_axis_offset: 0.0,
             depth: None,
             world_center: Point3::new(0.0, 4.0, 1.5),
             axis_span_local: (4.0, 6.0),
         }],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(bg_wall);
 
@@ -2195,9 +2195,9 @@ fn test_section_hidden_core_does_not_occlude_but_structural_core_does() {
             },
         ],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(cut_wall);
 
@@ -2224,9 +2224,9 @@ fn test_section_hidden_core_does_not_occlude_but_structural_core_does() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     let background_wall_element = bg_wall.element_ref;
     collector.walls.push(bg_wall);
@@ -2260,13 +2260,13 @@ fn test_section_hidden_core_does_not_occlude_but_structural_core_does() {
         revisions: ViewRevisions::default(),
     };
 
-    let mut dc = crate::modules::aec::engine::plan_view::DisplayConfig::new(
+    let mut dc = crate::app::aec::engine::plan_view::DisplayConfig::new(
         "DetailOff".to_string(),
         "Architektur".to_string(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::Section,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::Section,
     );
-    dc.detail.layers = crate::modules::aec::engine::plan_view::LayerDetail::Off;
+    dc.detail.layers = crate::app::aec::engine::plan_view::LayerDetail::Off;
 
     let primitives = derive_section_view(
         &vp,
@@ -2318,13 +2318,13 @@ fn test_section_hidden_core_does_not_occlude_but_structural_core_does() {
     };
     assert!(background_crosses_cut(&primitives), "hidden core must not occlude the background edge");
 
-    let mut structural_config = crate::modules::aec::engine::plan_view::DisplayConfig::new(
+    let mut structural_config = crate::app::aec::engine::plan_view::DisplayConfig::new(
         "StructuralOnly".to_string(),
         "Architektur".to_string(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::Section,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::Section,
     );
-    structural_config.detail.layers = crate::modules::aec::engine::plan_view::LayerDetail::StructuralOnly;
+    structural_config.detail.layers = crate::app::aec::engine::plan_view::LayerDetail::StructuralOnly;
     let structural_primitives = derive_section_view(
         &vp,
         &mv,
@@ -2432,9 +2432,9 @@ fn test_section_hidden_background_elements_do_not_project_or_occlude() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     let suppressed_ref = bg_wall_suppressed.element_ref;
     collector.walls.push(bg_wall_suppressed);
@@ -2462,9 +2462,9 @@ fn test_section_hidden_background_elements_do_not_project_or_occlude() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     let visible_ref = bg_wall_visible.element_ref;
     collector.walls.push(bg_wall_visible);
@@ -2573,7 +2573,7 @@ fn test_elevation_opening_is_opaque_and_occludes_background() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![CollectedOpening {
             handle: acadrust::Handle::new(11),
             element_ref: ElementRef::new(model_id, ElementId::new()),
@@ -2587,16 +2587,16 @@ fn test_elevation_opening_is_opaque_and_occludes_background() {
             height: 1.2,
             sill_height: 0.9,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
             hinge: LeafOperation::left(),
             swing_side: SwingSide::Exterior,
-            reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Center,
+            reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Center,
             cross_axis_offset: 0.0,
             depth: None,
             world_center: Point3::new(0.0, 0.0, 1.5),
             axis_span_local: (4.0, 6.0),
         }],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(fg_wall);
 
@@ -2623,9 +2623,9 @@ fn test_elevation_opening_is_opaque_and_occludes_background() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     let bg_ref = bg_wall.element_ref;
     collector.walls.push(bg_wall);
@@ -2709,10 +2709,10 @@ fn test_elevation_opening_swing_triangle_orientation_and_linetype() {
         height: 2.1,
         sill_height: 0.0,
         spring_height: 0.0,
-        shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+        shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
         hinge: LeafOperation::left(),
         swing_side: SwingSide::Interior,
-        reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Center,
+        reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Center,
         cross_axis_offset: 0.0,
         depth: None,
         world_center: Point3::new(0.0, 0.0, 1.05),
@@ -2741,9 +2741,9 @@ fn test_elevation_opening_swing_triangle_orientation_and_linetype() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![door],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(wall);
 
@@ -2852,9 +2852,9 @@ fn test_elevation_wall_shares_section_base_datum() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(wall);
 
@@ -2968,9 +2968,9 @@ fn test_floorplan_layer_mitered_junctions() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
 
     let wall2 = CollectedWall {
@@ -2995,9 +2995,9 @@ fn test_floorplan_layer_mitered_junctions() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
 
     collector.walls.push(wall1);
@@ -3070,10 +3070,10 @@ fn test_section_window_void_hides_background_opening() {
         height: 1.4,
         sill_height: 0.9,
         spring_height: 0.0,
-        shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+        shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
         hinge: LeafOperation::left(),
         swing_side: SwingSide::Exterior,
-        reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Center,
+        reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Center,
         cross_axis_offset: 0.0,
         depth: None,
         world_center: Point3::new(0.0, 0.0, 1.6),
@@ -3101,9 +3101,9 @@ fn test_section_window_void_hides_background_opening() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![cut_opening],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     let background_opening_ref = ElementRef::new(model_id, ElementId::new());
     let background_opening = CollectedOpening {
@@ -3119,10 +3119,10 @@ fn test_section_window_void_hides_background_opening() {
         height: 1.4,
         sill_height: 0.9,
         spring_height: 0.0,
-        shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+        shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
         hinge: LeafOperation::left(),
         swing_side: SwingSide::Exterior,
-        reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Center,
+        reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Center,
         cross_axis_offset: 0.0,
         depth: None,
         world_center: Point3::new(0.0, 4.0, 1.6),
@@ -3150,9 +3150,9 @@ fn test_section_window_void_hides_background_opening() {
             is_structural: true,
         }],
         total_thickness: 0.24,
-        justification: crate::modules::aec::engine::wall::WallJustification::Center,
+        justification: crate::app::aec::engine::wall::WallJustification::Center,
         openings: vec![background_opening],
-        phase: crate::modules::aec::engine::plan_view::PlanPhase::New,
+        phase: crate::app::aec::engine::plan_view::PlanPhase::New,
     };
     collector.walls.push(cut_wall);
     collector.walls.push(background);

@@ -198,7 +198,7 @@ pub(crate) fn hit_slot(
     x: f64,
     y: f64,
     tol: f64,
-) -> Option<crate::modules::aec::engine::display_component::OpeningComponentSlot> {
+) -> Option<crate::app::aec::engine::display_component::OpeningComponentSlot> {
     hit_path(paths, x, y, tol).map(|path| path.slot)
 }
 
@@ -307,7 +307,7 @@ impl Program<Message> for OpeningPreviewCanvas {
                 let (new_pan_x, new_pan_y) =
                     preview_pan_for_cursor(&fitted, pos, wx, wy, new_zoom);
                 return Some(
-                    canvas::Action::publish(Message::Aec(
+                    canvas::Action::publish(crate::app::aec::msg(
                         AecMessage::AecOpeningStyleManagerPreviewView(
                             new_zoom,
                             new_pan_x,
@@ -328,7 +328,7 @@ impl Program<Message> for OpeningPreviewCanvas {
                 }
                 let (x, y) = cam.to_local(pos);
                 return Some(
-                    canvas::Action::publish(Message::Aec(
+                    canvas::Action::publish(crate::app::aec::msg(
                         AecMessage::AecOpeningStyleManagerPreviewSlotSelect(hit_role(
                             &paths,
                             x,
@@ -356,7 +356,7 @@ impl Program<Message> for OpeningPreviewCanvas {
                 }
                 let (x, y) = cam.to_local(gesture.origin);
                 return Some(
-                    canvas::Action::publish(Message::Aec(
+                    canvas::Action::publish(crate::app::aec::msg(
                         AecMessage::AecOpeningStyleManagerPreviewSlotSelect(hit_role(
                             &paths,
                             x,

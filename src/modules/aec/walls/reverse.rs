@@ -4,9 +4,9 @@ use acadrust::Handle;
 use glam::DVec3;
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::wall_package::{is_wall_pick_target, resolve_wall_package};
-use crate::modules::aec::engine::join_ops::reverse_wall_in_document;
-use crate::modules::aec::engine::{self, StyleLibrary};
+use crate::app::aec::engine::wall_package::{is_wall_pick_target, resolve_wall_package};
+use crate::app::aec::engine::join_ops::reverse_wall_in_document;
+use crate::app::aec::engine::{self, StyleLibrary};
 use crate::scene::Scene;
 use crate::ui::command_line::CommandLine;
 use std::collections::HashMap;
@@ -38,20 +38,11 @@ impl CadCommand for WallReverseCommand {
         !self.done
     }
 
-    fn entity_pick_highlights_hover(&self) -> bool {
-        !self.done
-    }
 
     fn entity_pick_hover_highlights_handle(&self, scene: &Scene, handle: Handle) -> bool {
         is_wall_pick_target(scene, handle)
     }
 
-    /// Walls are rendered as filled contours, so a click anywhere inside the
-    /// wall's body (not just precisely on its outline) must resolve to the
-    /// wall entity; otherwise clicking a wall almost always misses.
-    fn entity_pick_includes_fills(&self) -> bool {
-        true
-    }
 
     fn on_entity_pick(&mut self, handle: Handle, _pt: DVec3) -> CmdResult {
         if handle.is_null() {
@@ -67,6 +58,24 @@ impl CadCommand for WallReverseCommand {
 
     fn on_enter(&mut self) -> CmdResult {
         CmdResult::Cancel
+    }
+    fn entity_pick_options(&self) -> Option<&dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+    fn entity_pick_options_mut(&mut self) -> Option<&mut dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+}
+
+impl crate::command::EntityPickOptions for WallReverseCommand {
+    fn entity_pick_highlights_hover(&self) -> bool {
+        !self.done
+    }
+    /// Walls are rendered as filled contours, so a click anywhere inside the
+    /// wall's body (not just precisely on its outline) must resolve to the
+    /// wall entity; otherwise clicking a wall almost always misses.
+    fn entity_pick_includes_fills(&self) -> bool {
+        true
     }
 }
 

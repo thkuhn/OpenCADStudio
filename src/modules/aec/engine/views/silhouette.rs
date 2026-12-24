@@ -1335,8 +1335,8 @@ pub fn suppress_coincident_hidden_edges(primitives: &mut Vec<DerivedPrimitive>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::views::provenance::{DepthInterval, ElementRef, FeatureKey, SourceReference, SourceSet};
-    use crate::modules::aec::engine::views::{ElementId, ModelId, ModelViewId};
+    use crate::app::aec::engine::views::provenance::{DepthInterval, ElementRef, FeatureKey, SourceReference, SourceSet};
+    use crate::app::aec::engine::views::{ElementId, ModelId, ModelViewId};
 
     fn make_test_source() -> SourceSet {
         let elem = ElementRef::new(ModelId::new(), ElementId::new());

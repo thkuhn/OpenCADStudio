@@ -359,7 +359,7 @@ pub(super) fn leaf_segment(
     let ang = angle_deg.to_radians();
     let swing_sign = swing_toward_exterior(swing);
     match hinge.bearing() {
-        crate::modules::aec::engine::construction_grid::TrackEnd::Start => {
+        crate::app::aec::engine::construction_grid::TrackEnd::Start => {
             let start = (-hw + rebate_w, 0.0);
             let end = (
                 -hw + rebate_w + clear_w * ang.cos(),
@@ -367,7 +367,7 @@ pub(super) fn leaf_segment(
             );
             (start, end)
         }
-        crate::modules::aec::engine::construction_grid::TrackEnd::End => {
+        crate::app::aec::engine::construction_grid::TrackEnd::End => {
             let start = (hw - rebate_w, 0.0);
             let end = (
                 hw - rebate_w - clear_w * ang.cos(),
@@ -393,7 +393,7 @@ pub(super) fn bake_swing_arc(slot: OpeningComponentSlot, p: OpeningBakeParams, h
     let n = SWING_CHORD_COUNT.max(4);
     let swing_sign = swing_toward_exterior(p.swing_side);
     let pts = match p.hinge.bearing() {
-        crate::modules::aec::engine::construction_grid::TrackEnd::Start => {
+        crate::app::aec::engine::construction_grid::TrackEnd::Start => {
             let cx = -hw + rebate_w;
             (0..=n)
                 .map(|i| {
@@ -402,7 +402,7 @@ pub(super) fn bake_swing_arc(slot: OpeningComponentSlot, p: OpeningBakeParams, h
                 })
                 .collect()
         }
-        crate::modules::aec::engine::construction_grid::TrackEnd::End => {
+        crate::app::aec::engine::construction_grid::TrackEnd::End => {
             let cx = hw - rebate_w;
             (0..=n)
                 .map(|i| {
@@ -796,7 +796,7 @@ pub(super) fn bake_elevation_swing_triangle(
 
     match p.hinge.bearing() {
         // Apex on the strike side, open side at the hinge.
-        crate::modules::aec::engine::construction_grid::TrackEnd::Start => {
+        crate::app::aec::engine::construction_grid::TrackEnd::Start => {
             let pts = vec![
                 (-inset_w, inset_bot),
                 (inset_w, mid_h),
@@ -804,7 +804,7 @@ pub(super) fn bake_elevation_swing_triangle(
             ];
             vec![path(slot, pts, false, false)]
         }
-        crate::modules::aec::engine::construction_grid::TrackEnd::End => {
+        crate::app::aec::engine::construction_grid::TrackEnd::End => {
             let pts = vec![
                 (inset_w, inset_bot),
                 (-inset_w, mid_h),

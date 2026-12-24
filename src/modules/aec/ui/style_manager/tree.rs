@@ -97,7 +97,7 @@ pub fn all_nodes() -> Vec<StylesNode> {
 /// Drop-down to choose the style kind.
 pub fn kind_picker<'a>(selected: StylesNode) -> Element<'a, Message> {
     pick_list(Some(selected), all_nodes(), |n: &StylesNode| n.label())
-        .on_select(|n| Message::Aec(AecMessage::AecStylesSelectNode(n)))
+        .on_select(|n| crate::app::aec::msg(AecMessage::AecStylesSelectNode(n)))
         .text_size(12)
     .width(Fill)
     .into()

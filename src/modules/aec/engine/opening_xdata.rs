@@ -322,7 +322,7 @@ pub fn opening_from_values(
         head_normal,
     ) = parse_opening_planes_trailer(v);
 
-    let mut formulas = crate::modules::aec::engine::formulas::AecFormulas::default();
+    let mut formulas = crate::app::aec::engine::formulas::AecFormulas::default();
     if let Some(pos) = v
         .iter()
         .rposition(|x| matches!(x, XDataValue::String(s) if s == "formulas" || s == "FORMULAS"))
@@ -388,8 +388,8 @@ pub fn opening_from_entity(entity: &EntityType, handle: Handle) -> Option<engine
 pub fn openings_for_host_wall(scene: &Scene, wall_handle: Handle) -> Vec<engine::openings::Opening> {
     let wall_handle = resolve_wall_package(scene, wall_handle);
     let mut out = Vec::new();
-    for child in engine::owner_index::children_of(&scene.document, wall_handle) {
-        let Some(entity) = scene.document.get_entity(child) else {
+    for child in engine::owner_index::children_of(&scene.session.document, wall_handle) {
+        let Some(entity) = scene.session.document.get_entity(child) else {
             continue;
         };
         if let Some(o) = opening_from_entity(entity, child) {
@@ -532,9 +532,9 @@ pub fn place_wall_opening_sized(
         opening.sill_height = s;
     }
 
-    let (wall_owner_handle, xref_prefix) = crate::modules::aec::engine::wall_package::wall_owner_and_layer_prefix(scene, wall_handle);
+    let (wall_owner_handle, xref_prefix) = crate::app::aec::engine::wall_package::wall_owner_and_layer_prefix(scene, wall_handle);
     let mut point_entity = EntityType::Point(Point::at(Vector3::new(anchor.0, anchor.1, 0.0)));
-    if !wall_owner_handle.is_null() && wall_owner_handle != scene.document.header.model_space_block_handle {
+    if !wall_owner_handle.is_null() && wall_owner_handle != scene.session.document.header.model_space_block_handle {
         point_entity.common_mut().owner_handle = wall_owner_handle;
     }
     if let Some(ref p) = xref_prefix {
@@ -545,8 +545,8 @@ pub fn place_wall_opening_sized(
     let opening_handle = scene.add_entity(point_entity);
 
     opening.handle = opening_handle;
-    write_aec_record(&mut scene.document, opening_handle, opening_record(&opening));
-    engine::owner_index::add_child(&mut scene.document, wall_handle, opening_handle);
+    write_aec_record(&mut scene.session.document, opening_handle, opening_record(&opening));
+    engine::owner_index::add_child(&mut scene.session.document, wall_handle, opening_handle);
 
     let mut touched = match regenerate_wall_representation_with_rules_and_substitutions(
         scene,
@@ -579,7 +579,7 @@ pub fn place_wall_opening_sized(
 /// Persist `OPENING` XDATA on the instance POINT.
 pub fn write_opening_instance(scene: &mut Scene, opening: &engine::openings::Opening) -> bool {
     write_aec_record(
-        &mut scene.document,
+        &mut scene.session.document,
         opening.handle,
         opening_record(opening),
     )
@@ -620,7 +620,7 @@ pub fn remove_wall_opening_with_rules_and_substitutions(
     display_rules: Option<&engine::display_component::ComponentRuleSet>,
     style_substitutions: Option<&HashMap<engine::plan_view::WallStyleRef, engine::plan_view::WallStyleRef>>,
 ) -> Result<Vec<Handle>, String> {
-    let Some(entity) = scene.document.get_entity(opening_handle).cloned() else {
+    let Some(entity) = scene.session.document.get_entity(opening_handle).cloned() else {
         return Err(crate::t!("opening entity not found").into_owned());
     };
     let Some(opening) = opening_from_entity(&entity, opening_handle) else {
@@ -629,7 +629,7 @@ pub fn remove_wall_opening_with_rules_and_substitutions(
     let wall_handle = resolve_wall_package(scene, opening.host_wall);
     let mut erase = engine::opening_display::collect_opening_display_children(scene, opening_handle);
     erase.push(opening_handle);
-    engine::owner_index::remove_child(&mut scene.document, wall_handle, opening_handle);
+    engine::owner_index::remove_child(&mut scene.session.document, wall_handle, opening_handle);
     scene.erase_entities(&erase);
     let mut touched = match regenerate_wall_representation_with_rules_and_substitutions(
         scene,
@@ -652,11 +652,11 @@ pub fn remove_wall_opening_with_rules_and_substitutions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::opening_shape::{OpeningShape, TriangleVariant};
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::opening_shape::{OpeningShape, TriangleVariant};
+    use crate::app::aec::engine::opening_style::{
         DivisionGrid, LeafOperation, OpeningCell, OpeningCellKind, construction_from_division,
     };
-    use crate::modules::aec::engine::openings::{Opening, OpeningKind};
+    use crate::app::aec::engine::openings::{Opening, OpeningKind};
 
     fn sample_opening() -> Opening {
         let mut o = Opening::from_kind(

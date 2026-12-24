@@ -7,8 +7,8 @@ use acadrust::{EntityType, Handle};
 use glam::DVec3;
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::library::DisplayConfigLibrary;
-use crate::modules::aec::engine::plan_view::PlanningStage;
+use crate::app::aec::engine::library::DisplayConfigLibrary;
+use crate::app::aec::engine::plan_view::PlanningStage;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::Scene;
 
@@ -67,8 +67,8 @@ pub fn ensure_aec_drawing_properties(
     scene: &mut Scene,
     active_stage: Option<&str>,
 ) -> (String, String) {
-    let title = scene.document.summary_info.title.clone();
-    let mut properties = std::mem::take(&mut scene.document.summary_info.custom_properties);
+    let title = scene.session.document.summary_info.title.clone();
+    let mut properties = std::mem::take(&mut scene.session.document.summary_info.custom_properties);
     ensure_property(&mut properties, "AecProject", title);
     ensure_property(
         &mut properties,
@@ -81,7 +81,7 @@ pub fn ensure_aec_drawing_properties(
         property_value(&properties, "AecProject"),
         property_value(&properties, "AecStage"),
     );
-    scene.document.summary_info.custom_properties = properties;
+    scene.session.document.summary_info.custom_properties = properties;
     values
 }
 
@@ -113,7 +113,7 @@ fn add_property_field(
     let handle = add_text(scene, value, insertion_point, width);
     let code = crate::entities::field::custom_property_code(property);
     crate::entities::field::set_text_field(
-        &mut scene.document,
+        &mut scene.session.document,
         handle,
         Some((code, Vec::new())),
         value,
@@ -253,7 +253,7 @@ mod tests {
 
     fn custom_property(scene: &Scene, name: &str) -> Option<String> {
         scene
-            .document
+            .session.document
             .summary_info
             .custom_properties
             .iter()
@@ -264,8 +264,8 @@ mod tests {
     #[test]
     fn drawing_properties_use_defaults_without_overwriting_existing_values() {
         let mut scene = Scene::new();
-        scene.document.summary_info.title = "Wohnhaus".to_string();
-        scene.document.summary_info.custom_properties = vec![
+        scene.session.document.summary_info.title = "Wohnhaus".to_string();
+        scene.session.document.summary_info.custom_properties = vec![
             (
                 "AecProject".to_string(),
                 "Manueller Projektname".to_string(),
@@ -294,36 +294,36 @@ mod tests {
     #[test]
     fn title_block_fields_resolve_custom_drawing_properties() {
         let mut scene = Scene::new();
-        scene.document.summary_info.title = "Mehrfamilienhaus".to_string();
+        scene.session.document.summary_info.title = "Mehrfamilienhaus".to_string();
         let frame =
             aec_title_block_at_point(&mut scene, Vector3::new(10.0, 5.0, 0.0), Some("Entwurf"));
 
         assert!(matches!(
-            scene.document.get_entity(frame),
+            scene.session.document.get_entity(frame),
             Some(EntityType::LwPolyline(_))
         ));
         let project = crate::entities::field::evaluate(
-            &scene.document,
+            &scene.session.document,
             r"\AcVar CustomDP.AecProject",
             &[],
             None,
         );
         let stage = crate::entities::field::evaluate(
-            &scene.document,
+            &scene.session.document,
             r"\AcVar CustomDP.AecStage",
             &[],
             None,
         );
         assert_eq!(project.as_deref(), Some("Mehrfamilienhaus"));
         assert_eq!(stage.as_deref(), Some("Entwurf"));
-        let hosts = crate::entities::field::acvar_hosts(&scene.document);
+        let hosts = crate::entities::field::acvar_hosts(&scene.session.document);
         assert_eq!(hosts.len(), 2);
         for (name, value) in [
             ("AecProject", "Aktualisiertes Projekt"),
             ("AecStage", "Genehmigung"),
         ] {
             let property = scene
-                .document
+                .session.document
                 .summary_info
                 .custom_properties
                 .iter_mut()
@@ -334,7 +334,7 @@ mod tests {
         scene.update_fields(32, Some(&hosts));
         assert_eq!(
             crate::entities::field::evaluate(
-                &scene.document,
+                &scene.session.document,
                 r"\AcVar CustomDP.AecProject",
                 &[],
                 None,

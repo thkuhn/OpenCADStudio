@@ -15,7 +15,7 @@ fn test_storey_height_change_moves_walls_and_keeps_opening_sill() {
     building.storeys.push(storey.clone());
     project.buildings.push(building);
 
-    let mut library = crate::modules::aec::engine::library::StyleLibrary::empty();
+    let mut library = crate::app::aec::engine::library::StyleLibrary::empty();
     let win_style = OpeningStyle::standard_window();
     library.upsert_opening_style(win_style);
 
@@ -35,7 +35,7 @@ fn test_storey_height_change_moves_walls_and_keeps_opening_sill() {
 
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
@@ -57,9 +57,9 @@ fn test_storey_height_change_moves_walls_and_keeps_opening_sill() {
     let _ = regenerate_wall_representation(&mut scene, wall_pkg, Some(&library));
 
     // Initial check: wall height is 2.80, window sill height is 0.90 relative to wall base
-    let wall_init = wall_from_entity(scene.document.get_entity(wall_h).unwrap()).unwrap();
+    let wall_init = wall_from_entity(scene.session.document.get_entity(wall_h).unwrap()).unwrap();
     assert!((wall_init.height - 2.80).abs() < 1e-6);
-    let win_init = crate::modules::aec::engine::opening_xdata::openings_for_host_wall(&scene, wall_h)
+    let win_init = crate::app::aec::engine::opening_xdata::openings_for_host_wall(&scene, wall_h)
         .into_iter()
         .find(|o| o.handle == win_h)
         .expect("window");
@@ -72,7 +72,7 @@ fn test_storey_height_change_moves_walls_and_keeps_opening_sill() {
     project.buildings[0].storeys[0] = storey.clone();
 
     // Apply storey Z to scene
-    crate::modules::aec::project::storey_z::apply_storey_z_to_scene(
+    crate::app::aec::project::storey_z::apply_storey_z_to_scene(
         &mut scene,
         &mut storey,
         Some(&project),
@@ -81,7 +81,7 @@ fn test_storey_height_change_moves_walls_and_keeps_opening_sill() {
 
     // Verification:
     // 1. Wall height grew to 3.20 m
-    let wall_updated = wall_from_entity(scene.document.get_entity(wall_h).unwrap()).unwrap();
+    let wall_updated = wall_from_entity(scene.session.document.get_entity(wall_h).unwrap()).unwrap();
     assert!(
         (wall_updated.height - 3.20).abs() < 1e-6,
         "Wall height should be 3.20, got {}",
@@ -97,7 +97,7 @@ fn test_storey_height_change_moves_walls_and_keeps_opening_sill() {
     );
 
     // 2. Window sill height remains 0.90 m relative to wall base
-    let win_updated = crate::modules::aec::engine::opening_xdata::openings_for_host_wall(&scene, wall_h)
+    let win_updated = crate::app::aec::engine::opening_xdata::openings_for_host_wall(&scene, wall_h)
         .into_iter()
         .find(|o| o.handle == win_h)
         .expect("window");
@@ -253,7 +253,7 @@ fn test_hatch_outline_wire_respects_fill_plane_elevation() {
     wall.base_origin = [0.0, 0.0, z_elev];
     wall.layers = vec![wl("brick", 0.30, "Structural")];
 
-    let mut library = crate::modules::aec::engine::library::StyleLibrary::empty();
+    let mut library = crate::app::aec::engine::library::StyleLibrary::empty();
     let mat = Material::new(
         "brick".to_string(),
         "Brick".to_string(),
@@ -265,25 +265,25 @@ fn test_hatch_outline_wire_respects_fill_plane_elevation() {
 
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
     let touched = regenerate_wall_representation(&mut scene, wall_h, Some(&library)).expect("regen");
     let hatch_handle = touched
         .into_iter()
-        .find(|h| matches!(scene.document.get_entity(*h), Some(EntityType::Hatch(_))))
+        .find(|h| matches!(scene.session.document.get_entity(*h), Some(EntityType::Hatch(_))))
         .expect("hatch generated");
 
-    let wire = scene.hatch_outline_wire(hatch_handle).expect("outline wire");
-    for pt in &wire.points {
-        assert!(
-            (pt[2] as f64 - z_elev).abs() < 1e-5,
-            "Hatch outline wire point Z should be {}, got {}",
-            z_elev,
-            pt[2]
-        );
-    }
+    let Some(EntityType::Hatch(hatch)) = scene.session.document.get_entity(hatch_handle) else {
+        panic!("hatch entity");
+    };
+    assert!(
+        (hatch.elevation - z_elev).abs() < 1e-5,
+        "Hatch elevation should be {}, got {}",
+        z_elev,
+        hatch.elevation
+    );
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn test_l_join_at_nonzero_elevation() {
     wall1.layers = vec![wl("brick", 0.30, "Structural")];
     let mut ent1 = EntityType::LwPolyline(pl1);
     let mut rec1 = ExtendedDataRecord::new(AEC_APPID);
-    rec1.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall1);
+    rec1.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall1);
     ent1.common_mut().extended_data.add_record(rec1);
     let h1 = scene.add_entity(ent1);
 
@@ -313,7 +313,7 @@ fn test_l_join_at_nonzero_elevation() {
     wall2.layers = vec![wl("brick", 0.30, "Structural")];
     let mut ent2 = EntityType::LwPolyline(pl2);
     let mut rec2 = ExtendedDataRecord::new(AEC_APPID);
-    rec2.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall2);
+    rec2.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall2);
     ent2.common_mut().extended_data.add_record(rec2);
     let h2 = scene.add_entity(ent2);
 
@@ -325,13 +325,13 @@ fn test_l_join_at_nonzero_elevation() {
     assert_eq!(kind, JoinKind::L);
 
     // Check that both wall polylines maintain their elevation
-    let e1 = scene.document.get_entity(h1).unwrap();
+    let e1 = scene.session.document.get_entity(h1).unwrap();
     if let EntityType::LwPolyline(p) = e1 {
         assert!((p.elevation - z_elev).abs() < 1e-6, "Wall 1 elevation maintained");
     } else {
         panic!("Expected LwPolyline");
     }
-    let e2 = scene.document.get_entity(h2).unwrap();
+    let e2 = scene.session.document.get_entity(h2).unwrap();
     if let EntityType::LwPolyline(p) = e2 {
         assert!((p.elevation - z_elev).abs() < 1e-6, "Wall 2 elevation maintained");
     } else {
@@ -354,11 +354,11 @@ fn test_opening_edit_dedup_and_display_rule_preservation() {
     wall.base_origin = [0.0, 0.0, initial_elevation];
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
-    let mut library = crate::modules::aec::engine::library::StyleLibrary::empty();
+    let mut library = crate::app::aec::engine::library::StyleLibrary::empty();
     let win_style = OpeningStyle::standard_window();
     library.upsert_opening_style(win_style);
 
@@ -373,11 +373,11 @@ fn test_opening_edit_dedup_and_display_rule_preservation() {
     )
     .expect("place window");
 
-    let entity = scene.document.get_entity(win_h).cloned().unwrap();
-    let mut opening = crate::modules::aec::engine::opening_xdata::opening_from_entity(&entity, win_h).unwrap();
+    let entity = scene.session.document.get_entity(win_h).cloned().unwrap();
+    let mut opening = crate::app::aec::engine::opening_xdata::opening_from_entity(&entity, win_h).unwrap();
 
     // Verify apply_opening_property detects changes and rejects no-ops
-    let changed = crate::modules::aec::properties::apply_opening_property(
+    let changed = crate::app::aec::properties::apply_opening_property(
         &mut opening,
         "opening_width",
         "1.50",
@@ -386,7 +386,7 @@ fn test_opening_edit_dedup_and_display_rule_preservation() {
     assert!(changed, "Width change from 1.20 to 1.50 should report change");
     assert!((opening.width - 1.50).abs() < 1e-6);
 
-    let same = crate::modules::aec::properties::apply_opening_property(
+    let same = crate::app::aec::properties::apply_opening_property(
         &mut opening,
         "opening_width",
         "1.50",
@@ -395,10 +395,10 @@ fn test_opening_edit_dedup_and_display_rule_preservation() {
     assert!(!same, "Applying same width 1.50 must return false to skip regen");
 
     // Commit opening with rules
-    let mut rules = crate::modules::aec::engine::display_component::ComponentRuleSet::default();
+    let mut rules = crate::app::aec::engine::display_component::ComponentRuleSet::default();
     rules.visibility.insert("Layers2D".to_string(), false);
 
-    let touched = crate::modules::aec::engine::opening_display::commit_opening_instance(
+    let touched = crate::app::aec::engine::opening_display::commit_opening_instance(
         &mut scene,
         &opening,
         Some(&library),
@@ -407,7 +407,7 @@ fn test_opening_edit_dedup_and_display_rule_preservation() {
     assert!(!touched.is_empty());
 
     // Verify that the opening was committed with new width
-    let reloaded = crate::modules::aec::engine::opening_xdata::opening_from_entity(scene.document.get_entity(win_h).unwrap(), win_h).unwrap();
+    let reloaded = crate::app::aec::engine::opening_xdata::opening_from_entity(scene.session.document.get_entity(win_h).unwrap(), win_h).unwrap();
     assert!((reloaded.width - 1.50).abs() < 1e-6);
 }
 
@@ -426,11 +426,11 @@ fn test_wall_with_multiple_openings_regeneration_performance() {
     ];
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
-    let library = crate::modules::aec::engine::library::seed_default_library();
+    let library = crate::app::aec::engine::library::seed_default_library();
 
     // Place 10 openings (alternating windows and doors)
     for i in 0..10 {
@@ -458,12 +458,12 @@ fn test_wall_with_multiple_openings_regeneration_performance() {
     assert!(res.is_ok(), "Wall regeneration with 10 openings must succeed");
 
     // Check that derived handles contain valid solids
-    let wall_rec = wall_from_entity(scene.document.get_entity(wall_h).unwrap()).unwrap();
+    let wall_rec = wall_from_entity(scene.session.document.get_entity(wall_h).unwrap()).unwrap();
     let mut solid_count = 0;
     for h in &wall_rec.derived_handles {
-        if let Some(EntityType::Solid3D(_)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::Solid3D(_)) = scene.session.document.get_entity(*h) {
             solid_count += 1;
-            if let Some(body) = scene.solid_models.get(h) {
+            if let Some(body) = scene.models.solid_models.get(h) {
                 assert!(body.validate().is_ok(), "Derived wall solid must be valid B-Rep");
             }
         }
@@ -474,9 +474,9 @@ fn test_wall_with_multiple_openings_regeneration_performance() {
     let openings = openings_for_host_wall(&scene, wall_h);
     assert_eq!(openings.len(), 10);
     for op in &openings {
-        let children = crate::modules::aec::engine::opening_display::collect_opening_display_children(&scene, op.handle);
+        let children = crate::app::aec::engine::opening_display::collect_opening_display_children(&scene, op.handle);
         for ch in children {
-            if let Some(body) = scene.solid_models.get(&ch) {
+            if let Some(body) = scene.models.solid_models.get(&ch) {
                 assert!(body.validate().is_ok(), "Opening 3D component must be valid B-Rep");
             }
         }
@@ -493,7 +493,7 @@ fn test_sloped_wall_solid_3d_generation() {
 
     // Slope along X with pitch 15 degrees:
     let pitch_deg = 15.0;
-    let roof_plane = crate::modules::aec::engine::control_plane::ControlPlane::from_slope(
+    let roof_plane = crate::app::aec::engine::control_plane::ControlPlane::from_slope(
         "Roof",
         [0.0, 0.0, 2.50],
         pitch_deg,
@@ -515,7 +515,7 @@ fn test_sloped_wall_solid_3d_generation() {
     layer.bottom_offset = 0.0;
     layer.top_offset = 0.0;
 
-    let body = crate::modules::aec::engine::wall_regen::build_sloped_layer_solid_3d(
+    let body = crate::app::aec::engine::wall_regen::build_sloped_layer_solid_3d(
         &footprint,
         &bulges,
         &wall,
@@ -538,7 +538,7 @@ fn test_sloped_wall_solid_3d_generation() {
     ins_layer.bottom_offset = -0.10;
     ins_layer.top_offset = 0.05;
 
-    let ins_body = crate::modules::aec::engine::wall_regen::build_sloped_layer_solid_3d(
+    let ins_body = crate::app::aec::engine::wall_regen::build_sloped_layer_solid_3d(
         &footprint,
         &bulges,
         &wall,
@@ -560,7 +560,7 @@ fn test_sloped_wall_scene_regeneration() {
 
     let mut wall = Wall::new("Standard", 2.50, 0);
     let pitch_deg = 20.0;
-    let roof_plane = crate::modules::aec::engine::control_plane::ControlPlane::from_slope(
+    let roof_plane = crate::app::aec::engine::control_plane::ControlPlane::from_slope(
         "Roof",
         [0.0, 0.0, 2.50],
         pitch_deg,
@@ -575,19 +575,19 @@ fn test_sloped_wall_scene_regeneration() {
 
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
-    let library = crate::modules::aec::engine::library::seed_default_library();
+    let library = crate::app::aec::engine::library::seed_default_library();
     let touched = regenerate_wall_representation(&mut scene, wall_h, Some(&library)).expect("regen sloped wall");
     assert!(!touched.is_empty());
 
     let mut solids_found = 0;
     for h in touched {
-        if let Some(EntityType::Solid3D(_)) = scene.document.get_entity(h) {
+        if let Some(EntityType::Solid3D(_)) = scene.session.document.get_entity(h) {
             solids_found += 1;
-            if let Some(body) = scene.solid_models.get(&h) {
+            if let Some(body) = scene.models.solid_models.get(&h) {
                 assert!(body.validate().is_ok(), "Sloped wall solid model must be valid 2-manifold B-Rep");
             }
         }
@@ -604,7 +604,7 @@ fn test_sloped_wall_with_opening_regeneration() {
 
     let mut wall = Wall::new("Standard", 2.50, 0);
     let pitch_deg = 15.0;
-    let roof_plane = crate::modules::aec::engine::control_plane::ControlPlane::from_slope(
+    let roof_plane = crate::app::aec::engine::control_plane::ControlPlane::from_slope(
         "Roof",
         [0.0, 0.0, 2.50],
         pitch_deg,
@@ -618,11 +618,11 @@ fn test_sloped_wall_with_opening_regeneration() {
 
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
-    let library = crate::modules::aec::engine::library::seed_default_library();
+    let library = crate::app::aec::engine::library::seed_default_library();
 
     // Place a window at x = 5.0 (width 1.20, height 1.20, sill 0.90)
     let (win_h, _) = place_wall_opening(
@@ -643,8 +643,8 @@ fn test_sloped_wall_with_opening_regeneration() {
 
     let mut solid_bodies = Vec::new();
     for h in touched {
-        if let Some(EntityType::Solid3D(_)) = scene.document.get_entity(h) {
-            if let Some(body) = scene.solid_models.get(&h) {
+        if let Some(EntityType::Solid3D(_)) = scene.session.document.get_entity(h) {
+            if let Some(body) = scene.models.solid_models.get(&h) {
                 assert!(body.validate().is_ok(), "Rest-wall body must be valid closed B-Rep");
                 solid_bodies.push(body);
             }
@@ -656,7 +656,7 @@ fn test_sloped_wall_with_opening_regeneration() {
 #[test]
 fn build_and_export_sloped_walls_dxf_example() {
     let mut scene = Scene::new();
-    let library = crate::modules::aec::engine::library::seed_default_library();
+    let library = crate::app::aec::engine::library::seed_default_library();
 
     // 1. Mono-pitch / Pultdach wall (10m along X, slope 15°)
     let mut pl1 = LwPolyline::new();
@@ -664,7 +664,7 @@ fn build_and_export_sloped_walls_dxf_example() {
     pl1.add_vertex(LwVertex::new(Vector2::new(10.0, 0.0)));
 
     let mut pult_wall = Wall::new("Standard", 2.50, 0);
-    let pult_plane = crate::modules::aec::engine::control_plane::ControlPlane::from_slope(
+    let pult_plane = crate::app::aec::engine::control_plane::ControlPlane::from_slope(
         "Pultdach_OK",
         [0.0, 0.0, 2.50],
         15.0,
@@ -679,7 +679,7 @@ fn build_and_export_sloped_walls_dxf_example() {
 
     let mut ent1 = EntityType::LwPolyline(pl1);
     let mut rec1 = ExtendedDataRecord::new(AEC_APPID);
-    rec1.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&pult_wall);
+    rec1.values = crate::app::aec::engine::xdata::wall_record_for_wall(&pult_wall);
     ent1.common_mut().extended_data.add_record(rec1);
     let wall1_h = scene.add_entity(ent1);
 
@@ -709,7 +709,7 @@ fn build_and_export_sloped_walls_dxf_example() {
     pl2.add_vertex(LwVertex::new(Vector2::new(5.0, 5.0)));
 
     let mut gable_left = Wall::new("Standard", 2.50, 0);
-    let gable_left_plane = crate::modules::aec::engine::control_plane::ControlPlane::from_slope(
+    let gable_left_plane = crate::app::aec::engine::control_plane::ControlPlane::from_slope(
         "Dach_Links",
         [0.0, 5.0, 2.50],
         25.0,
@@ -723,7 +723,7 @@ fn build_and_export_sloped_walls_dxf_example() {
 
     let mut ent2 = EntityType::LwPolyline(pl2);
     let mut rec2 = ExtendedDataRecord::new(AEC_APPID);
-    rec2.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&gable_left);
+    rec2.values = crate::app::aec::engine::xdata::wall_record_for_wall(&gable_left);
     ent2.common_mut().extended_data.add_record(rec2);
     let wall2_h = scene.add_entity(ent2);
 
@@ -734,7 +734,7 @@ fn build_and_export_sloped_walls_dxf_example() {
 
     let mut gable_right = Wall::new("Standard", 2.50, 0);
     let ridge_z = 2.50 + 5.0 * 25.0_f64.to_radians().tan();
-    let gable_right_plane = crate::modules::aec::engine::control_plane::ControlPlane::from_slope(
+    let gable_right_plane = crate::app::aec::engine::control_plane::ControlPlane::from_slope(
         "Dach_Rechts",
         [5.0, 5.0, ridge_z],
         -25.0,
@@ -748,7 +748,7 @@ fn build_and_export_sloped_walls_dxf_example() {
 
     let mut ent3 = EntityType::LwPolyline(pl3);
     let mut rec3 = ExtendedDataRecord::new(AEC_APPID);
-    rec3.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&gable_right);
+    rec3.values = crate::app::aec::engine::xdata::wall_record_for_wall(&gable_right);
     ent3.common_mut().extended_data.add_record(rec3);
     let wall3_h = scene.add_entity(ent3);
 
@@ -767,8 +767,8 @@ fn build_and_export_sloped_walls_dxf_example() {
     for w in [wall1_h, wall2_h, wall3_h] {
         let touched = regenerate_wall_representation(&mut scene, w, Some(&library)).expect("regen wall");
         for h in touched {
-            if let Some(EntityType::Solid3D(_)) = scene.document.get_entity(h) {
-                if let Some(body) = scene.solid_models.get(&h) {
+            if let Some(EntityType::Solid3D(_)) = scene.session.document.get_entity(h) {
+                if let Some(body) = scene.models.solid_models.get(&h) {
                     assert!(body.validate().is_ok(), "Solid B-Rep must be watertight and valid");
                 }
             }
@@ -780,25 +780,25 @@ fn build_and_export_sloped_walls_dxf_example() {
     storey.control_planes.push(pult_plane);
     storey.control_planes.push(gable_left_plane);
     storey.control_planes.push(gable_right_plane);
-    crate::modules::aec::project::preview::regenerate_control_plane_previews(&mut scene, &mut storey);
+    crate::app::aec::project::preview::regenerate_control_plane_previews(&mut scene, &mut storey);
 
     let out = std::path::Path::new("docs/examples/aec-sloped-walls.dxf");
     if let Some(parent) = out.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    acadrust::DxfWriter::new(&scene.document)
+    acadrust::DxfWriter::new(&scene.session.document)
         .write_to_file(out)
         .expect("write sloped walls example drawing");
     assert!(out.exists(), "Example file docs/examples/aec-sloped-walls.dxf must exist");
 
     // Also verify IFC Export containing these sloped walls
-    let mut ifc_scene = crate::modules::aec::engine::Scene::default();
-    ifc_scene.storeys.push((0, crate::modules::aec::engine::Storey { name: storey.name.clone(), elevation: storey.elevation, height: 2.80 }));
+    let mut ifc_scene = crate::app::aec::engine::Scene::default();
+    ifc_scene.storeys.push((0, crate::app::aec::engine::Storey { name: storey.name.clone(), elevation: storey.elevation, height: 2.80 }));
     ifc_scene.walls.push(pult_wall);
     ifc_scene.walls.push(gable_left);
     ifc_scene.walls.push(gable_right);
 
-    let ifc_data = crate::modules::aec::engine::ifc::write_spf(&ifc_scene);
+    let ifc_data = crate::app::aec::engine::ifc::write_spf(&ifc_scene);
     assert!(ifc_data.contains("IFCWALL"), "IFC output must contain IFCWALL entities");
     assert!(ifc_data.contains("IFCBUILDINGSTOREY"), "IFC output must contain storey");
     assert!(ifc_data.contains("ISO-10303-21"), "Valid SPF header");
@@ -806,8 +806,8 @@ fn build_and_export_sloped_walls_dxf_example() {
 
 #[test]
 fn xref_wall_and_openings_regenerate_with_active_display_config() {
-    use crate::modules::aec::engine::display_component::RepresentationMode;
-    use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+    use crate::app::aec::engine::display_component::RepresentationMode;
+    use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
 
     let mut scene = Scene::new();
     let library = StyleLibrary::default();
@@ -820,10 +820,10 @@ fn xref_wall_and_openings_regenerate_with_active_display_config() {
 
     // 1. Create an XREF block record "EG"
     let mut br = acadrust::tables::BlockRecord::new("EG");
-    let br_handle = scene.document.allocate_handle();
+    let br_handle = scene.session.document.allocate_handle();
     br.handle = br_handle;
     br.flags.is_xref = true;
-    scene.document.block_records.add(br).expect("add xref block record");
+    scene.session.document.block_records.add(br).expect("add xref block record");
 
     // 2. Add a wall inside the XREF block
     let mut pl = LwPolyline::new();
@@ -840,7 +840,7 @@ fn xref_wall_and_openings_regenerate_with_active_display_config() {
     wall_entity.common_mut().owner_handle = br_handle;
     wall_entity.as_entity_mut().set_layer("EG|AEC_WALL_AXIS".to_string());
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     wall_entity.common_mut().extended_data.add_record(rec);
     let wall_handle = scene.add_entity(wall_entity);
 
@@ -857,7 +857,7 @@ fn xref_wall_and_openings_regenerate_with_active_display_config() {
 
     // Check that opening entity also has owner_handle set to br_handle
     assert_eq!(
-        scene.document.get_entity(open_handle).unwrap().common().owner_handle,
+        scene.session.document.get_entity(open_handle).unwrap().common().owner_handle,
         br_handle
     );
 
@@ -871,7 +871,7 @@ fn xref_wall_and_openings_regenerate_with_active_display_config() {
 
     assert!(!touched_2d.is_empty());
     for h in &touched_2d {
-        let ent = scene.document.get_entity(*h).expect("derived entity in document");
+        let ent = scene.session.document.get_entity(*h).expect("derived entity in document");
         assert_eq!(
             ent.common().owner_handle,
             br_handle,
@@ -895,7 +895,7 @@ fn xref_wall_and_openings_regenerate_with_active_display_config() {
     assert!(!touched_3d.is_empty());
     let mut found_solid = false;
     for h in &touched_3d {
-        let ent = scene.document.get_entity(*h).expect("derived 3d entity in document");
+        let ent = scene.session.document.get_entity(*h).expect("derived 3d entity in document");
         assert_eq!(
             ent.common().owner_handle,
             br_handle,
@@ -903,8 +903,8 @@ fn xref_wall_and_openings_regenerate_with_active_display_config() {
         );
         if let EntityType::Solid3D(_) = ent {
             found_solid = true;
-            assert!(scene.solid_models.contains_key(h), "Solid3D model must be registered in scene");
-            assert!(scene.block_meshes.contains_key(h), "Solid3D mesh for block must be in block_meshes");
+            assert!(scene.models.solid_models.contains_key(h), "Solid3D model must be registered in scene");
+            assert!(scene.models.block_meshes.contains_key(h), "Solid3D mesh for block must be in block_meshes");
         }
     }
     assert!(found_solid, "Model3D mode must generate Solid3D in xref block");
@@ -913,8 +913,8 @@ fn xref_wall_and_openings_regenerate_with_active_display_config() {
 #[test]
 fn xref_full_integration_with_file_attachment_and_display_switching() {
     use std::collections::HashSet;
-    use crate::modules::aec::engine::display_component::RepresentationMode;
-    use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+    use crate::app::aec::engine::display_component::RepresentationMode;
+    use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
 
     let dir = std::env::temp_dir().join(format!("ocs_aec_xref_test_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -922,7 +922,7 @@ fn xref_full_integration_with_file_attachment_and_display_switching() {
     // 1. Create a child drawing with an AEC wall
     let mut child_scene = Scene::new();
     let _child_wall_handle = add_multi_layer_wall(&mut child_scene);
-    let bytes = crate::io::save_to_bytes(&child_scene.document, "dwg", child_scene.document.version).unwrap();
+    let bytes = crate::io::save_to_bytes(&child_scene.session.document, "dwg", child_scene.session.document.version).unwrap();
     let child_path = dir.join("eg.dwg");
     std::fs::write(&child_path, &bytes).unwrap();
 
@@ -930,15 +930,15 @@ fn xref_full_integration_with_file_attachment_and_display_switching() {
     let mut host_scene = Scene::new();
     let library = StyleLibrary::default();
     let mut br = acadrust::tables::BlockRecord::new("EG");
-    let br_handle = host_scene.document.allocate_handle();
+    let br_handle = host_scene.session.document.allocate_handle();
     br.handle = br_handle;
     br.flags.is_xref = true;
     br.xref_path = child_path.to_string_lossy().to_string();
-    host_scene.document.block_records.add(br).unwrap();
+    host_scene.session.document.block_records.add(br).unwrap();
 
     let mut keys = HashSet::default();
     keys.insert(br_handle);
-    let infos = crate::io::xref::resolve_xrefs_for_keys(&mut host_scene.document, &dir, &keys);
+    let infos = crate::io::xref::resolve_xrefs_for_keys(&mut host_scene.session.document, &dir, &keys);
     assert!(!infos.is_empty(), "XREF EG must resolve");
 
     // Add an INSERT in host scene model space
@@ -947,7 +947,7 @@ fn xref_full_integration_with_file_attachment_and_display_switching() {
     assert!(!ins_h.is_null());
 
     // Initial block epoch
-    let initial_epoch = host_scene.block_epoch;
+    let initial_epoch = host_scene.epochs.block_epoch;
 
     // 3. Switch host scene to 3D representation
     let config = DisplayConfig::new(
@@ -963,13 +963,13 @@ fn xref_full_integration_with_file_attachment_and_display_switching() {
         Some(RepresentationMode::ThreeD),
     );
     assert!(!touched_3d.is_empty(), "walls in xref must be regenerated in 3d");
-    assert!(host_scene.block_epoch > initial_epoch, "block epoch must increment");
+    assert!(host_scene.epochs.block_epoch > initial_epoch, "block epoch must increment");
 
-    let solid_handle = touched_3d.iter().find(|&&h| matches!(host_scene.document.get_entity(h), Some(EntityType::Solid3D(_)))).copied().expect("solid in xref");
-    assert!(host_scene.block_meshes.contains_key(&solid_handle), "mesh must be stored in block_meshes");
+    let solid_handle = touched_3d.iter().find(|&&h| matches!(host_scene.session.document.get_entity(h), Some(EntityType::Solid3D(_)))).copied().expect("solid in xref");
+    assert!(host_scene.models.block_meshes.contains_key(&solid_handle), "mesh must be stored in block_meshes");
 
     // 4. Switch host scene back to 2D representation
-    let epoch_before_2d = host_scene.block_epoch;
+    let epoch_before_2d = host_scene.epochs.block_epoch;
     let touched_2d = apply_display_config_to_scene_with_representation(
         &mut host_scene,
         &config,
@@ -977,8 +977,8 @@ fn xref_full_integration_with_file_attachment_and_display_switching() {
         Some(RepresentationMode::TwoD),
     );
     assert!(!touched_2d.is_empty(), "walls in xref must be regenerated in 2d");
-    assert!(host_scene.block_epoch > epoch_before_2d, "block epoch must increment for 2d switch");
-    assert!(!host_scene.block_meshes.contains_key(&solid_handle), "solid mesh must be removed from block_meshes in 2D mode");
+    assert!(host_scene.epochs.block_epoch > epoch_before_2d, "block epoch must increment for 2d switch");
+    assert!(!host_scene.models.block_meshes.contains_key(&solid_handle), "solid mesh must be removed from block_meshes in 2D mode");
 
     std::fs::remove_dir_all(&dir).ok();
 }

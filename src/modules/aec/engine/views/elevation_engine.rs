@@ -13,14 +13,14 @@ use super::viewpoint::{ViewKind, Viewpoint};
 use super::{
     DepthInterval, PaperMm, Point2, Point3, ValidationError, Vector2,
 };
-use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::engine::opening_style::project_division_sized;
-use crate::modules::aec::engine::opening_display::{
+use crate::app::aec::engine::display_component::OpeningComponentSlot;
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::engine::opening_style::project_division_sized;
+use crate::app::aec::engine::opening_display::{
     bake_opening_elevation_from_grid, OpeningBakeParams,
 };
-use crate::modules::aec::engine::openings::{OpeningKind, SwingSide};
-use crate::modules::aec::engine::plan_view::DisplayConfig;
+use crate::app::aec::engine::openings::{OpeningKind, SwingSide};
+use crate::app::aec::engine::plan_view::DisplayConfig;
 use super::style_resolver::{
     is_draw_suppressed, is_opening_slot_visible, is_wall_layer_visible, is_wall_phase_visible,
     is_slab_layer_visible, resolve_slab_layer_cut_style,
@@ -323,7 +323,7 @@ pub fn derive_elevation_view(
     let style_library = if let Some(lib) = options.style_library.as_ref() {
         lib
     } else {
-        default_style_lib = crate::modules::aec::engine::library::seed_default_library();
+        default_style_lib = crate::app::aec::engine::library::seed_default_library();
         &default_style_lib
     };
 
@@ -928,7 +928,7 @@ fn project_opening_elevation(
     }
 
     let style = resolve_opening_style(ctx, op);
-    let construction_cow = crate::modules::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side);
+    let construction_cow = crate::app::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side);
     let construction = &*construction_cow;
     let grid = project_division_sized(construction, op.width, op.height);
     let levels = resolve_opening_representation_levels(ctx, op, &grid);
@@ -1021,8 +1021,8 @@ fn project_opening_elevation(
         };
 
         let (hinge_top, hinge_bot, strike_top, strike_bot) = match op.hinge.bearing() {
-            crate::modules::aec::engine::construction_grid::TrackEnd::Start => (uv_tl, uv_bl, uv_tr, uv_br),
-            crate::modules::aec::engine::construction_grid::TrackEnd::End => (uv_tr, uv_br, uv_tl, uv_bl),
+            crate::app::aec::engine::construction_grid::TrackEnd::Start => (uv_tl, uv_bl, uv_tr, uv_br),
+            crate::app::aec::engine::construction_grid::TrackEnd::End => (uv_tr, uv_br, uv_tl, uv_bl),
         };
 
         // The tip marks the hinge jamb. A tip on the strike reads as a mirrored leaf.
@@ -1098,7 +1098,7 @@ pub fn project_slab_elevation(
     primitives: &mut Vec<DerivedPrimitive>,
     counter: &mut u32,
 ) -> Result<(), ValidationError> {
-    if !crate::modules::aec::engine::views::style_resolver::is_slab_phase_visible(ctx, slab)
+    if !crate::app::aec::engine::views::style_resolver::is_slab_phase_visible(ctx, slab)
         || is_draw_suppressed(ctx, &slab.element_ref, None)
     {
         return Ok(());
@@ -1119,7 +1119,7 @@ pub fn project_slab_elevation(
     }
     let layer_ranges = slab.layer_z_ranges();
     let contour_style =
-        crate::modules::aec::engine::views::style_resolver::resolve_slab_contour_style(ctx, slab, false);
+        crate::app::aec::engine::views::style_resolver::resolve_slab_contour_style(ctx, slab, false);
 
     for i in 0..n {
         let p0 = slab.polygon[i];
@@ -1224,11 +1224,11 @@ pub fn project_slab_elevation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::plan_view::PlanPhase;
-    use crate::modules::aec::engine::views::provenance::ElementRef;
-    use crate::modules::aec::engine::views::scene_collector::CollectedWallLayer;
-    use crate::modules::aec::engine::views::{ComponentId, ElementId, ModelId};
-    use crate::modules::aec::engine::wall::WallJustification;
+    use crate::app::aec::engine::plan_view::PlanPhase;
+    use crate::app::aec::engine::views::provenance::ElementRef;
+    use crate::app::aec::engine::views::scene_collector::CollectedWallLayer;
+    use crate::app::aec::engine::views::{ComponentId, ElementId, ModelId};
+    use crate::app::aec::engine::wall::WallJustification;
 
     #[test]
     fn facade_mask_depth_comes_from_nearest_visible_layer_not_hidden_plaster() {
@@ -1300,7 +1300,7 @@ mod tests {
 
     #[test]
     fn elevation_outline_follows_visible_layer_faces_not_the_axis() {
-        use crate::modules::aec::engine::views::{
+        use crate::app::aec::engine::views::{
             DepthRange, DetailPolicy, Geometry2d, Metres, ModelView, ModelViewId, NonNegativeMetres,
             Point3, PositiveMetres, PrimitiveRole, ProjectionMapping, Revision, ScaleDenominator,
             UpdatePolicy, VerticalRange, ViewAxes, ViewKind, ViewOrigin, ViewProfileId, ViewRevisions,
@@ -1391,13 +1391,13 @@ mod tests {
 
     #[test]
     fn elevation_uses_the_joined_visible_layer_footprint() {
-        use crate::modules::aec::engine::join::{
+        use crate::app::aec::engine::join::{
             JunctionOverride, JoinOverrideStyle, LayerPairOverride, LayerRef,
         };
-        use crate::modules::aec::engine::junction_solver::{solve_network, WallJoinInput};
-        use crate::modules::aec::engine::miter::MiterLayer;
-        use crate::modules::aec::engine::plan_view::{LayerDetail, PlanningStage, ViewType};
-        use crate::modules::aec::engine::views::{
+        use crate::app::aec::engine::junction_solver::{solve_network, WallJoinInput};
+        use crate::app::aec::engine::miter::MiterLayer;
+        use crate::app::aec::engine::plan_view::{LayerDetail, PlanningStage, ViewType};
+        use crate::app::aec::engine::views::{
             DepthRange, DetailPolicy, Geometry2d, Metres, ModelView, ModelViewId,
             NonNegativeMetres, Point3, PositiveMetres, ProjectionMapping, Revision,
             ScaleDenominator, UpdatePolicy, VerticalRange, ViewAxes, ViewKind, ViewOrigin,
@@ -1556,7 +1556,7 @@ mod tests {
         let mut collector = SceneGeometryCollector::new();
         collector.walls = vec![target_wall, partner_wall];
         collector.wall_join_data = vec![
-            Some(crate::modules::aec::engine::views::scene_collector::CollectedWallJoinData {
+            Some(crate::app::aec::engine::views::scene_collector::CollectedWallJoinData {
                 override_end: Some(miter_override),
                 ..Default::default()
             }),

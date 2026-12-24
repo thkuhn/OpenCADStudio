@@ -4,9 +4,9 @@
 //! does not grow AEC pick logic.
 
 use crate::app::{AecModalKind, OpenCADStudio};
-use crate::modules::aec::engine::join_ops;
-use crate::modules::aec::engine::junction_pick;
-use crate::modules::aec::engine::xdata;
+use crate::app::aec::engine::join_ops;
+use crate::app::aec::engine::junction_pick;
+use crate::app::aec::engine::xdata;
 
 impl OpenCADStudio {
     /// `(layer_pair_pick, layer_gap_pick)`: which in-drawing layer pick is live.
@@ -29,7 +29,7 @@ impl OpenCADStudio {
         let orange = crate::scene::model::wire_model::WireModel::LAYER_PICK;
         let mut hatches = Vec::new();
         let mut push = |wall, idx| {
-            if let Some(h) = crate::modules::aec::engine::junction_pick::wall_layer_highlight_hatch(
+            if let Some(h) = crate::app::aec::engine::junction_pick::wall_layer_highlight_hatch(
                 &self.tabs[i].scene,
                 wall,
                 idx,
@@ -38,7 +38,7 @@ impl OpenCADStudio {
                 hatches.push(h);
             }
         };
-        if self.active_modal == Some(crate::app::ModalKind::Aec(AecModalKind::JunctionEditor)) {
+        if self.active_modal == Some(crate::app::aec::ui::modal(AecModalKind::JunctionEditor)) {
             if let Some((axis, _)) = self.aec.aec_junction_editor_target {
                 if let Some((idx, _)) = self.aec.aec_junction_editor_pair_layer_a {
                     push(axis, idx);
@@ -47,7 +47,7 @@ impl OpenCADStudio {
                     let gap_wall = self
                         .aec.aec_junction_editor_target
                         .and_then(|(h, e)| {
-                            crate::modules::aec::engine::join_ops::through_wall_at_junction(
+                            crate::app::aec::engine::join_ops::through_wall_at_junction(
                                 &self.tabs[i].scene,
                                 h,
                                 e,
@@ -135,7 +135,7 @@ impl OpenCADStudio {
         let i = self.active_tab;
         let axis = pick.axis;
         let end = pick.end_index;
-        let hit = crate::modules::aec::engine::junction_pick::pick_junction_wall_layer(
+        let hit = crate::app::aec::engine::junction_pick::pick_junction_wall_layer(
             &self.tabs[i].scene,
             axis,
             end,
@@ -162,20 +162,20 @@ impl OpenCADStudio {
         let i = self.active_tab;
         let axis = pick.axis;
         let end = pick.end_index;
-        let hit = crate::modules::aec::engine::junction_pick::pick_junction_wall_layer(
+        let hit = crate::app::aec::engine::junction_pick::pick_junction_wall_layer(
             &self.tabs[i].scene,
             axis,
             end,
             world.x,
             world.y,
         );
-        let near_node = crate::modules::aec::engine::junction_pick::junction_node_xy(
+        let near_node = crate::app::aec::engine::junction_pick::junction_node_xy(
             &self.tabs[i].scene,
             axis,
             end,
         )
         .is_some_and(|(jx, jy)| {
-            let r = crate::modules::aec::engine::junction_pick::junction_outer_pick_radius(
+            let r = crate::app::aec::engine::junction_pick::junction_outer_pick_radius(
                 &self.tabs[i].scene,
                 axis,
                 end,
@@ -241,7 +241,7 @@ impl OpenCADStudio {
         let i = self.active_tab;
         let axis = pick.axis;
         let end = pick.end_index;
-        let hit = crate::modules::aec::engine::junction_pick::pick_junction_wall_layer(
+        let hit = crate::app::aec::engine::junction_pick::pick_junction_wall_layer(
             &self.tabs[i].scene,
             axis,
             end,
@@ -264,7 +264,7 @@ impl OpenCADStudio {
         let i = self.active_tab;
         let axis = pick.axis;
         let end = pick.end_index;
-        let Some(hit) = crate::modules::aec::engine::junction_pick::pick_junction_wall_layer(
+        let Some(hit) = crate::app::aec::engine::junction_pick::pick_junction_wall_layer(
             &self.tabs[i].scene,
             axis,
             end,
@@ -274,7 +274,7 @@ impl OpenCADStudio {
             return;
         };
         if pick.layer.is_none() {
-            let through = crate::modules::aec::engine::join_ops::through_wall_at_junction(
+            let through = crate::app::aec::engine::join_ops::through_wall_at_junction(
                 &self.tabs[i].scene,
                 axis,
                 end,
@@ -327,7 +327,7 @@ impl OpenCADStudio {
             return;
         };
         let i = self.active_tab;
-                use crate::modules::aec::engine::join::{LayerGapOverride, LayerRef};
+                use crate::app::aec::engine::join::{LayerGapOverride, LayerRef};
         let participants = join_ops::walls_at_junction(&self.tabs[i].scene, pick.axis, pick.end_index);
         let resolve = |wall: acadrust::Handle, index: usize, material_id: String| {
             participants
@@ -349,7 +349,7 @@ impl OpenCADStudio {
         if !existing_gaps.is_empty() {
             override_data.layer_gaps = existing_gaps;
         }
-        crate::modules::aec::engine::join::upsert_layer_gap(
+        crate::app::aec::engine::join::upsert_layer_gap(
             &mut override_data.layer_gaps,
             LayerGapOverride {
                 layer: resolve(wall, idx, mat),
@@ -357,7 +357,7 @@ impl OpenCADStudio {
                 to: resolve(w1, i1, m1),
             },
         );
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (display_rules, style_substitutions) =
@@ -381,7 +381,7 @@ impl OpenCADStudio {
 
     pub(crate) fn apply_layer_pair_draw_style(
         &mut self,
-        style: crate::modules::aec::engine::join::JoinOverrideStyle,
+        style: crate::app::aec::engine::join::JoinOverrideStyle,
     ) {
         let Some(pick) = self.aec.aec_layer_pair_draw.clone() else {
             return;
@@ -390,7 +390,7 @@ impl OpenCADStudio {
             return;
         };
         let i = self.active_tab;
-                use crate::modules::aec::engine::join::{LayerPairOverride, LayerRef};
+                use crate::app::aec::engine::join::{LayerPairOverride, LayerRef};
         let participants = join_ops::walls_at_junction(&self.tabs[i].scene, pick.axis, pick.end_index);
         let resolve = |wall: acadrust::Handle, index: usize, material_id: String| {
             participants
@@ -414,7 +414,7 @@ impl OpenCADStudio {
         let mut override_data =
             xdata::read_junction_override(&self.tabs[i].scene, pick.axis, pick.end_index)
                 .unwrap_or_default();
-        crate::modules::aec::engine::join::upsert_layer_pair(
+        crate::app::aec::engine::join::upsert_layer_pair(
             &mut override_data.layer_pairs,
             LayerPairOverride {
                 layer_a,
@@ -422,7 +422,7 @@ impl OpenCADStudio {
                 style,
             },
         );
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (display_rules, style_substitutions) =
@@ -449,7 +449,7 @@ impl OpenCADStudio {
     }
 }
 
-impl crate::modules::aec::state::AecState {
+impl crate::app::aec::state::AecState {
     /// Drop a layer-pair pick that waits for a style choice (menu dismissed).
     pub(crate) fn cancel_layer_pair_style_wait(&mut self) {
         if let Some(pick) = self.aec_layer_pair_draw.as_mut() {

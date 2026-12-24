@@ -6,8 +6,8 @@ use iced::widget::{button, column, container, row, scrollable, text, text_input,
 use iced::{Element, Fill};
 
 use crate::app::{AecMessage, Message};
-use crate::modules::aec::engine::control_plane::ControlPlane;
-use crate::modules::aec::engine::project::StoreyRef;
+use crate::app::aec::engine::control_plane::ControlPlane;
+use crate::app::aec::engine::project::StoreyRef;
 use crate::t;
 use super::aec_ui_util::*;
 
@@ -34,7 +34,7 @@ pub fn view_window<'a>(state: StoreySettingsState<'a>) -> Element<'a, Message> {
         Space::new().width(Fill),
         button(text(t!("Close")).size(11))
             .padding([4, 10])
-            .on_press(Message::Aec(AecMessage::AecStoreySettingsClose)),
+            .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsClose)),
     ]
     .spacing(8)
     .align_y(iced::Center);
@@ -42,7 +42,7 @@ pub fn view_window<'a>(state: StoreySettingsState<'a>) -> Element<'a, Message> {
     let name_row = row![
         text(t!("Name")).size(11).style(muted).width(80),
         text_input("", storey.name.as_str())
-            .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsNameChanged(bid, sid, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsNameChanged(bid, sid, v)))
             .size(11)
             .padding([4, 6]),
     ]
@@ -52,12 +52,12 @@ pub fn view_window<'a>(state: StoreySettingsState<'a>) -> Element<'a, Message> {
     let drawing_row = row![
         text(t!("Drawing")).size(11).style(muted).width(80),
         text_input("", storey.drawing_path.as_str())
-            .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsDrawingChanged(bid, sid, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsDrawingChanged(bid, sid, v)))
             .size(11)
             .padding([4, 6]),
         button(text("…").size(11))
             .padding([4, 8])
-            .on_press(Message::Aec(AecMessage::AecProjectExplorerPickEditStoreyDrawing(bid, sid))),
+            .on_press(crate::app::aec::msg(AecMessage::AecProjectExplorerPickEditStoreyDrawing(bid, sid))),
     ]
     .spacing(8)
     .align_y(iced::Center);
@@ -65,13 +65,13 @@ pub fn view_window<'a>(state: StoreySettingsState<'a>) -> Element<'a, Message> {
     let derived = row![
         text(crate::tr!("aec", "storey-location")).size(11).style(muted).width(80),
         text_input("", state.elevation)
-            .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsElevation(bid, sid, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsElevation(bid, sid, v)))
             .size(11)
             .padding([4, 6])
             .width(90),
         text(crate::tr!("aec", "storey-height")).size(11).style(muted).width(80),
         text_input("", state.height)
-            .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsHeight(bid, sid, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsHeight(bid, sid, v)))
             .size(11)
             .padding([4, 6])
             .width(90),
@@ -94,7 +94,7 @@ pub fn view_window<'a>(state: StoreySettingsState<'a>) -> Element<'a, Message> {
                     button::secondary
                 })
                 .padding([3, 6])
-                .on_press(Message::Aec(AecMessage::AecStoreySettingsSetFloor(bid, sid, pid))),
+                .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsSetFloor(bid, sid, pid))),
         );
         ceil_opts = ceil_opts.push(
             button(text(p.name.as_str()).size(10))
@@ -104,7 +104,7 @@ pub fn view_window<'a>(state: StoreySettingsState<'a>) -> Element<'a, Message> {
                     button::secondary
                 })
                 .padding([3, 6])
-                .on_press(Message::Aec(AecMessage::AecStoreySettingsSetCeiling(bid, sid, pid))),
+                .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsSetCeiling(bid, sid, pid))),
         );
     }
 
@@ -119,19 +119,19 @@ pub fn view_window<'a>(state: StoreySettingsState<'a>) -> Element<'a, Message> {
     planes = planes.push(
         row![
             text_input(t!("Name").as_ref(), state.new_plane_name)
-                .on_input(|v| Message::Aec(AecMessage::AecStoreySettingsNewPlaneNameChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecStoreySettingsNewPlaneNameChanged(v)))
                 .size(11)
                 .padding([4, 6]),
             text(crate::tr!("aec", "plane-z-relative")).size(10).style(muted),
             text_input(crate::tr!("aec", "plane-z-relative-placeholder").as_ref(), state.new_plane_z)
-                .on_input(|v| Message::Aec(AecMessage::AecStoreySettingsNewPlaneZChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecStoreySettingsNewPlaneZChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(90),
             button(text(t!("Add")).size(11))
                 .style(button::primary)
                 .padding([4, 10])
-                .on_press(Message::Aec(AecMessage::AecStoreySettingsAddPlane(bid, sid))),
+                .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsAddPlane(bid, sid))),
         ]
         .spacing(6)
         .align_y(iced::Center),
@@ -142,14 +142,14 @@ pub fn view_window<'a>(state: StoreySettingsState<'a>) -> Element<'a, Message> {
         button(text(t!("Übernehmen")).size(11))
             .style(button::primary)
             .padding([5, 14])
-            .on_press(Message::Aec(AecMessage::AecStoreySettingsSaveAndApply(bid, sid))),
+            .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsSaveAndApply(bid, sid))),
         button(text(t!("Speichern")).size(11))
             .style(button::subtle)
             .padding([5, 14])
-            .on_press(Message::Aec(AecMessage::AecStoreySettingsSave(bid, sid))),
+            .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsSave(bid, sid))),
         button(text(t!("Schließen")).size(11))
             .padding([5, 14])
-            .on_press(Message::Aec(AecMessage::AecStoreySettingsClose)),
+            .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsClose)),
     ]
     .spacing(8)
     .align_y(iced::Center);
@@ -189,7 +189,7 @@ fn plane_row<'a>(
         .style(button::danger)
         .padding([3, 8]);
     if !is_role {
-        del = del.on_press(Message::Aec(AecMessage::AecStoreySettingsDeletePlane(bid, sid, pid)));
+        del = del.on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsDeletePlane(bid, sid, pid)));
     }
     let z_field: Element<'a, Message> = if is_floor {
         row![
@@ -209,7 +209,7 @@ fn plane_row<'a>(
         row![
             text(label).size(10).style(muted),
             text_input(crate::tr!("aec", "plane-z-relative-placeholder").as_ref(), z_buf)
-                .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsPlaneZ(bid, sid, pid, v)))
+                .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsPlaneZ(bid, sid, pid, v)))
                 .size(11)
                 .padding([3, 6])
                 .width(70),
@@ -221,7 +221,7 @@ fn plane_row<'a>(
         row![
             text(crate::tr!("aec", "plane-z-relative")).size(10).style(muted),
             text_input(crate::tr!("aec", "plane-z-relative-placeholder").as_ref(), z_buf)
-                .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsPlaneZ(bid, sid, pid, v)))
+                .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsPlaneZ(bid, sid, pid, v)))
                 .size(11)
                 .padding([3, 6])
                 .width(70),
@@ -234,7 +234,7 @@ fn plane_row<'a>(
         row![
             text(crate::tr!("aec", "plane-z-relative")).size(10).style(muted),
             text_input(crate::tr!("aec", "plane-z-relative-placeholder").as_ref(), z_buf)
-                .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsPlaneZ(bid, sid, pid, v)))
+                .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsPlaneZ(bid, sid, pid, v)))
                 .size(11)
                 .padding([3, 6])
                 .width(90),
@@ -246,15 +246,15 @@ fn plane_row<'a>(
     let add_facet = button(text(crate::tr!("aec", "add-facet-btn")).size(10))
         .style(button::secondary)
         .padding([3, 6])
-        .on_press(Message::Aec(AecMessage::AecStoreySettingsPickFacet(bid, sid, pid)));
+        .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsPickFacet(bid, sid, pid)));
     let assign_poly = button(text(crate::tr!("aec", "assign-polygons-btn")).size(10))
         .style(button::secondary)
         .padding([3, 6])
-        .on_press(Message::Aec(AecMessage::AecStoreySettingsPickPolygons(bid, sid, pid)));
+        .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsPickPolygons(bid, sid, pid)));
     let show_btn = button(crate::ui::icons::semantic(SHOW_ICON, 13.0))
         .style(button::secondary)
         .padding([3, 5])
-        .on_press(Message::Aec(AecMessage::AecStoreySettingsShowPlaneInDrawing(bid, sid, pid)));
+        .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsShowPlaneInDrawing(bid, sid, pid)));
     let show_in_drawing = iced::widget::tooltip(
         show_btn,
         container(text(crate::tr!("aec", "show-in-drawing-btn")).size(10))
@@ -265,7 +265,7 @@ fn plane_row<'a>(
 
     let main_row = row![
         text_input("", plane.name.as_str())
-            .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsPlaneName(bid, sid, pid, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsPlaneName(bid, sid, pid, v)))
             .size(11)
             .padding([3, 6])
             .width(Fill),
@@ -275,7 +275,7 @@ fn plane_row<'a>(
         show_in_drawing,
         iced::widget::checkbox(plane.visible)
             .label(t!("Visible").into_owned())
-            .on_toggle(move |v| Message::Aec(AecMessage::AecStoreySettingsPlaneVisible(bid, sid, pid, v)))
+            .on_toggle(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsPlaneVisible(bid, sid, pid, v)))
             .size(13)
             .text_size(11),
         del,
@@ -304,14 +304,14 @@ fn plane_row<'a>(
             })
             .padding([2, 6]);
         if plane.facets.len() > 1 {
-            facet_del = facet_del.on_press(Message::Aec(AecMessage::AecStoreySettingsDeleteFacet(
+            facet_del = facet_del.on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsDeleteFacet(
                 bid, sid, pid, f_idx,
             )));
         }
         let facet_show_btn = button(crate::ui::icons::semantic(SHOW_ICON, 11.0))
             .style(button::secondary)
             .padding([2, 4])
-            .on_press(Message::Aec(AecMessage::AecStoreySettingsShowFacetInDrawing(bid, sid, pid, f_idx)));
+            .on_press(crate::app::aec::msg(AecMessage::AecStoreySettingsShowFacetInDrawing(bid, sid, pid, f_idx)));
         let facet_show = iced::widget::tooltip(
             facet_show_btn,
             container(text(crate::tr!("aec", "show-in-drawing-btn")).size(10))
@@ -321,13 +321,13 @@ fn plane_row<'a>(
         );
 
         let facet_name_input = text_input("", facet.name.as_str())
-            .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsFacetName(bid, sid, pid, f_idx, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsFacetName(bid, sid, pid, f_idx, v)))
             .size(10)
             .padding([2, 4])
             .width(130);
 
         let facet_z_input = text_input(crate::tr!("aec", "plane-z-relative-placeholder").as_ref(), f_z_buf)
-            .on_input(move |v| Message::Aec(AecMessage::AecStoreySettingsFacetZ(bid, sid, pid, f_idx, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStoreySettingsFacetZ(bid, sid, pid, f_idx, v)))
             .size(10)
             .padding([2, 4])
             .width(60);

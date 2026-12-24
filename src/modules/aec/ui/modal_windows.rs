@@ -5,7 +5,7 @@ use iced::{Background, Element, Theme};
 use std::borrow::Cow;
 
 use crate::app::Message;
-use crate::modules::aec::AecMessage;
+use crate::app::aec::AecMessage;
 use crate::t;
 pub(super) fn dialog_button<'a>(
     label: impl Into<Cow<'a, str>>,
@@ -52,13 +52,13 @@ pub(super) fn aec_drop_dialog_window(
             row![
                 dialog_button(
                     t!("Save in source version"),
-                    Message::AecDropSameVersion,
+                    Message::SaveWarning(crate::ui::messages::SaveWarningMsg::AecDropSameVersion),
                     button::primary
                 ),
                 iced::widget::Space::new().width(8),
-                dialog_button(t!("Save anyway"), Message::AecDropProceed, button::warning),
+                dialog_button(t!("Save anyway"), Message::SaveWarning(crate::ui::messages::SaveWarningMsg::AecDropProceed), button::warning),
                 iced::widget::Space::new().width(8),
-                dialog_button(t!("Back"), Message::AecDropBack, button::secondary),
+                dialog_button(t!("Back"), Message::SaveWarning(crate::ui::messages::SaveWarningMsg::AecDropBack), button::secondary),
             ],
         ]
         .spacing(0),
@@ -88,13 +88,13 @@ pub(super) fn aec_style_copy_conflict_window(
             row![
                 dialog_button(
                     t!("Overwrite"),
-                    Message::Aec(AecMessage::AecStyleManagerCopyConflictConfirm(true)),
+                    crate::app::aec::msg(AecMessage::AecStyleManagerCopyConflictConfirm(true)),
                     button::danger
                 ),
                 iced::widget::Space::new().width(8),
                 dialog_button(
                     t!("Cancel"),
-                    Message::Aec(AecMessage::AecStyleManagerCopyConflictConfirm(false)),
+                    crate::app::aec::msg(AecMessage::AecStyleManagerCopyConflictConfirm(false)),
                     button::secondary
                 ),
             ],
@@ -125,13 +125,13 @@ pub(super) fn aec_project_required_window(
             row![
                 dialog_button(
                     t!("Open Project"),
-                    Message::Aec(AecMessage::AecProjectExplorerLoad),
+                    crate::app::aec::msg(AecMessage::AecProjectExplorerLoad),
                     button::primary
                 ),
                 iced::widget::Space::new().width(8),
                 dialog_button(
                     t!("New Project"),
-                    Message::Aec(AecMessage::AecProjectExplorerNew),
+                    crate::app::aec::msg(AecMessage::AecProjectExplorerNew),
                     button::secondary
                 ),
             ],

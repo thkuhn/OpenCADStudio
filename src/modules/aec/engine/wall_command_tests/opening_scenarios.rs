@@ -2,10 +2,10 @@ use super::*;
 
 #[test]
 fn test_opening_realistic_post_profiles() {
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-    use crate::modules::aec::engine::opening_display::{bake_opening_generators, OpeningBakeParams};
-    use crate::modules::aec::engine::openings::{OpeningKind, SwingSide};
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::opening_display::{bake_opening_generators, OpeningBakeParams};
+    use crate::app::aec::engine::openings::{OpeningKind, SwingSide};
+    use crate::app::aec::engine::opening_style::{
         LeafOperation, OpeningGenerator, SlotGeometry, DEFAULT_FRAME_THICKNESS,
     };
     use std::collections::HashMap;
@@ -30,7 +30,7 @@ fn test_opening_realistic_post_profiles() {
         wall_y_max: thickness * 0.5,
         hinge: LeafOperation::left(),
         swing_side: SwingSide::Exterior,
-        shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+        shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
         spring_height: 0.0,
         opening_angle_deg: 90.0,
         kind: OpeningKind::Window,
@@ -71,12 +71,12 @@ fn test_opening_realistic_post_profiles() {
 
 #[test]
 fn test_opening_dynamic_sill_lines_with_wall_thickness() {
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-    use crate::modules::aec::engine::opening_display::{bake_opening_generators, OpeningBakeParams};
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::opening_display::{bake_opening_generators, OpeningBakeParams};
+    use crate::app::aec::engine::opening_style::{
         LeafOperation, OpeningGenerator, SlotGeometry, DEFAULT_FRAME_THICKNESS,
     };
-    use crate::modules::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::openings::OpeningKind;
     use std::collections::HashMap;
 
     let mut slots = HashMap::new();
@@ -99,7 +99,7 @@ fn test_opening_dynamic_sill_lines_with_wall_thickness() {
             wall_y_max: ht,
             hinge: LeafOperation::left(),
             swing_side: SwingSide::Exterior,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
             spring_height: 0.0,
             opening_angle_deg: 90.0,
             kind: OpeningKind::Window,
@@ -142,14 +142,14 @@ fn test_opening_dynamic_sill_lines_with_wall_thickness() {
 
 #[test]
 fn test_opening_component_blocks_resolution_and_placement() {
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-    use crate::modules::aec::engine::opening_display::{
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::opening_display::{
         bake_opening_generators_with_doc, OpeningBakeParams,
     };
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::opening_style::{
         BlockPlacementMode, LeafOperation, SlotGeometry, DEFAULT_FRAME_THICKNESS,
     };
-    use crate::modules::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::openings::OpeningKind;
     use acadrust::entities::Line;
     use acadrust::tables::BlockRecord;
     use acadrust::types::Vector3;
@@ -181,7 +181,7 @@ fn test_opening_component_blocks_resolution_and_placement() {
         wall_y_max: 0.15,
         hinge: LeafOperation::left(),
         swing_side: SwingSide::Exterior,
-        shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+        shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
         spring_height: 0.0,
         opening_angle_deg: 90.0,
         kind: OpeningKind::Window,
@@ -242,8 +242,8 @@ fn test_opening_component_blocks_resolution_and_placement() {
 
 #[test]
 fn test_opening_din1356_label_formatting() {
-    use crate::modules::aec::engine::opening_display::format_din1356_label;
-    use crate::modules::aec::engine::openings::Opening;
+    use crate::app::aec::engine::opening_display::format_din1356_label;
+    use crate::app::aec::engine::openings::Opening;
     use acadrust::Handle;
 
     let mut door = Opening::door(Handle::new(1), Handle::new(2), 2.5);
@@ -266,8 +266,8 @@ fn test_opening_din1356_label_formatting() {
 
 #[test]
 fn test_opening_reference_side_positioning_and_flip() {
-    use crate::modules::aec::engine::opening_style::LeafOperation;
-    use crate::modules::aec::engine::openings::{Opening, OpeningReferenceSide};
+    use crate::app::aec::engine::opening_style::LeafOperation;
+    use crate::app::aec::engine::openings::{Opening, OpeningReferenceSide};
     use acadrust::Handle;
 
     let mut win = Opening::window(Handle::new(10), Handle::new(20), 2.0);
@@ -304,9 +304,9 @@ fn test_opening_reference_side_positioning_and_flip() {
 
 #[test]
 fn test_opening_cross_axis_offset_shifts_geometry_and_sills() {
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-    use crate::modules::aec::engine::opening_display::bake_opening_world;
-    use crate::modules::aec::engine::openings::Opening;
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::opening_display::bake_opening_world;
+    use crate::app::aec::engine::openings::Opening;
     use acadrust::Handle;
 
     let axis = vec![(0.0, 0.0), (10.0, 0.0)]; // Wall runs along +X, normal along +Y
@@ -315,12 +315,12 @@ fn test_opening_cross_axis_offset_shifts_geometry_and_sills() {
     let mut win = Opening::window(Handle::new(1), Handle::new(2), 5.0);
     win.width = 1.0;
     win.cross_axis_offset = 0.06; // shifted +6cm towards interior (+Y)
-    let mut library = crate::modules::aec::engine::library::seed_default_library();
+    let mut library = crate::app::aec::engine::library::seed_default_library();
     let style = library
         .opening_styles
         .iter_mut()
         .find(|style| {
-            style.style.id == crate::modules::aec::engine::opening_style::SEED_WINDOW_STYLE_ID
+            style.style.id == crate::app::aec::engine::opening_style::SEED_WINDOW_STYLE_ID
         })
         .expect("seed window style");
     style.parts.exterior_sill.thickness = 0.035;
@@ -367,9 +367,9 @@ fn test_opening_cross_axis_offset_shifts_geometry_and_sills() {
 
 #[test]
 fn test_opening_xdata_roundtrip_reference_side_and_offset() {
-    use crate::modules::aec::engine::opening_style::LeafOperation;
-    use crate::modules::aec::engine::opening_xdata::{opening_from_values, opening_record};
-    use crate::modules::aec::engine::openings::{NicheSide, Opening, OpeningReferenceSide};
+    use crate::app::aec::engine::opening_style::LeafOperation;
+    use crate::app::aec::engine::opening_xdata::{opening_from_values, opening_record};
+    use crate::app::aec::engine::openings::{NicheSide, Opening, OpeningReferenceSide};
     use acadrust::Handle;
 
     let mut win = Opening::window(Handle::new(101), Handle::new(202), 4.5);
@@ -402,11 +402,11 @@ fn test_opening_xdata_roundtrip_reference_side_and_offset() {
 
 #[test]
 fn test_opening_grips_definition_and_flip_handle() {
-    use crate::modules::aec::engine::opening_display::{
+    use crate::app::aec::engine::opening_display::{
         apply_opening_axis_grip, opening_axis_grips,
     };
-    use crate::modules::aec::engine::opening_style::LeafOperation;
-    use crate::modules::aec::engine::openings::{Opening, OpeningReferenceSide};
+    use crate::app::aec::engine::opening_style::LeafOperation;
+    use crate::app::aec::engine::openings::{Opening, OpeningReferenceSide};
     use acadrust::Handle;
     use glam::DVec3;
 
@@ -451,10 +451,10 @@ fn test_opening_grips_definition_and_flip_handle() {
 
 #[test]
 fn test_opening_grips_swing_side_and_wall_end_clamp() {
-    use crate::modules::aec::engine::opening_display::{
+    use crate::app::aec::engine::opening_display::{
         apply_opening_axis_grip, opening_axis_grips,
     };
-    use crate::modules::aec::engine::openings::{Opening, SwingSide};
+    use crate::app::aec::engine::openings::{Opening, SwingSide};
     use acadrust::Handle;
     use glam::DVec3;
 
@@ -478,17 +478,17 @@ fn test_opening_grips_swing_side_and_wall_end_clamp() {
 
 #[test]
 fn test_opening_grip_simulation_preserves_handles() {
-    use crate::modules::aec::engine::opening_display::{
+    use crate::app::aec::engine::opening_display::{
         apply_opening_axis_grip, collect_opening_display_children, commit_opening_instance,
     };
-    use crate::modules::aec::engine::opening_xdata::{
+    use crate::app::aec::engine::opening_xdata::{
         openings_for_host_wall, place_wall_opening, write_opening_instance,
     };
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::wall::WallJustification;
-    use crate::modules::aec::engine::wall_package::resolve_wall_package;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::{wall_record, AEC_APPID};
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::wall::WallJustification;
+    use crate::app::aec::engine::wall_package::resolve_wall_package;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::{wall_record, AEC_APPID};
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -503,7 +503,7 @@ fn test_opening_grip_simulation_preserves_handles() {
     pl.add_vertex(LwVertex::new(Vector2::new(10.0, 0.0)));
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = wall_record("s", 3.0, 0, &layers, &[], WallJustification::Center, crate::modules::aec::engine::plan_view::PlanPhase::New, None);
+    rec.values = wall_record("s", 3.0, 0, &layers, &[], WallJustification::Center, crate::app::aec::engine::plan_view::PlanPhase::New, None);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
@@ -535,9 +535,9 @@ fn test_opening_grip_simulation_preserves_handles() {
         write_opening_instance(&mut scene, &opening);
 
         // Verify that throughout the drag, the window handle win_h and its children handles remain valid!
-        assert!(scene.document.get_entity(win_h).is_some(), "Opening entity handle must stay alive during drag");
+        assert!(scene.session.document.get_entity(win_h).is_some(), "Opening entity handle must stay alive during drag");
         for child_h in &children_before {
-            assert!(scene.document.get_entity(*child_h).is_some(), "Child entity handle must stay alive during drag");
+            assert!(scene.session.document.get_entity(*child_h).is_some(), "Child entity handle must stay alive during drag");
         }
     }
 
@@ -556,7 +556,7 @@ fn test_opening_grip_simulation_preserves_handles() {
 
 #[test]
 fn test_niche_2d_preserves_single_continuous_wall_with_correct_rest_thickness() {
-    use crate::modules::aec::engine::openings::{
+    use crate::app::aec::engine::openings::{
         subtract_openings_from_band, NicheSide, Opening,
     };
     use acadrust::Handle;
@@ -646,9 +646,9 @@ fn test_niche_2d_preserves_single_continuous_wall_with_correct_rest_thickness() 
 
 #[test]
 fn test_niche_3d_preserves_solid_back_wall() {
-    use crate::modules::aec::engine::elevation_cut::zone_solid_paths;
-    use crate::modules::aec::engine::opening_display::format_din1356_label;
-    use crate::modules::aec::engine::openings::{NicheSide, Opening};
+    use crate::app::aec::engine::elevation_cut::zone_solid_paths;
+    use crate::app::aec::engine::opening_display::format_din1356_label;
+    use crate::app::aec::engine::openings::{NicheSide, Opening};
     use acadrust::Handle;
 
     let axis = vec![(0.0, 0.0), (10.0, 0.0)];
@@ -684,13 +684,13 @@ fn test_niche_3d_preserves_solid_back_wall() {
 
 #[test]
 fn test_elevation_generators_contour_muntins_and_triangles() {
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-    use crate::modules::aec::engine::opening_display::{bake_opening_generators, OpeningBakeParams};
-    use crate::modules::aec::engine::opening_shape::OpeningShape;
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::opening_display::{bake_opening_generators, OpeningBakeParams};
+    use crate::app::aec::engine::opening_shape::OpeningShape;
+    use crate::app::aec::engine::opening_style::{
         LeafOperation, OpeningGenerator, SlotGeometry, DEFAULT_FRAME_THICKNESS,
     };
-    use crate::modules::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::openings::OpeningKind;
     use std::collections::HashMap;
 
     let mut slots = HashMap::new();
@@ -794,14 +794,14 @@ fn test_elevation_generators_contour_muntins_and_triangles() {
 
 #[test]
 fn test_elevation_components_world_regeneration_creates_3d_polylines() {
-    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
-    use crate::modules::aec::engine::opening_xdata::{
+    use crate::app::aec::engine::opening_display::collect_opening_display_children;
+    use crate::app::aec::engine::opening_xdata::{
         openings_for_host_wall, place_wall_opening, write_opening_instance,
     };
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::wall::WallJustification;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::{wall_record, AEC_APPID};
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::wall::WallJustification;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::{wall_record, AEC_APPID};
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -816,7 +816,7 @@ fn test_elevation_components_world_regeneration_creates_3d_polylines() {
     pl.add_vertex(LwVertex::new(Vector2::new(10.0, 0.0)));
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = wall_record("s", 3.0, 0, &layers, &[], WallJustification::Center, crate::modules::aec::engine::plan_view::PlanPhase::New, None);
+    rec.values = wall_record("s", 3.0, 0, &layers, &[], WallJustification::Center, crate::app::aec::engine::plan_view::PlanPhase::New, None);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
@@ -835,10 +835,10 @@ fn test_elevation_components_world_regeneration_creates_3d_polylines() {
         .find(|o| o.handle == win_h)
         .expect("opening found");
 
-    let mut style = crate::modules::aec::engine::opening_style::OpeningStyle::standard_window();
+    let mut style = crate::app::aec::engine::opening_style::OpeningStyle::standard_window();
     style.parts.exterior_sill.thickness = 0.05;
 
-    let mut lib = crate::modules::aec::engine::library::StyleLibrary::default();
+    let mut lib = crate::app::aec::engine::library::StyleLibrary::default();
     lib.opening_styles.push(style.clone());
     opening.style_id = Some(style.style.id.clone());
     write_opening_instance(&mut scene, &opening);
@@ -851,7 +851,7 @@ fn test_elevation_components_world_regeneration_creates_3d_polylines() {
     // Verify that Polyline3D entities are created in the façade plane for elevation components:
     let polylines3d: Vec<_> = children
         .iter()
-        .filter_map(|h| match scene.document.get_entity(*h) {
+        .filter_map(|h| match scene.session.document.get_entity(*h) {
             Some(EntityType::Polyline3D(p3d)) => Some(p3d.clone()),
             _ => None,
         })
@@ -877,11 +877,11 @@ fn test_elevation_components_world_regeneration_creates_3d_polylines() {
 
 #[test]
 fn test_parametric_3d_solids_for_openings() {
-    use crate::modules::aec::engine::opening_display::{
+    use crate::app::aec::engine::opening_display::{
         build_opening_frame_3d, build_opening_glazing_3d, build_opening_leaf_3d,
     };
-    use crate::modules::aec::engine::opening_shape::{OpeningShape, TriangleVariant};
-    use crate::modules::aec::engine::opening_style::LeafOperation;
+    use crate::app::aec::engine::opening_shape::{OpeningShape, TriangleVariant};
+    use crate::app::aec::engine::opening_style::LeafOperation;
 
     let width = 1.20;
     let height = 1.40;
@@ -934,15 +934,15 @@ fn test_parametric_3d_solids_for_openings() {
 
 #[test]
 fn test_2d_3d_representation_filtering() {
-    use crate::modules::aec::engine::display_component::{OpeningComponentSlot, RepresentationMode};
-    use crate::modules::aec::engine::library::build_effective_rule_set;
-    use crate::modules::aec::engine::plan_view::DisplayConfig;
+    use crate::app::aec::engine::display_component::{OpeningComponentSlot, RepresentationMode};
+    use crate::app::aec::engine::library::build_effective_rule_set;
+    use crate::app::aec::engine::plan_view::DisplayConfig;
 
     let cfg = DisplayConfig::new(
         "Standard".to_string(),
         "Architektur".to_string(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
 
     // 1. TwoD Mode: all 3D slots must be false
@@ -966,12 +966,12 @@ fn test_2d_3d_representation_filtering() {
 
 #[test]
 fn test_discipline_templates_slot_visibilities() {
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-    use crate::modules::aec::engine::library::DisplayConfigLibrary;
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::library::DisplayConfigLibrary;
 
     let seed_lib = DisplayConfigLibrary::seed_default_configs();
 
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::opening_style::{
         DivisionLevel, ElevationFrameLevel, PlanFrameLevel, SwingGlyph,
     };
 
@@ -1001,12 +1001,12 @@ fn test_discipline_templates_slot_visibilities() {
 
 #[test]
 fn test_opening_property_title_and_multi_layer_sills() {
-    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
-    use crate::modules::aec::engine::opening_xdata::place_wall_opening;
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
+    use crate::app::aec::engine::opening_display::collect_opening_display_children;
+    use crate::app::aec::engine::opening_xdata::place_wall_opening;
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -1041,10 +1041,10 @@ fn test_opening_property_title_and_multi_layer_sills() {
 
     // Place a window at 3.0m
     let (win_h, _) = place_wall_opening(&mut scene, wall_h, glam::DVec3::new(3.0, 0.0, 0.0), OpeningKind::Window, None, None, None).expect("place window");
-    let win_ent = scene.document.get_entity(win_h).expect("window entity");
+    let win_ent = scene.session.document.get_entity(win_h).expect("window entity");
 
     // Check title in property panel: must report Window / Fenster, NOT Point!
-    let title = crate::modules::aec::properties::aec_entity_title(&scene, win_h, win_ent).expect("title");
+    let title = crate::app::aec::properties::aec_entity_title(&scene, win_h, win_ent).expect("title");
     assert_eq!(title, crate::tr!("aec", "window-title"));
 
     // Regenerate and check sill positioning against outermost layer (-0.24) and innermost layer (+0.18)
@@ -1054,16 +1054,16 @@ fn test_opening_property_title_and_multi_layer_sills() {
 
 #[test]
 fn test_wall_base_control_plane_elevation_alignment() {
-    use crate::modules::aec::engine::opening_display::{
+    use crate::app::aec::engine::opening_display::{
         collect_opening_display_children, host_base_z, opening_axis_grips,
     };
-    use crate::modules::aec::engine::opening_xdata::{openings_for_host_wall, place_wall_opening};
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::wall_package::resolve_wall_package;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::AEC_APPID;
+    use crate::app::aec::engine::opening_xdata::{openings_for_host_wall, place_wall_opening};
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::wall_package::resolve_wall_package;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::AEC_APPID;
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -1100,7 +1100,7 @@ fn test_wall_base_control_plane_elevation_alignment() {
 
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
@@ -1108,7 +1108,7 @@ fn test_wall_base_control_plane_elevation_alignment() {
     let touched = regenerate_wall_representation(&mut scene, wall_h, None).expect("regen wall");
 
     // 1. Check Wall Axis elevation
-    let wall_ent = scene.document.get_entity(wall_h).expect("wall entity");
+    let wall_ent = scene.session.document.get_entity(wall_h).expect("wall entity");
     if let EntityType::LwPolyline(pl) = wall_ent {
         assert!(
             (pl.elevation - storey_elevation).abs() < 1e-4,
@@ -1124,7 +1124,7 @@ fn test_wall_base_control_plane_elevation_alignment() {
         if *h == wall_h {
             continue;
         }
-        if let Some(EntityType::LwPolyline(c_pl)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::LwPolyline(c_pl)) = scene.session.document.get_entity(*h) {
             assert!(
                 (c_pl.elevation - storey_elevation).abs() < 1e-4,
                 "2D contour polyline elevation must be {storey_elevation}, got {}",
@@ -1135,7 +1135,7 @@ fn test_wall_base_control_plane_elevation_alignment() {
 
     // 3. Check 3D Solids Z extents
     let mut solid_found = false;
-    for (handle, body) in &scene.solid_models {
+    for (handle, body) in &scene.models.solid_models {
         if touched.contains(handle) {
             let (min, max) = crate::scene::model::solid_model::extent(body).expect("extent");
             assert!(
@@ -1176,14 +1176,14 @@ fn test_wall_base_control_plane_elevation_alignment() {
     opening.sill_height = sill_height;
     opening.height = win_height;
     opening.width = 1.20;
-    crate::modules::aec::engine::opening_xdata::write_opening_instance(&mut scene, &opening);
+    crate::app::aec::engine::opening_xdata::write_opening_instance(&mut scene, &opening);
 
     // Regenerate opening
     let wall_pkg = resolve_wall_package(&scene, wall_h);
     regenerate_wall_representation(&mut scene, wall_pkg, None).expect("regen wall with window");
 
     // 5. Verify Window POINT location Z matches wall base
-    if let Some(EntityType::Point(pt)) = scene.document.get_entity(win_h) {
+    if let Some(EntityType::Point(pt)) = scene.session.document.get_entity(win_h) {
         assert!(
             (pt.location.z - storey_elevation).abs() < 1e-4,
             "Opening point Z must match wall base {storey_elevation}, got {}",
@@ -1197,13 +1197,13 @@ fn test_wall_base_control_plane_elevation_alignment() {
     let children = collect_opening_display_children(&scene, win_h);
     assert!(!children.is_empty(), "Window must have display children");
     for child_h in &children {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*child_h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*child_h) {
             assert!(
                 (pl.elevation - storey_elevation).abs() < 1e-4,
                 "Window 2D polyline elevation must match wall base {storey_elevation}, got {}",
                 pl.elevation
             );
-        } else if let Some(EntityType::MText(mtext)) = scene.document.get_entity(*child_h) {
+        } else if let Some(EntityType::MText(mtext)) = scene.session.document.get_entity(*child_h) {
             assert!(
                 (mtext.insertion_point.z - storey_elevation).abs() < 1e-4,
                 "Window label MText insertion point Z must match wall base {storey_elevation}, got {}",
@@ -1218,7 +1218,7 @@ fn test_wall_base_control_plane_elevation_alignment() {
     let expected_head_z = expected_sill_z + win_height;
     let mut overall_min_z = f64::INFINITY;
     let mut overall_max_z = f64::NEG_INFINITY;
-    for (handle, body) in &scene.solid_models {
+    for (handle, body) in &scene.models.solid_models {
         if children.contains(handle) {
             let (min, max) = crate::scene::model::solid_model::extent(body).expect("extent");
             overall_min_z = overall_min_z.min(min[2]);
@@ -1251,16 +1251,16 @@ fn test_wall_base_control_plane_elevation_alignment() {
 
 #[test]
 fn test_wall_and_opening_track_control_plane_vertical_movement() {
-    use crate::modules::aec::engine::opening_display::{
+    use crate::app::aec::engine::opening_display::{
         collect_opening_display_children, host_base_z, opening_axis_grips,
     };
-    use crate::modules::aec::engine::opening_xdata::{openings_for_host_wall, place_wall_opening};
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::wall_package::resolve_wall_package;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::AEC_APPID;
+    use crate::app::aec::engine::opening_xdata::{openings_for_host_wall, place_wall_opening};
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::wall_package::resolve_wall_package;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::AEC_APPID;
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -1297,7 +1297,7 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
 
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
@@ -1323,7 +1323,7 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
     opening.sill_height = 0.85;
     opening.height = 1.25;
     opening.width = 1.00;
-    crate::modules::aec::engine::opening_xdata::write_opening_instance(&mut scene, &opening);
+    crate::app::aec::engine::opening_xdata::write_opening_instance(&mut scene, &opening);
     let wall_pkg = resolve_wall_package(&scene, wall_h);
     let _ = regenerate_wall_representation(&mut scene, wall_pkg, None);
 
@@ -1334,7 +1334,7 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
     let project_snap = project.clone();
     let storey_mut = &mut project.buildings[0].storeys[0];
     // Apply storey elevation update to scene
-    crate::modules::aec::project::storey_z::apply_storey_z_to_scene(
+    crate::app::aec::project::storey_z::apply_storey_z_to_scene(
         &mut scene,
         storey_mut,
         Some(&project_snap),
@@ -1342,7 +1342,7 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
     );
 
     // 1. Verify wall axis polyline elevation updated to 3.50m
-    if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(wall_h) {
+    if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(wall_h) {
         assert!(
             (pl.elevation - new_elevation).abs() < 1e-4,
             "Wall axis polyline elevation must update to {new_elevation}, got {}",
@@ -1353,8 +1353,8 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
     // 2. Verify wall 3D solids updated to start at 3.50m
     let children = collect_opening_display_children(&scene, win_h);
     let mut wall_min_z = f64::INFINITY;
-    for (handle, body) in &scene.solid_models {
-        if (*handle == wall_pkg || scene.document.get_entity(*handle).is_some())
+    for (handle, body) in &scene.models.solid_models {
+        if (*handle == wall_pkg || scene.session.document.get_entity(*handle).is_some())
             && !children.contains(handle)
         {
             let (min, _max) = crate::scene::model::solid_model::extent(body).expect("extent");
@@ -1367,7 +1367,7 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
     );
 
     // 3. Verify window POINT location updated to 3.50m
-    if let Some(EntityType::Point(pt)) = scene.document.get_entity(win_h) {
+    if let Some(EntityType::Point(pt)) = scene.session.document.get_entity(win_h) {
         assert!(
             (pt.location.z - new_elevation).abs() < 1e-4,
             "Window point location Z must update to {new_elevation}, got {}",
@@ -1382,7 +1382,7 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
     let mut win_solids = 0;
     let mut overall_min_z = f64::INFINITY;
     let mut overall_max_z = f64::NEG_INFINITY;
-    for (handle, body) in &scene.solid_models {
+    for (handle, body) in &scene.models.solid_models {
         if children.contains(handle) {
             let (min, max) = crate::scene::model::solid_model::extent(body).expect("extent");
             overall_min_z = overall_min_z.min(min[2]);
@@ -1414,16 +1414,16 @@ fn test_wall_and_opening_track_control_plane_vertical_movement() {
 
 #[test]
 fn test_manager_save_vs_save_and_apply_decoupling() {
-    use crate::modules::aec::engine::material::Material;
-    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
-    use crate::modules::aec::engine::opening_style::{OpeningStyle, DEFAULT_FRAME_THICKNESS};
-    use crate::modules::aec::engine::opening_xdata::place_wall_opening;
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::wall_package::resolve_wall_package;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::AEC_APPID;
+    use crate::app::aec::engine::material::Material;
+    use crate::app::aec::engine::opening_display::collect_opening_display_children;
+    use crate::app::aec::engine::opening_style::{OpeningStyle, DEFAULT_FRAME_THICKNESS};
+    use crate::app::aec::engine::opening_xdata::place_wall_opening;
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::wall_package::resolve_wall_package;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::AEC_APPID;
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -1445,11 +1445,11 @@ fn test_manager_save_vs_save_and_apply_decoupling() {
 
     let mat_id = "mat_brick_red".to_string();
     let initial_material = Material {
-        style: crate::modules::aec::engine::style_common::StyleCommon::new(
+        style: crate::app::aec::engine::style_common::StyleCommon::new(
             mat_id.clone(),
             "Ziegel",
             None,
-            crate::modules::aec::engine::style_common::CATEGORY_MATERIAL,
+            crate::app::aec::engine::style_common::CATEGORY_MATERIAL,
             Default::default(),
         ),
         hatch_pattern: "ANSI31".to_string(),
@@ -1462,7 +1462,7 @@ fn test_manager_save_vs_save_and_apply_decoupling() {
         hatch_angle: 0.0,
         hatch_angle_relative: true,
     };
-    let mut library = crate::modules::aec::engine::library::StyleLibrary::empty();
+    let mut library = crate::app::aec::engine::library::StyleLibrary::empty();
     library.upsert_material(initial_material.clone());
 
     let mut win_style = OpeningStyle::standard_window();
@@ -1487,7 +1487,7 @@ fn test_manager_save_vs_save_and_apply_decoupling() {
 
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
 
@@ -1505,12 +1505,12 @@ fn test_manager_save_vs_save_and_apply_decoupling() {
         None,
     )
     .expect("place window");
-    let mut opening = crate::modules::aec::engine::opening_xdata::openings_for_host_wall(&scene, wall_h)
+    let mut opening = crate::app::aec::engine::opening_xdata::openings_for_host_wall(&scene, wall_h)
         .into_iter()
         .find(|o| o.handle == win_h)
         .expect("window");
     opening.style_id = Some(win_style_id.clone());
-    crate::modules::aec::engine::opening_xdata::write_opening_instance(&mut scene, &opening);
+    crate::app::aec::engine::opening_xdata::write_opening_instance(&mut scene, &opening);
     let wall_pkg = resolve_wall_package(&scene, wall_h);
     let _ = regenerate_wall_representation(&mut scene, wall_pkg, Some(&library));
 
@@ -1520,20 +1520,20 @@ fn test_manager_save_vs_save_and_apply_decoupling() {
     storey.set_elevation(new_elevation);
     project.buildings[0].storeys[0] = storey.clone();
     // Wall axis elevation in scene MUST STILL BE initial_elevation (1.00)
-    if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(wall_h) {
+    if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(wall_h) {
         assert_eq!(pl.elevation, initial_elevation, "Wall elevation must not change before Apply");
     }
 
     // Now call apply to scene (Save and Apply):
     let project_snap = project.clone();
-    crate::modules::aec::project::storey_z::apply_storey_z_to_scene(
+    crate::app::aec::project::storey_z::apply_storey_z_to_scene(
         &mut scene,
         &mut storey,
         Some(&project_snap),
         Some(&library),
     );
     // Wall axis elevation in scene MUST NOW BE new_elevation (4.00)
-    if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(wall_h) {
+    if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(wall_h) {
         assert_eq!(pl.elevation, new_elevation, "Wall elevation must update after Apply");
     }
 
@@ -1561,7 +1561,7 @@ fn test_manager_save_vs_save_and_apply_decoupling() {
     let _ = regenerate_wall_representation(&mut scene, wall_pkg, Some(&library));
     // Verify hatch entity was updated in the scene
     let mut found_hatch = false;
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         if let EntityType::Hatch(h) = entity {
             if h.pattern.name == "AR-B816" {
                 found_hatch = true;
@@ -1585,16 +1585,16 @@ fn wall_with_window_ext(
     sill: f64,
     height: f64,
     elevation: f64,
-    layers: Vec<crate::modules::aec::engine::wall::WallLayer>,
+    layers: Vec<crate::app::aec::engine::wall::WallLayer>,
 ) -> (crate::scene::Scene, acadrust::Handle, acadrust::Handle) {
-    use crate::modules::aec::engine::opening_xdata::{
+    use crate::app::aec::engine::opening_xdata::{
         openings_for_host_wall, place_wall_opening, write_opening_instance,
     };
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::wall_package::resolve_wall_package;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::AEC_APPID;
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::wall_package::resolve_wall_package;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::AEC_APPID;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
     use acadrust::xdata::ExtendedDataRecord;
@@ -1612,7 +1612,7 @@ fn wall_with_window_ext(
     wall.top_origin = [0.0, 0.0, elevation + 3.0];
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
     regenerate_wall_representation(&mut scene, wall_h, None).expect("regen wall");
@@ -1641,11 +1641,11 @@ fn wall_with_window_ext(
 
 #[test]
 fn test_wall_solids_leave_hole_between_sill_and_lintel() {
-    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
+    use crate::app::aec::engine::opening_display::collect_opening_display_children;
     let (scene, _wall_h, win_h) = wall_with_window(0.90, 1.30);
     let children = collect_opening_display_children(&scene, win_h);
     let mut wall_solids = 0;
-    for (handle, body) in &scene.solid_models {
+    for (handle, body) in &scene.models.solid_models {
         if children.contains(handle) {
             continue;
         }
@@ -1663,7 +1663,7 @@ fn test_wall_solids_leave_hole_between_sill_and_lintel() {
 
 #[test]
 fn test_wall_edges_dump() {
-    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
+    use crate::app::aec::engine::opening_display::collect_opening_display_children;
     let (scene, _wall_h, win_h) = wall_with_window_ext(
         0.90,
         1.30,
@@ -1671,11 +1671,11 @@ fn test_wall_edges_dump() {
         vec![wl("Beton", 0.24, "Structural"), wl("Putz", 0.02, "Finish")],
     );
     let children = collect_opening_display_children(&scene, win_h);
-    for (handle, _) in &scene.solid_models {
+    for (handle, _) in &scene.models.solid_models {
         if children.contains(handle) {
             continue;
         }
-        if let Some(acadrust::EntityType::Solid3D(s)) = scene.document.get_entity(*handle) {
+        if let Some(acadrust::EntityType::Solid3D(s)) = scene.session.document.get_entity(*handle) {
             for w in &s.wires {
                 for p in w.points.windows(2) {
                     eprintln!("EDGE {:?}: ({:.3},{:.3},{:.3})-({:.3},{:.3},{:.3})", handle.value(), p[0].x, p[0].y, p[0].z, p[1].x, p[1].y, p[1].z);
@@ -1703,9 +1703,9 @@ fn test_multilayer_wall_has_no_vertical_edges_outside_reveal() {
 }
 
 fn vertical_edges_outside_reveal(
-    layers: Vec<crate::modules::aec::engine::wall::WallLayer>,
+    layers: Vec<crate::app::aec::engine::wall::WallLayer>,
 ) -> usize {
-    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
+    use crate::app::aec::engine::opening_display::collect_opening_display_children;
     let (sill, height) = (0.90, 1.30);
     let (x_lo, x_hi) = (3.0 - 0.60, 3.0 + 0.60);
     let (z_lo, z_hi) = (sill, sill + height);
@@ -1713,11 +1713,11 @@ fn vertical_edges_outside_reveal(
     let (scene, _wall_h, win_h) = wall_with_window_ext(sill, height, 0.0, layers);
     let children = collect_opening_display_children(&scene, win_h);
     let mut checked = 0;
-    for handle in scene.solid_models.keys() {
+    for handle in scene.models.solid_models.keys() {
         if children.contains(handle) {
             continue;
         }
-        let Some(acadrust::EntityType::Solid3D(s)) = scene.document.get_entity(*handle) else {
+        let Some(acadrust::EntityType::Solid3D(s)) = scene.session.document.get_entity(*handle) else {
             continue;
         };
         for w in &s.wires {
@@ -1743,9 +1743,9 @@ fn vertical_edges_outside_reveal(
 
 #[test]
 fn test_toggle_2d_3d_with_openings_is_fast() {
-    use crate::modules::aec::engine::display_apply::apply_display_config_to_scene_with_representation;
-    use crate::modules::aec::engine::display_component::RepresentationMode;
-    use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+    use crate::app::aec::engine::display_apply::apply_display_config_to_scene_with_representation;
+    use crate::app::aec::engine::display_component::RepresentationMode;
+    use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
     use std::time::Instant;
 
     let (mut scene, _wall_h, _win_h) = wall_with_window(0.90, 1.30);
@@ -1768,24 +1768,24 @@ fn test_toggle_2d_3d_with_openings_is_fast() {
 
 #[test]
 fn test_grid_style_window_leaves_hole_in_wall() {
-    use crate::modules::aec::engine::construction_grid::{ConstructionGrid, GridCell, GridTrack, TrackMeasure};
-    use crate::modules::aec::engine::opening_display::collect_opening_display_children;
-    use crate::modules::aec::engine::opening_style::SEED_WINDOW_STYLE_ID;
-    use crate::modules::aec::engine::opening_xdata::{
+    use crate::app::aec::engine::construction_grid::{ConstructionGrid, GridCell, GridTrack, TrackMeasure};
+    use crate::app::aec::engine::opening_display::collect_opening_display_children;
+    use crate::app::aec::engine::opening_style::SEED_WINDOW_STYLE_ID;
+    use crate::app::aec::engine::opening_xdata::{
         openings_for_host_wall, place_wall_opening, write_opening_instance,
     };
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::wall_package::resolve_wall_package;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::AEC_APPID;
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::wall_package::resolve_wall_package;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::AEC_APPID;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
     use acadrust::xdata::ExtendedDataRecord;
     use acadrust::EntityType;
     use glam::DVec3;
 
-    let mut lib = crate::modules::aec::engine::library::seed_default_library();
+    let mut lib = crate::app::aec::engine::library::seed_default_library();
     let style = lib
         .opening_styles
         .iter_mut()
@@ -1811,7 +1811,7 @@ fn test_grid_style_window_leaves_hole_in_wall() {
     wall.top_origin = [0.0, 0.0, 3.0];
     let mut ent = EntityType::LwPolyline(pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
-    rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+    rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
     ent.common_mut().extended_data.add_record(rec);
     let wall_h = scene.add_entity(ent);
     regenerate_wall_representation(&mut scene, wall_h, Some(&lib)).expect("regen");
@@ -1832,7 +1832,7 @@ fn test_grid_style_window_leaves_hole_in_wall() {
 
     let children = collect_opening_display_children(&scene, win_h);
     let mut wall_solids = 0;
-    for (handle, body) in &scene.solid_models {
+    for (handle, body) in &scene.models.solid_models {
         if children.contains(handle) {
             continue;
         }

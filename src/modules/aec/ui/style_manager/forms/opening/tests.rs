@@ -1,5 +1,5 @@
 use super::*;
-use crate::modules::aec::engine::display_component::OpeningComponentSlot;
+use crate::app::aec::engine::display_component::OpeningComponentSlot;
 
 fn rect(slot: OpeningComponentSlot, x0: f64, y0: f64, x1: f64, y1: f64) -> BakedPath {
     BakedPath {
@@ -122,7 +122,7 @@ fn section_wheel_zoom_keeps_the_cursor_world_point_fixed() {
 
 #[test]
 fn preview_role_colors_resolve_line_and_material_hatch_independently() {
-    use crate::modules::aec::engine::material::Material;
+    use crate::app::aec::engine::material::Material;
 
     let mut style = OpeningStyle::standard_window();
     style.looks.fixed_frame.line_color = Some(acadrust::types::Color::Rgb {

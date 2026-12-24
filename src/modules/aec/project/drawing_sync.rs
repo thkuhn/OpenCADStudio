@@ -3,9 +3,9 @@
 use acadrust::entities::EntityType;
 
 use crate::app::OpenCADStudio;
-use crate::modules::aec::engine::control_plane::ControlPlaneFacet;
-use crate::modules::aec::engine::project::StoreyRef;
-use crate::modules::aec::project::preview::control_plane_facet_from_entity;
+use crate::app::aec::engine::control_plane::ControlPlaneFacet;
+use crate::app::aec::engine::project::StoreyRef;
+use crate::app::aec::project::preview::control_plane_facet_from_entity;
 use crate::scene::Scene;
 
 fn normal_from_points(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]) -> [f64; 3] {
@@ -43,7 +43,7 @@ pub fn sync_storey_planes_from_drawing(scene: &Scene, storey: &mut StoreyRef) ->
         Vec<(Option<usize>, String, acadrust::Handle, Vec<[f64; 3]>)>,
     > = rustc_hash::FxHashMap::default();
 
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let Some((id, name, facet_idx)) = control_plane_facet_from_entity(entity) else {
             continue;
         };
@@ -188,8 +188,8 @@ impl OpenCADStudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::project::StoreyRef;
-    use crate::modules::aec::project::preview::regenerate_control_plane_previews;
+    use crate::app::aec::engine::project::StoreyRef;
+    use crate::app::aec::project::preview::regenerate_control_plane_previews;
     use acadrust::Handle;
 
     #[test]
@@ -199,7 +199,7 @@ mod tests {
         regenerate_control_plane_previews(&mut scene, &mut storey);
         let pid = storey.floor_plane_id;
         let h = Handle::new(storey.plane(pid).unwrap().preview_handle.unwrap());
-        if let Some(EntityType::Polyline3D(pl)) = scene.document.get_entity_mut(h) {
+        if let Some(EntityType::Polyline3D(pl)) = scene.session.document.get_entity_mut(h) {
             for v in &mut pl.vertices {
                 v.position.z = 2.5;
             }
@@ -217,7 +217,7 @@ mod tests {
 
         let h = Handle::new(storey.plane(ceiling_id).unwrap().preview_handle.unwrap());
         // Modify preview polyline to represent a 15-degree roof slope
-        if let Some(EntityType::Polyline3D(pl)) = scene.document.get_entity_mut(h) {
+        if let Some(EntityType::Polyline3D(pl)) = scene.session.document.get_entity_mut(h) {
             pl.vertices[0].position = acadrust::types::Vector3::new(0.0, 0.0, 6.0);
             pl.vertices[1].position = acadrust::types::Vector3::new(10.0, 0.0, 6.0);
             pl.vertices[2].position = acadrust::types::Vector3::new(10.0, 10.0, 8.68);
@@ -235,7 +235,7 @@ mod tests {
     fn multi_facet_plane_sync_from_drawing() {
         let mut scene = Scene::new();
         let mut storey = StoreyRef::new("Staffel", 0.0, "staffel.dwg");
-        let f1 = crate::modules::aec::engine::control_plane::ControlPlaneFacet::new(
+        let f1 = crate::app::aec::engine::control_plane::ControlPlaneFacet::new(
             "Facet1",
             vec![
                 [0.0, 0.0, 3.0],
@@ -244,7 +244,7 @@ mod tests {
                 [0.0, 5.0, 3.0],
             ],
         );
-        let f2 = crate::modules::aec::engine::control_plane::ControlPlaneFacet::new(
+        let f2 = crate::app::aec::engine::control_plane::ControlPlaneFacet::new(
             "Facet2",
             vec![
                 [5.0, 0.0, 2.0],
@@ -253,7 +253,7 @@ mod tests {
                 [5.0, 5.0, 2.0],
             ],
         );
-        let comp = crate::modules::aec::engine::control_plane::ControlPlane::from_facets("Shed", vec![f1, f2]);
+        let comp = crate::app::aec::engine::control_plane::ControlPlane::from_facets("Shed", vec![f1, f2]);
         let comp_id = comp.id;
         storey.control_planes.push(comp);
         regenerate_control_plane_previews(&mut scene, &mut storey);
@@ -261,7 +261,7 @@ mod tests {
         let p = storey.plane(comp_id).unwrap();
         let h2 = Handle::new(p.facets[1].preview_handle.unwrap());
         // Modify facet 2 in drawing
-        if let Some(EntityType::Polyline3D(pl)) = scene.document.get_entity_mut(h2) {
+        if let Some(EntityType::Polyline3D(pl)) = scene.session.document.get_entity_mut(h2) {
             for v in &mut pl.vertices {
                 v.position.z = 2.5;
             }
@@ -276,7 +276,7 @@ mod tests {
     fn erased_facet_in_drawing_removes_facet_from_control_plane() {
         let mut scene = Scene::new();
         let mut storey = StoreyRef::new("Staffel", 0.0, "staffel.dwg");
-        let f1 = crate::modules::aec::engine::control_plane::ControlPlaneFacet::new(
+        let f1 = crate::app::aec::engine::control_plane::ControlPlaneFacet::new(
             "Facet1",
             vec![
                 [0.0, 0.0, 3.0],
@@ -285,7 +285,7 @@ mod tests {
                 [0.0, 5.0, 3.0],
             ],
         );
-        let f2 = crate::modules::aec::engine::control_plane::ControlPlaneFacet::new(
+        let f2 = crate::app::aec::engine::control_plane::ControlPlaneFacet::new(
             "Facet2",
             vec![
                 [5.0, 0.0, 2.0],
@@ -294,7 +294,7 @@ mod tests {
                 [5.0, 5.0, 2.0],
             ],
         );
-        let comp = crate::modules::aec::engine::control_plane::ControlPlane::from_facets("Shed", vec![f1, f2]);
+        let comp = crate::app::aec::engine::control_plane::ControlPlane::from_facets("Shed", vec![f1, f2]);
         let comp_id = comp.id;
         storey.control_planes.push(comp);
         regenerate_control_plane_previews(&mut scene, &mut storey);
@@ -320,7 +320,7 @@ mod tests {
         let p1 = [0.0, 0.0, 6.0];
         let p2 = [10.0, 0.0, 6.0];
         let p3 = [0.0, 10.0, 8.5];
-        let mut sloped_plane = crate::modules::aec::engine::control_plane::ControlPlane::from_three_points(
+        let mut sloped_plane = crate::app::aec::engine::control_plane::ControlPlane::from_three_points(
             "SlopedCeiling",
             p1,
             p2,
@@ -383,8 +383,8 @@ mod tests {
 
     #[test]
     fn different_drawing_previews_with_fewer_items_does_not_empty_facets_or_flatten_slope() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-        use crate::modules::aec::project::preview::write_control_plane_tag_with_facet;
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::project::preview::write_control_plane_tag_with_facet;
         use acadrust::entities::Polyline3D;
         use acadrust::types::Vector3;
 
@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn multi_facet_plane_erasing_one_preview_updates_origin_and_sloped_normal() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
 
         let mut scene = Scene::new();
         let mut storey = StoreyRef::new("DG", 3.0, "dg.dwg");

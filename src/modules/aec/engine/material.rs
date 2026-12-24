@@ -1,6 +1,6 @@
 //! AEC Material definitions.
 
-use crate::modules::aec::engine::style_common::{StyleCommon, CATEGORY_MATERIAL};
+use crate::app::aec::engine::style_common::{StyleCommon, CATEGORY_MATERIAL};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Unique identifier for a material.

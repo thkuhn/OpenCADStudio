@@ -6,18 +6,18 @@
 use acadrust::{CadDocument, EntityType, Handle};
 use uuid::Uuid;
 
-use crate::modules::aec::engine::opening_shape::OpeningShape;
-use crate::modules::aec::engine::construction_grid::ConstructionGrid;
-use crate::modules::aec::engine::opening_style::LeafOperation;
-use crate::modules::aec::engine::opening_xdata::opening_from_entity;
-use crate::modules::aec::engine::join::JunctionOverride;
-use crate::modules::aec::engine::openings::{OpeningKind, OpeningReferenceSide};
-use crate::modules::aec::engine::owner_index::children_of;
-use crate::modules::aec::engine::plan_view::PlanPhase;
-use crate::modules::aec::engine::slab::SlabJustification;
-use crate::modules::aec::engine::slab_xdata::slab_from_entity;
-use crate::modules::aec::engine::wall::WallJustification;
-use crate::modules::aec::engine::xdata::{
+use crate::app::aec::engine::opening_shape::OpeningShape;
+use crate::app::aec::engine::construction_grid::ConstructionGrid;
+use crate::app::aec::engine::opening_style::LeafOperation;
+use crate::app::aec::engine::opening_xdata::opening_from_entity;
+use crate::app::aec::engine::join::JunctionOverride;
+use crate::app::aec::engine::openings::{OpeningKind, OpeningReferenceSide};
+use crate::app::aec::engine::owner_index::children_of;
+use crate::app::aec::engine::plan_view::PlanPhase;
+use crate::app::aec::engine::slab::SlabJustification;
+use crate::app::aec::engine::slab_xdata::slab_from_entity;
+use crate::app::aec::engine::wall::WallJustification;
+use crate::app::aec::engine::xdata::{
     read_junction_override_from_entity, wall_from_entity, THROUGH_SPAN_OVERRIDE_END,
 };
 
@@ -43,7 +43,7 @@ pub struct CollectedOpening {
     pub spring_height: f64,
     pub shape: OpeningShape,
     pub hinge: LeafOperation,
-    pub swing_side: crate::modules::aec::engine::openings::SwingSide,
+    pub swing_side: crate::app::aec::engine::openings::SwingSide,
     pub reference_side: OpeningReferenceSide,
     pub cross_axis_offset: f64,
     pub depth: Option<f64>,
@@ -571,7 +571,7 @@ impl SceneGeometryCollector {
                             .layers
                             .iter()
                             .map(|l| {
-                                let is_structural = matches!(l.function, crate::modules::aec::engine::wall_style::LayerFunction::Structural);
+                                let is_structural = matches!(l.function, crate::app::aec::engine::wall_style::LayerFunction::Structural);
                                 CollectedSlabLayer {
                                     material: l.material.clone(),
                                     thickness: l.thickness,
@@ -659,12 +659,12 @@ mod tests {
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
     use acadrust::xdata::ExtendedDataRecord;
-    use crate::modules::aec::engine::control_plane::ControlPlaneFacet;
-    use crate::modules::aec::engine::slab::{Slab, SlabLayer};
-    use crate::modules::aec::engine::slab_xdata::slab_record_for_slab;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::wall_style::LayerFunction;
-    use crate::modules::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
+    use crate::app::aec::engine::control_plane::ControlPlaneFacet;
+    use crate::app::aec::engine::slab::{Slab, SlabLayer};
+    use crate::app::aec::engine::slab_xdata::slab_record_for_slab;
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::wall_style::LayerFunction;
+    use crate::app::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
     use crate::scene::Scene;
 
     #[test]
@@ -743,7 +743,7 @@ mod tests {
         slab_entity.common_mut().extended_data.add_record(slab_record);
         scene.add_entity(slab_entity);
 
-        let collector = SceneGeometryCollector::collect_from_document(&scene.document, model_id);
+        let collector = SceneGeometryCollector::collect_from_document(&scene.session.document, model_id);
         assert_eq!(collector.walls.len(), 3);
         assert_eq!(collector.slabs.len(), 1);
         assert!((collector.slabs[0].layers[0].vertical_offset - 0.005).abs() < 1e-9);
@@ -786,14 +786,14 @@ mod tests {
         entity.common_mut().extended_data.add_record(record);
         let handle = scene.add_entity(entity);
         scene
-            .document
+            .session.document
             .get_entity_mut(handle)
             .unwrap()
             .common_mut()
             .owner_handle = owner;
 
-        use crate::modules::aec::engine::join::{JoinOverrideStyle, JunctionOverride};
-        use crate::modules::aec::engine::xdata::write_junction_override;
+        use crate::app::aec::engine::join::{JoinOverrideStyle, JunctionOverride};
+        use crate::app::aec::engine::xdata::write_junction_override;
         let start_override = JunctionOverride {
             default_style: Some(JoinOverrideStyle::FarFace),
             ..Default::default()
@@ -823,7 +823,7 @@ mod tests {
             0.0,
         );
         let mut collector = SceneGeometryCollector::new();
-        collector.collect_scope(&scene.document, model_id, Some(owner), Some(xref));
+        collector.collect_scope(&scene.session.document, model_id, Some(owner), Some(xref));
 
         assert_eq!(collector.walls.len(), 1);
         assert_eq!(
@@ -844,11 +844,11 @@ mod tests {
         let mut scene = Scene::new();
         let model_id = ModelId::new();
         let mut block = acadrust::BlockRecord::new("OG");
-        let owner = scene.document.allocate_handle();
+        let owner = scene.session.document.allocate_handle();
         block.handle = owner;
         block.flags.is_xref = true;
         block.xref_path = "OG.dwg".to_string();
-        let _ = scene.document.block_records.add(block);
+        let _ = scene.session.document.block_records.add(block);
 
         let mut polygon = LwPolyline::new();
         polygon.add_vertex(LwVertex::new(Vector2::new(1.0, 2.0)));
@@ -870,7 +870,7 @@ mod tests {
         entity.common_mut().extended_data.add_record(record);
         let handle = scene.add_entity(entity);
         scene
-            .document
+            .session.document
             .get_entity_mut(handle)
             .unwrap()
             .common_mut()
@@ -882,7 +882,7 @@ mod tests {
         );
         scene.add_entity(EntityType::Insert(insert));
 
-        let collector = SceneGeometryCollector::collect_from_document(&scene.document, model_id);
+        let collector = SceneGeometryCollector::collect_from_document(&scene.session.document, model_id);
         assert_eq!(collector.slabs.len(), 1);
         let collected = &collector.slabs[0];
         assert!((collected.base_z - 2.50).abs() < 1e-9, "OKFF underside is reference minus thickness");
@@ -916,7 +916,7 @@ mod tests {
 
     #[test]
     fn collected_slab_layers_use_the_live_top_not_the_reference_as_underside() {
-        use crate::modules::aec::engine::slab::SlabJustification;
+        use crate::app::aec::engine::slab::SlabJustification;
 
         let layers = vec![
             SlabLayer::new("Finish", 0.02, LayerFunction::Finish),
@@ -940,7 +940,7 @@ mod tests {
             slab.top_origin = [1.0, 1.0, reference];
             scene.add_entity(closed_slab_entity(&slab));
 
-            let collected = SceneGeometryCollector::collect_from_document(&scene.document, ModelId::new());
+            let collected = SceneGeometryCollector::collect_from_document(&scene.session.document, ModelId::new());
             let got = collected.slabs[0].layer_z_ranges();
             let expected = slab.layer_z_ranges(reference + slab.top_offset);
             assert_eq!(got.len(), expected.len(), "{justification:?}");

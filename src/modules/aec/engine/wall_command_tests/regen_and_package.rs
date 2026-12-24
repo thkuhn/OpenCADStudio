@@ -18,11 +18,11 @@ fn demolition_regen_sets_dashed_envelope_linetype() {
         None,
     )
     .expect("regen");
-    let wall = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     let dashed = wall
         .derived_handles
         .iter()
-        .filter_map(|h| scene.document.get_entity(*h))
+        .filter_map(|h| scene.session.document.get_entity(*h))
         .filter(|e| matches!(e, EntityType::LwPolyline(_)))
         .filter(|e| e.common().linetype.eq_ignore_ascii_case("DASHED"))
         .count();
@@ -141,7 +141,7 @@ fn changing_wall_properties_style_updates_style_id_and_layer_snapshot() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed after style change");
 
-    let updated = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let updated = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still parse as WALL");
     assert_eq!(updated.style_id, "style2");
     assert_eq!(updated.layers.len(), 2);
@@ -158,7 +158,7 @@ fn changing_wall_properties_style_preserves_planes_and_other_properties() {
     let top_id = uuid::Uuid::new_v4();
 
     // Set initial custom properties on the wall
-    let entity = scene.document.get_entity_mut(wall_handle).unwrap();
+    let entity = scene.session.document.get_entity_mut(wall_handle).unwrap();
     let mut wall = wall_from_entity(entity).expect("WALL");
     wall.base_plane_id = Some(base_id);
     wall.top_plane_id = Some(top_id);
@@ -182,7 +182,7 @@ fn changing_wall_properties_style_preserves_planes_and_other_properties() {
 
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, wall_handle, record);
+    write_aec_record(&mut scene.session.document, wall_handle, record);
 
     // Now change the wall style via write_wall_style
     let new_layers = vec![
@@ -201,7 +201,7 @@ fn changing_wall_properties_style_preserves_planes_and_other_properties() {
 
     assert!(write_wall_style(&mut scene, wall_handle, "TimberWallStyle", new_layers));
 
-    let updated = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let updated = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still parse as WALL");
     assert_eq!(updated.style_id, "TimberWallStyle");
     assert_eq!(updated.layers.len(), 1);
@@ -233,7 +233,7 @@ fn resolve_wall_package_returns_axis_for_a_derived_entity() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
     assert!(!derived.is_empty());
@@ -249,12 +249,12 @@ fn resolve_wall_package_uses_derived_handles_without_child_xdata() {
     let wall_handle = add_multi_layer_wall(&mut scene);
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed");
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("WALL")
         .derived_handles;
     assert!(!derived.is_empty());
     let child = derived[0];
-    if let Some(entity) = scene.document.get_entity_mut(child) {
+    if let Some(entity) = scene.session.document.get_entity_mut(child) {
         entity.common_mut().extended_data = acadrust::xdata::ExtendedData::default();
     }
     assert_eq!(resolve_wall_package(&scene, child), wall_handle);
@@ -269,10 +269,10 @@ fn resolve_wall_package_reads_wall_rep_when_not_first_aec_record() {
     let wall_handle = add_multi_layer_wall(&mut scene);
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed");
-    let child = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let child = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("WALL")
         .derived_handles[0];
-    if let Some(entity) = scene.document.get_entity_mut(child) {
+    if let Some(entity) = scene.session.document.get_entity_mut(child) {
         let mut dummy = ExtendedDataRecord::new(AEC_APPID);
         dummy.add_value(XDataValue::String("OTHER".into()));
         let mut records = vec![dummy];
@@ -291,10 +291,10 @@ fn resolve_wall_package_accepts_integer_axis_handle() {
     let wall_handle = add_multi_layer_wall(&mut scene);
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed");
-    let child = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let child = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("WALL")
         .derived_handles[0];
-    if let Some(entity) = scene.document.get_entity_mut(child) {
+    if let Some(entity) = scene.session.document.get_entity_mut(child) {
         entity.common_mut().extended_data.clear();
         let mut record = ExtendedDataRecord::new(AEC_APPID);
         record.add_value(XDataValue::String("WALL_REP".into()));
@@ -311,18 +311,18 @@ fn resolve_wall_package_matches_untagged_layer_polyline_by_geometry() {
     let wall_handle = add_multi_layer_wall(&mut scene);
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed");
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("WALL")
         .derived_handles;
     let child = derived
         .iter()
         .copied()
-        .find(|&h| matches!(scene.document.get_entity(h), Some(EntityType::LwPolyline(pl)) if pl.vertices.len() >= 3))
+        .find(|&h| matches!(scene.session.document.get_entity(h), Some(EntityType::LwPolyline(pl)) if pl.vertices.len() >= 3))
         .expect("layer contour");
-    if let Some(entity) = scene.document.get_entity_mut(child) {
+    if let Some(entity) = scene.session.document.get_entity_mut(child) {
         entity.common_mut().extended_data = acadrust::xdata::ExtendedData::default();
     }
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         panic!("wall");
     };
     let mut wall = wall_from_entity(entity).expect("WALL");
@@ -340,7 +340,7 @@ fn resolve_wall_package_matches_untagged_layer_polyline_by_geometry() {
     ) {
         record.add_value(v);
     }
-    write_aec_record(&mut scene.document, wall_handle, record);
+    write_aec_record(&mut scene.session.document, wall_handle, record);
     assert_eq!(resolve_wall_package(&scene, child), wall_handle);
 }
 
@@ -350,18 +350,18 @@ fn resolve_wall_package_matches_untagged_solid_by_geometry() {
     let wall_handle = add_multi_layer_wall(&mut scene);
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed");
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("WALL")
         .derived_handles;
     let child = derived
         .iter()
         .copied()
-        .find(|&h| matches!(scene.document.get_entity(h), Some(EntityType::Solid3D(_))))
+        .find(|&h| matches!(scene.session.document.get_entity(h), Some(EntityType::Solid3D(_))))
         .expect("layer solid");
-    if let Some(entity) = scene.document.get_entity_mut(child) {
+    if let Some(entity) = scene.session.document.get_entity_mut(child) {
         entity.common_mut().extended_data = acadrust::xdata::ExtendedData::default();
     }
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         panic!("wall");
     };
     let mut wall = wall_from_entity(entity).expect("WALL");
@@ -379,7 +379,7 @@ fn resolve_wall_package_matches_untagged_solid_by_geometry() {
     ) {
         record.add_value(v);
     }
-    write_aec_record(&mut scene.document, wall_handle, record);
+    write_aec_record(&mut scene.session.document, wall_handle, record);
     assert_eq!(resolve_wall_package(&scene, child), wall_handle);
     let expanded = expand_handles_for_wall_packages(&scene, &[child]);
     assert!(expanded.contains(&wall_handle));
@@ -392,14 +392,14 @@ fn regen_tags_display_children_with_wall_rep_roles() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
     let mut saw_contour = false;
     let mut saw_hatch = false;
     let mut saw_solid = false;
     for handle in derived {
-        let entity = scene.document.get_entity(handle).unwrap();
+        let entity = scene.session.document.get_entity(handle).unwrap();
         let record = read_aec_record(entity).expect("display child must carry WALL_REP");
         match record.values.as_slice() {
             [XDataValue::String(kind), XDataValue::Handle(axis), XDataValue::String(role)] => {
@@ -425,14 +425,14 @@ fn wall_hatch_scale_survives_document_clone_roundtrip() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
     let hatch_handles: Vec<_> = derived
         .into_iter()
         .filter(|&handle| {
             matches!(
-                scene.document.get_entity(handle),
+                scene.session.document.get_entity(handle),
                 Some(EntityType::Hatch(_))
             )
         })
@@ -442,17 +442,17 @@ fn wall_hatch_scale_survives_document_clone_roundtrip() {
     let before: Vec<(f32, f32)> = hatch_handles
         .iter()
         .map(|handle| {
-            let model = scene.hatches.get(handle).expect("hatch model");
+            let model = scene.models.hatches.get(handle).expect("hatch model");
             (model.scale, effective_hatch_spacing(model))
         })
         .collect();
 
     let mut reloaded = Scene::new();
-    reloaded.document = scene.document.clone();
+    reloaded.session.document = scene.session.document.clone();
     reloaded.populate_hatches_from_document();
 
     for (handle, (scale, spacing)) in hatch_handles.iter().zip(before) {
-        let model = reloaded.hatches.get(handle).expect("reloaded hatch model");
+        let model = reloaded.models.hatches.get(handle).expect("reloaded hatch model");
         assert!(
             (model.scale - scale).abs() < 1e-5,
             "HatchModel.scale changed on reload: {} -> {}",
@@ -523,9 +523,9 @@ fn regenerating_many_walls_completes_quickly() {
 
 #[test]
 fn toggling_2d_3d_with_many_walls_completes_quickly() {
-    use crate::modules::aec::engine::display_apply::apply_display_config_to_scene_with_representation;
-    use crate::modules::aec::engine::display_component::RepresentationMode;
-    use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+    use crate::app::aec::engine::display_apply::apply_display_config_to_scene_with_representation;
+    use crate::app::aec::engine::display_component::RepresentationMode;
+    use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
     use std::time::Instant;
 
     let mut scene = Scene::new();
@@ -552,7 +552,7 @@ fn toggling_2d_3d_with_many_walls_completes_quickly() {
     );
     let solids = |scene: &Scene| -> Vec<(Handle, bool)> {
         let mut v: Vec<(Handle, bool)> = scene
-            .document
+            .session.document
             .entities()
             .filter(|e| matches!(e, EntityType::Solid3D(_)))
             .map(|e| (e.common().handle, e.common().invisible))
@@ -633,13 +633,13 @@ fn regenerate_wall_representation_tessellates_hatch_boundary_for_curved_wall() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a curved single-layer wall");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
 
     let mut found_dense_hatch = false;
     for h in derived {
-        if let EntityType::Hatch(hatch) = scene.document.get_entity(h).unwrap() {
+        if let EntityType::Hatch(hatch) = scene.session.document.get_entity(h).unwrap() {
             // A curved single-layer footprint has 4 raw vertices (2 per
             // side); the tessellated boundary must be denser.
             if hatch.paths.iter().any(|p| {
@@ -676,14 +676,14 @@ fn regen_uses_layer_hatch_override_for_hatch_pattern() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
 
     let mut saw_override_pattern = false;
     let mut saw_default_pattern = false;
     for h in derived {
-        if let EntityType::Hatch(hatch) = scene.document.get_entity(h).unwrap() {
+        if let EntityType::Hatch(hatch) = scene.session.document.get_entity(h).unwrap() {
             if hatch.pattern.name == "NET" {
                 saw_override_pattern = true;
             } else if hatch.pattern.name == "ANSI31" {
@@ -787,16 +787,16 @@ fn layer_filter_for_contour_and_solid_can_differ_within_one_profile() {
     assert_eq!(rules.layer_filter_for(WallComponentSlot::Contour2D), &LayerSelection::Explicit(vec![layer_ref]));
     assert_eq!(rules.layer_filter_for(WallComponentSlot::Solid3D), &LayerSelection::All);
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
     let contour_count = derived
         .iter()
-        .filter(|handle| matches!(scene.document.get_entity(**handle), Some(EntityType::LwPolyline(_))))
+        .filter(|handle| matches!(scene.session.document.get_entity(**handle), Some(EntityType::LwPolyline(_))))
         .count();
     let solid_count = derived
         .iter()
-        .filter(|handle| matches!(scene.document.get_entity(**handle), Some(EntityType::Solid3D(_))))
+        .filter(|handle| matches!(scene.session.document.get_entity(**handle), Some(EntityType::Solid3D(_))))
         .count();
     assert_eq!(contour_count, 1, "Contour2D must include only the explicit layer");
     assert_eq!(solid_count, 2, "Solid3D must keep both layers when its filter defaults to All");
@@ -829,19 +829,19 @@ fn hatch_override_chain_wall_takes_precedence_over_material() {
     entity.common_mut().extended_data.add_record(record);
     let wall_handle = scene.add_entity(entity);
 
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should parse WALL");
     assert_eq!(wall.hatch_override, Some(wall_hatch_override));
 
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a single-layer wall");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
     let mut hatch_count = 0;
     for handle in derived {
-        if let Some(EntityType::Hatch(hatch)) = scene.document.get_entity(handle) {
+        if let Some(EntityType::Hatch(hatch)) = scene.session.document.get_entity(handle) {
             hatch_count += 1;
             assert!(
                 (hatch.pattern_angle - std::f64::consts::FRAC_PI_4).abs() < 1.0e-5,
@@ -889,7 +889,7 @@ fn expand_handles_for_wall_packages_includes_owner_and_children() {
     let wall_handle = add_multi_layer_wall(&mut scene);
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
     assert!(!derived.is_empty());
@@ -914,7 +914,7 @@ fn expand_with_wall_derived_handles_resolves_child_to_full_package() {
     let wall_handle = add_multi_layer_wall(&mut scene);
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
     assert!(!derived.is_empty());
@@ -933,11 +933,11 @@ fn write_wall_height_from_derived_child_updates_owner() {
     let wall_handle = add_multi_layer_wall(&mut scene);
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles[0];
     assert!(write_wall_height(&mut scene, derived, 4.2));
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("owner should still parse as WALL");
     assert!((wall.height - 4.2).abs() < 1e-9);
 }

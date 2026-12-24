@@ -1,4 +1,5 @@
 use super::*;
+use crate::command::{DynamicInput, EntityPickOptions, ModifierKeys};
 
 #[test]
 fn apply_phase_filter_with_no_filter_shows_everything_unstyled() {
@@ -206,29 +207,29 @@ fn wall_record_round_trips_named_control_planes() {
 fn write_aec_record_drops_stale_dwg_eed_so_planes_can_save() {
     let mut scene = Scene::new();
     let wall_handle = add_multi_layer_wall(&mut scene);
-    ensure_app_id(&mut scene.document);
+    ensure_app_id(&mut scene.session.document);
     let ah = scene
-        .document
+        .session.document
         .app_ids
         .get(AEC_APPID)
         .expect("AEC app")
         .handle
         .value();
     {
-        let entity = scene.document.get_entity_mut(wall_handle).unwrap();
+        let entity = scene.session.document.get_entity_mut(wall_handle).unwrap();
         entity
             .common_mut()
             .extended_data
             .raw_dwg_eed
             .push((ah, vec![0xDE, 0xAD]));
     }
-    let mut wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap()).unwrap();
+    let mut wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap()).unwrap();
     wall.base_plane_id = Some(Uuid::new_v4());
     wall.base_plane_name = Some("EG_ELEVATION".to_string());
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    assert!(write_aec_record(&mut scene.document, wall_handle, record));
-    let entity = scene.document.get_entity(wall_handle).unwrap();
+    assert!(write_aec_record(&mut scene.session.document, wall_handle, record));
+    let entity = scene.session.document.get_entity(wall_handle).unwrap();
     assert!(
         entity
             .common()
@@ -334,14 +335,14 @@ fn write_wall_height_preserves_phase() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let entity = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("two points should commit a wall segment"),
     };
     let handle = scene.add_entity(entity);
 
     // Manually flip the phase to `Existing`, mimicking a prior
     // Properties-panel edit, then confirm a later height edit preserves it.
-    let mut wall = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let mut wall = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     wall.phase = PlanPhase::Existing;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record(
@@ -354,11 +355,11 @@ fn write_wall_height_preserves_phase() {
         wall.phase,
         wall.hatch_override.as_ref(),
     );
-    write_aec_record(&mut scene.document, handle, record);
+    write_aec_record(&mut scene.session.document, handle, record);
 
     assert!(write_wall_height(&mut scene, handle, 3.2));
 
-    let updated = wall_from_entity(scene.document.get_entity(handle).unwrap())
+    let updated = wall_from_entity(scene.session.document.get_entity(handle).unwrap())
         .expect("entity should still read back as a wall after the edit");
     assert_eq!(updated.phase, PlanPhase::Existing);
     assert!((updated.height - 3.2).abs() < 1e-9);
@@ -406,13 +407,13 @@ fn aec_room_detects_a_closed_loop_from_walls() {
     aec_room(&mut scene, &mut command_line);
 
     let room_record = scene
-        .document
+        .session.document
         .entities()
         .filter_map(read_aec_record)
         .find(|r| matches!(r.values.first(), Some(XDataValue::String(k)) if k == "ROOM"))
         .expect("aec_room should have written a ROOM xdata record");
     let area = match room_record.values.get(2) {
-        Some(XDataValue::Real(a)) => *a,
+        Some(XDataValue::Real(a)) => a,
         _ => panic!("ROOM record should carry an area value"),
     };
     assert!((area - 12.0).abs() < 1e-6);
@@ -421,9 +422,9 @@ fn aec_room_detects_a_closed_loop_from_walls() {
 #[test]
 fn wall_command_with_library_uses_ask_style_and_finalizes() {
     use crate::command::LiveFieldValue;
-    use crate::modules::aec::engine::material::Material;
-    use crate::modules::aec::engine::style::Style;
-    use crate::modules::aec::engine::wall_style::{Layer, LayerFunction, WallStyle};
+    use crate::app::aec::engine::material::Material;
+    use crate::app::aec::engine::style::Style;
+    use crate::app::aec::engine::wall_style::{Layer, LayerFunction, WallStyle};
 
     let material = Material::new(
         "brick_id".to_string(),
@@ -468,7 +469,7 @@ fn wall_command_with_library_uses_ask_style_and_finalizes() {
     );
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => {
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => {
             let pl = match &entity {
                 EntityType::LwPolyline(pl) => pl,
                 _ => panic!("expected a wall polyline"),
@@ -523,14 +524,14 @@ fn wall_command_live_properties_reports_style_and_height_while_drawing() {
 #[test]
 fn bound_wall_commit_keeps_live_height_and_rebake_height() {
     use crate::command::LiveFieldValue;
-    use crate::modules::aec::engine::project::StoreyRef;
+    use crate::app::aec::engine::project::StoreyRef;
 
     let storey = StoreyRef::new_with_height("EG", 0.0, 3.0, "eg.dwg");
     let mut cmd = WallCommand::new_with_library(None).with_storey_planes(&storey);
     assert!((cmd.wall.height - 3.0).abs() < 1e-9);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let unbound = match cmd.on_point(DVec3::new(4.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("expected commit"),
     };
     let baked = wall_from_entity(&unbound).expect("wall");
@@ -547,7 +548,7 @@ fn bound_wall_commit_keeps_live_height_and_rebake_height() {
     cmd.wall.rebake_planes(&storey, 0.0, 0.0);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let offset_entity = match cmd.on_point(DVec3::new(4.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("expected commit"),
     };
     let offset_wall = wall_from_entity(&offset_entity).expect("wall");
@@ -563,7 +564,7 @@ fn bound_wall_commit_keeps_live_height_and_rebake_height() {
     cmd.apply_live_property("wall_height", LiveFieldValue::Number(2.5));
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let live_entity = match cmd.on_point(DVec3::new(4.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("expected commit"),
     };
     let live_wall = wall_from_entity(&live_entity).expect("wall");
@@ -577,9 +578,9 @@ fn bound_wall_commit_keeps_live_height_and_rebake_height() {
 #[test]
 fn wall_command_apply_live_property_updates_style_and_resolved_layers() {
     use crate::command::LiveFieldValue;
-    use crate::modules::aec::engine::material::Material;
-    use crate::modules::aec::engine::style::Style;
-    use crate::modules::aec::engine::wall_style::{Layer, LayerFunction, WallStyle};
+    use crate::app::aec::engine::material::Material;
+    use crate::app::aec::engine::style::Style;
+    use crate::app::aec::engine::wall_style::{Layer, LayerFunction, WallStyle};
 
     let material = Material::new(
         "brick_id".to_string(),
@@ -639,9 +640,9 @@ fn wall_command_apply_live_property_updates_style_and_resolved_layers() {
 
 #[test]
 fn wall_command_refuses_to_finish_without_a_style_when_styles_are_available() {
-    use crate::modules::aec::engine::material::Material;
-    use crate::modules::aec::engine::style::Style;
-    use crate::modules::aec::engine::wall_style::{Layer, LayerFunction, WallStyle};
+    use crate::app::aec::engine::material::Material;
+    use crate::app::aec::engine::style::Style;
+    use crate::app::aec::engine::wall_style::{Layer, LayerFunction, WallStyle};
 
     let material = Material::new(
         "brick_id".to_string(),
@@ -681,7 +682,7 @@ fn wall_command_refuses_to_finish_without_a_style_when_styles_are_available() {
     let mut cmd = WallCommand::new_with_library(Some(lib));
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(_) => {}
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(_)) => {}
         _ => panic!("segment should commit even without a style"),
     }
     assert!(matches!(cmd.on_enter(), CmdResult::Cancel));
@@ -692,7 +693,7 @@ fn wall_command_with_no_library_falls_back_to_v1_record() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => {
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => {
             let pl = match &entity {
                 EntityType::LwPolyline(pl) => pl,
                 _ => panic!("expected a wall polyline"),
@@ -850,7 +851,7 @@ fn wall_justification_conversion() {
 
     cmd.on_point(DVec3::new(0.0, 0.1, 0.0));
     let entity = match cmd.on_point(DVec3::new(10.0, 0.1, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("Should commit entity"),
     };
     let EntityType::LwPolyline(pl) = entity else {

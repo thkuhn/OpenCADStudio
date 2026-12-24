@@ -4,14 +4,33 @@
 //! The GUI toolkit writes text only. Drawing programs paste SVG markup that
 //! arrives as text as text, or not at all; they look for it under the SVG
 //! MIME type: a registered clipboard format on Windows, a selection target
-//! on X11 (which XWayland hands on to Wayland programs). On Windows the
-//! outlines also go on as an enhanced metafile, the vector format most
+//! on X11, and on Wayland the data-control clipboard of the compositor.
+//! A Wayland session gets the Wayland write: the toolkit reads that clipboard
+//! back at paste time, while a copy left on the X11 selection reaches it only
+//! when the compositor passes it across, so a paste could find the clipboard
+//! of another program instead of this copy. On Windows the
+//! outlines and text also go on as an enhanced metafile, the vector format most
 //! Windows drawing programs paste (CorelDRAW reads no SVG from there).
 
 /// One object's outline for the clipboard: its pen-down runs in drawing
-/// units, and its colour as drawn on paper.
+/// units, its colour as drawn on paper, and the text it draws.
 pub struct Stroke {
     pub runs: Vec<Vec<[f64; 2]>>,
+    pub rgb: [u8; 3],
+    pub labels: Vec<Label>,
+}
+
+/// A line of text for the clipboard, in drawing units: its baseline start,
+/// cap height, advance width and rotation (radians, counter-clockwise).
+pub struct Label {
+    pub text: String,
+    pub origin: [f64; 2],
+    pub height: f64,
+    pub width: f64,
+    pub rotation: f64,
+    /// Font family for other programs; empty for their default.
+    pub font: String,
+    pub bold: bool,
     pub rgb: [u8; 3],
 }
 
@@ -19,12 +38,27 @@ pub struct Stroke {
 pub fn strokes_extent(strokes: &[Stroke]) -> Option<([f64; 2], [f64; 2])> {
     let mut min = [f64::INFINITY; 2];
     let mut max = [f64::NEG_INFINITY; 2];
-    for [x, y] in strokes.iter().flat_map(|s| s.runs.iter().flatten()) {
-        min = [min[0].min(*x), min[1].min(*y)];
-        max = [max[0].max(*x), max[1].max(*y)];
+    let mut grow = |[x, y]: [f64; 2]| {
+        min = [min[0].min(x), min[1].min(y)];
+        max = [max[0].max(x), max[1].max(y)];
+    };
+    for stroke in strokes {
+        stroke.runs.iter().flatten().copied().for_each(&mut grow);
+        for label in &stroke.labels {
+            let [x, y] = label.origin;
+            let (sin, cos) = label.rotation.sin_cos();
+            let (w, h) = (label.width, label.height);
+            for [u, v] in [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]] {
+                grow([x + u * cos - v * sin, y + u * sin + v * cos]);
+            }
+        }
     }
     min[0].is_finite().then_some((min, max))
 }
+
+/// Em size per cap height of the usual sans-serif faces other programs
+/// substitute: a label's cap height over this is its font size.
+pub const CAP_RATIO: f64 = 0.72;
 
 /// The clipboard format, or selection target, SVG is read from.
 pub const SVG_FORMAT: &str = "image/svg+xml";
@@ -76,13 +110,55 @@ pub fn write(svg: &str, strokes: &[Stroke]) -> bool {
     #[cfg(all(not(any(test, feature = "test-isolation")), target_os = "linux"))]
     {
         let _ = strokes;
-        x11::write(formats)
+        match route(std::env::var_os("WAYLAND_DISPLAY").as_deref()) {
+            Route::Wayland => wayland::write(&formats) || x11::write(formats),
+            Route::X11 => x11::write(formats),
+        }
     }
     #[cfg(all(not(any(test, feature = "test-isolation")), not(any(target_os = "windows", target_os = "linux"))))]
     {
         let _ = (formats, strokes);
         false
     }
+}
+
+/// Which clipboard a Linux copy is written to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Route {
+    /// The compositor's own clipboard, the one a Wayland window reads back.
+    Wayland,
+    /// The X server's CLIPBOARD selection.
+    X11,
+}
+
+/// A session with a Wayland display writes the Wayland clipboard; any other
+/// the X11 selection.
+pub fn route(wayland_display: Option<&std::ffi::OsStr>) -> Route {
+    if wayland_display.is_some_and(|name| !name.is_empty()) {
+        Route::Wayland
+    } else {
+        Route::X11
+    }
+}
+
+/// The Wayland offers of a copy's `formats`: their text once as plain text
+/// (under every text MIME type Wayland programs ask for) and each other
+/// format under its own MIME type. X11 target names are not MIME types.
+pub fn wayland_offers(
+    formats: &[(&'static str, Vec<u8>)],
+) -> Vec<(Option<&'static str>, Vec<u8>)> {
+    let is_text = |name: &str| name == "UTF8_STRING" || name.starts_with("text/plain");
+    let mut offers = Vec::new();
+    if let Some((_, text)) = formats.iter().find(|(name, _)| is_text(name)) {
+        offers.push((None, text.clone()));
+    }
+    offers.extend(
+        formats
+            .iter()
+            .filter(|(name, _)| !is_text(name))
+            .map(|(name, bytes)| (Some(*name), bytes.clone())),
+    );
+    offers
 }
 
 /// Tests leave the system clipboard alone: each write is kept here, per
@@ -111,8 +187,10 @@ pub mod test_record {
 mod windows {
     use windows_sys::Win32::Foundation::{GlobalFree, HGLOBAL, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
-        CloseEnhMetaFile, CreateEnhMetaFileW, CreatePen, DeleteEnhMetaFile, DeleteObject,
-        Polyline, SelectObject, SetMapMode, HENHMETAFILE, MM_HIMETRIC, PS_SOLID,
+        CloseEnhMetaFile, CreateEnhMetaFileW, CreateFontW, CreatePen, DeleteEnhMetaFile,
+        DeleteObject, Polyline, SelectObject, SetBkMode, SetMapMode, SetTextAlign, SetTextColor,
+        TextOutW, FW_BOLD, FW_NORMAL, HENHMETAFILE, MM_HIMETRIC, PS_SOLID, TA_BASELINE, TA_LEFT,
+        TRANSPARENT,
     };
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -122,7 +200,7 @@ mod windows {
     };
     use windows_sys::Win32::System::Ole::{CF_ENHMETAFILE, CF_UNICODETEXT};
 
-    use super::{strokes_extent, Stroke};
+    use super::{strokes_extent, Stroke, CAP_RATIO};
 
     /// `strokes` recorded as an enhanced metafile, one drawing unit to one
     /// millimetre (scaled down when that does not fit GDI's coordinates),
@@ -143,7 +221,7 @@ mod windows {
             right: ((max[0] - min[0]) * scale).round().max(1.0) as i32,
             bottom: ((max[1] - min[1]) * scale).round().max(1.0) as i32,
         };
-        // SAFETY: the recording DC is closed, and every pen made for it is
+        // SAFETY: the recording DC is closed, and every pen and font made for it is
         // deselected and deleted, before returning.
         unsafe {
             let dc = CreateEnhMetaFileW(
@@ -167,6 +245,38 @@ mod windows {
                 }
                 SelectObject(dc, old);
                 DeleteObject(pen);
+            }
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextAlign(dc, TA_BASELINE | TA_LEFT);
+            for label in strokes.iter().flat_map(|s| s.labels.iter()) {
+                let em = (label.height / CAP_RATIO * scale).round().max(1.0) as i32;
+                let tenths = (label.rotation.to_degrees() * 10.0).round() as i32;
+                let face = if label.font.is_empty() { "Arial" } else { &label.font };
+                let face: Vec<u16> = face.encode_utf16().take(31).chain([0]).collect();
+                let font = CreateFontW(
+                    -em,
+                    0,
+                    tenths,
+                    tenths,
+                    (if label.bold { FW_BOLD } else { FW_NORMAL }) as i32,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    face.as_ptr(),
+                );
+                let old = SelectObject(dc, font);
+                let [r, g, b] = label.rgb;
+                SetTextColor(dc, u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16);
+                let text: Vec<u16> = label.text.encode_utf16().collect();
+                let at = to_device(label.origin);
+                TextOutW(dc, at.x, at.y, text.as_ptr(), text.len() as i32);
+                SelectObject(dc, old);
+                DeleteObject(font);
             }
             let handle = CloseEnhMetaFile(dc);
             (!handle.is_null()).then_some(handle)
@@ -260,6 +370,30 @@ mod windows {
             CloseClipboard();
         }
         written
+    }
+}
+
+#[cfg(all(not(any(test, feature = "test-isolation")), target_os = "linux"))]
+mod wayland {
+    //! The compositor's clipboard through its data-control protocol, served
+    //! by a thread of this process until another program copies.
+
+    use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
+
+    /// `false` when the compositor has no data-control protocol or the
+    /// write failed; the caller then tries the X11 selection.
+    pub fn write(formats: &[(&'static str, Vec<u8>)]) -> bool {
+        let sources = super::wayland_offers(formats)
+            .into_iter()
+            .map(|(mime, bytes)| MimeSource {
+                source: Source::Bytes(bytes.into_boxed_slice()),
+                mime_type: match mime {
+                    None => MimeType::Text,
+                    Some(mime) => MimeType::Specific(mime.to_owned()),
+                },
+            })
+            .collect::<Vec<_>>();
+        !sources.is_empty() && Options::new().copy_multi(sources).is_ok()
     }
 }
 
@@ -468,5 +602,35 @@ mod x11 {
             }
         }
         owned
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn a_wayland_session_writes_the_wayland_clipboard() {
+        assert_eq!(route(Some(OsStr::new("wayland-1"))), Route::Wayland);
+        assert_eq!(route(Some(OsStr::new(""))), Route::X11);
+        assert_eq!(route(None), Route::X11);
+    }
+
+    #[test]
+    fn wayland_offers_the_text_once_and_the_svg_under_its_mime_type() {
+        let svg = "<svg/>";
+        let formats = vec![
+            ("UTF8_STRING", svg.as_bytes().to_vec()),
+            ("text/plain;charset=utf-8", svg.as_bytes().to_vec()),
+            (SVG_FORMAT, svg.as_bytes().to_vec()),
+        ];
+        assert_eq!(
+            wayland_offers(&formats),
+            vec![
+                (None, svg.as_bytes().to_vec()),
+                (Some(SVG_FORMAT), svg.as_bytes().to_vec()),
+            ]
+        );
     }
 }

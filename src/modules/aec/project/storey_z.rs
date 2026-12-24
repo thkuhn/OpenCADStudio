@@ -3,11 +3,11 @@
 use acadrust::xdata::ExtendedDataRecord;
 use acadrust::Handle;
 
-use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-use crate::modules::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::engine::project::{ProjectFile, StoreyRef};
-use crate::modules::aec::project::preview::regenerate_control_plane_previews;
+use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+use crate::app::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::engine::project::{ProjectFile, StoreyRef};
+use crate::app::aec::project::preview::regenerate_control_plane_previews;
 use crate::app::OpenCADStudio;
 use crate::scene::Scene;
 
@@ -19,7 +19,7 @@ pub fn apply_storey_z_to_scene(
 ) {
     regenerate_control_plane_previews(scene, storey);
     rebake_bound_walls(scene, storey, project, library);
-    crate::modules::aec::project::opening_planes::rebake_bound_openings(
+    crate::app::aec::project::opening_planes::rebake_bound_openings(
         scene, storey, project, library,
     );
 }
@@ -31,7 +31,7 @@ fn rebake_bound_walls(
     library: Option<&StyleLibrary>,
 ) {
     let mut jobs: Vec<(Handle, f64, f64)> = Vec::new();
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let handle = entity.common().handle;
         let Some(wall) = wall_from_entity(entity) else {
             continue;
@@ -56,7 +56,7 @@ fn rebake_bound_walls(
         jobs.push((handle, x, y));
     }
     for (handle, x, y) in jobs {
-        let Some(entity) = scene.document.get_entity(handle) else {
+        let Some(entity) = scene.session.document.get_entity(handle) else {
             continue;
         };
         let Some(mut wall) = wall_from_entity(entity) else {
@@ -69,7 +69,7 @@ fn rebake_bound_walls(
         }
         let mut record = ExtendedDataRecord::new(AEC_APPID);
         record.values = wall_record_for_wall(&wall);
-        write_aec_record(&mut scene.document, handle, record);
+        write_aec_record(&mut scene.session.document, handle, record);
         if let Ok(touched) = regenerate_wall_representation(scene, handle, library) {
             let changes: Vec<_> = touched
                 .into_iter()
@@ -142,16 +142,16 @@ impl OpenCADStudio {
             return;
         }
 
-        let cached_storey = crate::modules::aec::engine::Storey::new(
+        let cached_storey = crate::app::aec::engine::Storey::new(
             storey.name.clone(),
             storey.derived_elevation(),
             storey.derived_height(),
         );
-        let link_is_current = crate::modules::aec::engine::storey_xdata::linked_storey(
-            &self.tabs[tab_index].scene.document,
+        let link_is_current = crate::app::aec::engine::storey_xdata::linked_storey(
+            &self.tabs[tab_index].scene.session.document,
         )
         .is_some_and(|(_, cached, id)| id == sid && cached == cached_storey);
-        crate::modules::aec::engine::storey_xdata::write_storey_link(
+        crate::app::aec::engine::storey_xdata::write_storey_link(
             &mut self.tabs[tab_index].scene,
             &storey,
         );
@@ -162,7 +162,7 @@ impl OpenCADStudio {
 
     pub(crate) fn apply_storey_z_to_active_scene(&mut self, bid: uuid::Uuid, sid: uuid::Uuid) {
         let i = self.active_tab;
-        let library = crate::modules::aec::engine::project::resolve_style_library(
+        let library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let project_snap = self.aec.aec_project_explorer_file.clone();
@@ -187,9 +187,9 @@ mod tests {
     use super::*;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
-    use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-    use crate::modules::aec::engine::project::Building;
-    use crate::modules::aec::engine::wall::Wall;
+    use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+    use crate::app::aec::engine::project::Building;
+    use crate::app::aec::engine::wall::Wall;
 
     #[test]
     fn commit_storey_settings_updates_link_for_matching_tab() {
@@ -217,8 +217,8 @@ mod tests {
 
         app.commit_storey_settings_buffers(building_id, storey_id);
 
-        let (linked_id, linked_storey, linked_project_id) = crate::modules::aec::engine::storey_xdata::linked_storey(
-            &app.tabs[tab].scene.document,
+        let (linked_id, linked_storey, linked_project_id) = crate::app::aec::engine::storey_xdata::linked_storey(
+            &app.tabs[tab].scene.session.document,
         )
         .unwrap();
         assert_eq!(linked_id, 0);
@@ -264,14 +264,14 @@ mod tests {
 
         let mut rec = ExtendedDataRecord::new(AEC_APPID);
         rec.values = wall_record_for_wall(&wall);
-        write_aec_record(&mut scene.document, handle, rec);
+        write_aec_record(&mut scene.session.document, handle, rec);
 
         // Initial rebake
         let storey = &project.buildings[0].storeys[0];
         let mut storey_mut = storey.clone();
         apply_storey_z_to_scene(&mut scene, &mut storey_mut, Some(&project), None);
 
-        let w_initial = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_initial = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         let top_z_p1 = w_initial.top_z_at_xy(0.0, 0.0);
         let top_z_p2 = w_initial.top_z_at_xy(5.0, 0.0);
         assert!((top_z_p1 - 4.0).abs() < 1e-9);
@@ -291,7 +291,7 @@ mod tests {
         apply_storey_z_to_scene(&mut scene, &mut eg_storey, Some(&project), None);
 
         // Verify wall geometry after plane deletion and storey elevation change
-        let w_after = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let w_after = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
 
         // Base moved to 1.0
         assert!((w_after.base_origin[2] - 1.0).abs() < 1e-9);
@@ -308,7 +308,7 @@ mod tests {
         // Re-evaluate formula with a new parameter value (_STORY_H = 3.10 => offset = +0.30)
         scene.named_parameters_mut().set("_STORY_H", "3.10").unwrap();
         let expr = w_after.formulas.get("wall_top_offset").unwrap();
-        let new_offset = crate::modules::aec::properties::eval_aec_property_expression(&scene, expr).unwrap();
+        let new_offset = crate::app::aec::properties::eval_aec_property_expression(&scene, expr).unwrap();
         assert!((new_offset - 0.30).abs() < 1e-9);
 
         let mut w_recomputed = w_after.clone();

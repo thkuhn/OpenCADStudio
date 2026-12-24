@@ -8,12 +8,12 @@
 
 use crate::app::{Message, OpenCADStudio};
 use iced::Task;
-use crate::modules::aec::engine::display_component::ComponentRuleSet;
-use crate::modules::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY;
+use crate::app::aec::engine::display_component::ComponentRuleSet;
+use crate::app::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY;
 
 impl OpenCADStudio {
     pub(crate) fn aec_wall_profile_slot_style_apply(&mut self) -> Task<Message> {
-        use crate::modules::aec::engine::display_component::component_style_override_from_editor_fields;
+        use crate::app::aec::engine::display_component::component_style_override_from_editor_fields;
         let Some(slot) = self.aec.styles.profile_editing_slot else {
             return Task::none();
         };
@@ -37,7 +37,7 @@ impl OpenCADStudio {
     /// Loads the profile `name` (style default or plan) into the editor
     /// buffers. For a plan, visibility shows plan-over-default.
     pub(crate) fn aec_wall_profile_select(&mut self, name: String) -> Task<Message> {
-        use crate::modules::aec::engine::display_component::{layer_filter_to_ui_state, WallComponentSlot};
+        use crate::app::aec::engine::display_component::{layer_filter_to_ui_state, WallComponentSlot};
         const SLOTS: [WallComponentSlot; 9] = [
             WallComponentSlot::AxisLine,
             WallComponentSlot::Contour2D,
@@ -175,7 +175,7 @@ impl OpenCADStudio {
 
     /// Saves the wall display profile edited in the profile window.
     pub(crate) fn aec_wall_profile_save(&mut self) -> Task<Message> {
-        use crate::modules::aec::engine::display_component::{
+        use crate::app::aec::engine::display_component::{
             layer_filter_from_selection, ComponentStyleOverride, WallComponentSlot,
         };
         let Some(config_name) = self.aec.styles.profile_selected.clone() else {
@@ -309,7 +309,7 @@ impl OpenCADStudio {
                     .insert(slot.key().to_string(), style.clone());
             }
         }
-        if config_name != crate::modules::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY {
+        if config_name != crate::app::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY {
             // Plan-kind override: stored on the plan, not on the style.
             self.aec_wall_profile_store_plan_override(&id, &config_name, Some(rules));
             self.command_line
@@ -318,13 +318,13 @@ impl OpenCADStudio {
         }
         wall_style.default_profile = Some(rules);
 
-        let source = crate::modules::aec::engine::library::wall_style_library_source_with_session(
+        let source = crate::app::aec::engine::library::wall_style_library_source_with_session(
             self.aec.aec_project_explorer_file.as_ref(),
             self.aec.aec_session_style_library.as_ref(),
             &id,
         );
         let cow_from_standard =
-            source == Some(crate::modules::aec::engine::library::LibrarySource::Standard);
+            source == Some(crate::app::aec::engine::library::LibrarySource::Standard);
 
         if self.aec.aec_project_explorer_file.is_some() {
             match self.aec_upsert_wall_style_into_project(wall_style) {
@@ -367,7 +367,7 @@ impl OpenCADStudio {
         }) else {
             return Task::none();
         };
-        if config_name == crate::modules::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY {
+        if config_name == crate::app::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY {
             wall_style.default_profile = None;
         } else {
             self.aec_wall_profile_store_plan_override(&id, &config_name, None);
@@ -404,11 +404,11 @@ impl OpenCADStudio {
 mod tests {
     use super::*;
     use crate::app::AecMessage;
-    use crate::modules::aec::engine::display_component::WallComponentSlot;
-    use crate::modules::aec::engine::library::DisplayConfigLibrary;
-    use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
-    use crate::modules::aec::engine::wall_style::WallStyle;
-    use crate::modules::aec::engine::style_common::{StyleCommon, StyleOrigin, CATEGORY_WALL};
+    use crate::app::aec::engine::display_component::WallComponentSlot;
+    use crate::app::aec::engine::library::DisplayConfigLibrary;
+    use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+    use crate::app::aec::engine::wall_style::WallStyle;
+    use crate::app::aec::engine::style_common::{StyleCommon, StyleOrigin, CATEGORY_WALL};
 
     #[test]
     fn save_and_remove_default_and_plan_profiles() {
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn plan_profile_can_show_slot_hidden_by_style_default() {
-        use crate::modules::aec::engine::library::build_effective_rule_set;
+        use crate::app::aec::engine::library::build_effective_rule_set;
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         let id = "t_wall_vis";

@@ -3,15 +3,15 @@
 use crate::app::OpenCADStudio;
 
 impl OpenCADStudio {
-pub(super) fn aec_material_parts(&self) -> Option<crate::modules::aec::ui::style_manager::StyleParts<'_>> {
+pub(super) fn aec_material_parts(&self) -> Option<crate::app::aec::ui::style_manager::StyleParts<'_>> {
     let library = self.aec.aec_style_library.as_ref()?;
-    Some(crate::modules::aec::ui::style_manager::forms::material::parts(
+    Some(crate::app::aec::ui::style_manager::forms::material::parts(
         library,
         self.aec.aec_project_explorer_file.as_ref(),
         self.aec.aec_session_style_library.as_ref(),
         self.aec.styles.selected_material.as_deref(),
         &self.aec.styles.filter,
-        crate::modules::aec::ui::style_manager::forms::material::MaterialFormState {
+        crate::app::aec::ui::style_manager::forms::material::MaterialFormState {
             open: self.aec.styles.material_form_open,
             is_new: self.aec.styles.material_editing_id.is_none(),
             editing_id: self.aec.styles.material_editing_id.as_deref(),
@@ -34,7 +34,7 @@ pub(super) fn aec_material_parts(&self) -> Option<crate::modules::aec::ui::style
     ))
 }
 
-pub(super) fn aec_opening_parts(&self) -> Option<crate::modules::aec::ui::style_manager::StyleParts<'_>> {
+pub(super) fn aec_opening_parts(&self) -> Option<crate::app::aec::ui::style_manager::StyleParts<'_>> {
     let library = self.aec.aec_style_library.as_ref()?;
     let parent_name = self.aec.styles.opening_parent.as_deref().and_then(|id| {
         library
@@ -43,13 +43,13 @@ pub(super) fn aec_opening_parts(&self) -> Option<crate::modules::aec::ui::style_
             .find(|s| s.style.id == id)
             .map(|s| s.style.name.as_str())
     });
-    Some(crate::modules::aec::ui::style_manager::forms::opening::parts(
+    Some(crate::app::aec::ui::style_manager::forms::opening::parts(
         library,
         self.aec.aec_project_explorer_file.as_ref(),
         self.aec.aec_session_style_library.as_ref(),
         self.aec.styles.opening_selected.as_deref(),
         &self.aec.styles.opening_filter,
-        crate::modules::aec::ui::style_manager::forms::opening::OpeningStyleFormState {
+        crate::app::aec::ui::style_manager::forms::opening::OpeningStyleFormState {
             open: self.aec.styles.opening_form_open,
             is_new: self.aec.styles.opening_editing_id.is_none(),
             preview_mode: self.aec.styles.opening_preview_mode,
@@ -131,7 +131,7 @@ pub(super) fn aec_opening_parts(&self) -> Option<crate::modules::aec::ui::style_
     ))
 }
 
-pub(super) fn aec_slab_parts(&self) -> Option<crate::modules::aec::ui::style_manager::StyleParts<'_>> {
+pub(super) fn aec_slab_parts(&self) -> Option<crate::app::aec::ui::style_manager::StyleParts<'_>> {
     let library = self.aec.aec_style_library.as_ref()?;
     let parent_name = self
         .aec
@@ -176,7 +176,7 @@ pub(super) fn aec_slab_parts(&self) -> Option<crate::modules::aec::ui::style_man
         .as_deref()
         .and_then(|id| library.find_floor_finish_style(id));
 
-    let mut dummy_style = crate::modules::aec::engine::slab_style::SlabStyle::new("dummy", "dummy");
+    let mut dummy_style = crate::app::aec::engine::slab_style::SlabStyle::new("dummy", "dummy");
     dummy_style.structural_style_id = self.aec.styles.slab_structural_style.clone();
     dummy_style.default_finish_style_id = self.aec.styles.slab_finish_style.clone();
 
@@ -191,14 +191,14 @@ pub(super) fn aec_slab_parts(&self) -> Option<crate::modules::aec::ui::style_man
         .map(|f| (f.style.id.clone(), f.clone()))
         .collect();
 
-    let effective_layers = crate::modules::aec::engine::slab_style::resolve_slab_style_layers(
+    let effective_layers = crate::app::aec::engine::slab_style::resolve_slab_style_layers(
         &dummy_style,
         Some(&s_map),
         Some(&f_map),
     );
 
     let form = if self.aec.styles.slab_form_open {
-        Some(crate::modules::aec::ui::style_manager::forms::slab::SlabStyleFormState {
+        Some(crate::app::aec::ui::style_manager::forms::slab::SlabStyleFormState {
             open: true,
             is_new: self.aec.styles.slab_editing_id.is_none(),
             name: &self.aec.styles.slab_name,
@@ -230,7 +230,7 @@ pub(super) fn aec_slab_parts(&self) -> Option<crate::modules::aec::ui::style_man
         None
     };
 
-    Some(crate::modules::aec::ui::style_manager::forms::slab::parts(
+    Some(crate::app::aec::ui::style_manager::forms::slab::parts(
         library,
         self.aec.aec_project_explorer_file.as_ref(),
         self.aec.aec_session_style_library.as_ref(),
@@ -240,7 +240,7 @@ pub(super) fn aec_slab_parts(&self) -> Option<crate::modules::aec::ui::style_man
     ))
 }
 
-pub(super) fn aec_slab_structural_parts(&self) -> Option<crate::modules::aec::ui::style_manager::StyleParts<'_>> {
+pub(super) fn aec_slab_structural_parts(&self) -> Option<crate::app::aec::ui::style_manager::StyleParts<'_>> {
     let library = self.aec.aec_style_library.as_ref()?;
 
     let parent_name = self
@@ -266,7 +266,7 @@ pub(super) fn aec_slab_structural_parts(&self) -> Option<crate::modules::aec::ui
         .collect();
     let all_layer_names: Vec<String> = self.tabs[self.active_tab]
         .scene
-        .document
+        .session.document
         .layers
         .iter()
         .map(|l| l.name.clone())
@@ -274,14 +274,14 @@ pub(super) fn aec_slab_structural_parts(&self) -> Option<crate::modules::aec::ui
 
     let mut effective_layers = Vec::new();
     for buf in &self.aec.styles.slab_structural_layers {
-        if let Ok(layer) = crate::modules::aec::styles::slab_style_manager::buffer_to_layer(buf) {
+        if let Ok(layer) = crate::app::aec::styles::slab_style_manager::buffer_to_layer(buf) {
             effective_layers.push(layer);
         }
     }
 
     let form = if self.aec.styles.slab_structural_form_open {
         Some(
-            crate::modules::aec::ui::style_manager::forms::slab_structural::SlabStructuralStyleFormState {
+            crate::app::aec::ui::style_manager::forms::slab_structural::SlabStructuralStyleFormState {
                 open: true,
                 is_new: self.aec.styles.slab_structural_editing_id.is_none(),
                 name: &self.aec.styles.slab_structural_name,
@@ -301,7 +301,7 @@ pub(super) fn aec_slab_structural_parts(&self) -> Option<crate::modules::aec::ui
         None
     };
 
-    Some(crate::modules::aec::ui::style_manager::forms::slab_structural::parts(
+    Some(crate::app::aec::ui::style_manager::forms::slab_structural::parts(
         library,
         self.aec.aec_project_explorer_file.as_ref(),
         self.aec.aec_session_style_library.as_ref(),
@@ -311,7 +311,7 @@ pub(super) fn aec_slab_structural_parts(&self) -> Option<crate::modules::aec::ui
     ))
 }
 
-pub(super) fn aec_floor_finish_parts(&self) -> Option<crate::modules::aec::ui::style_manager::StyleParts<'_>> {
+pub(super) fn aec_floor_finish_parts(&self) -> Option<crate::app::aec::ui::style_manager::StyleParts<'_>> {
     let library = self.aec.aec_style_library.as_ref()?;
 
     let parent_name = self
@@ -337,7 +337,7 @@ pub(super) fn aec_floor_finish_parts(&self) -> Option<crate::modules::aec::ui::s
         .collect();
     let all_layer_names: Vec<String> = self.tabs[self.active_tab]
         .scene
-        .document
+        .session.document
         .layers
         .iter()
         .map(|l| l.name.clone())
@@ -345,7 +345,7 @@ pub(super) fn aec_floor_finish_parts(&self) -> Option<crate::modules::aec::ui::s
 
     let mut effective_layers = Vec::new();
     for buf in &self.aec.styles.floor_finish_layers {
-        if let Ok(layer) = crate::modules::aec::styles::slab_style_manager::buffer_to_layer(buf) {
+        if let Ok(layer) = crate::app::aec::styles::slab_style_manager::buffer_to_layer(buf) {
             effective_layers.push(layer);
         }
     }
@@ -358,7 +358,7 @@ pub(super) fn aec_floor_finish_parts(&self) -> Option<crate::modules::aec::ui::s
     }
 
     let form = if self.aec.styles.floor_finish_form_open {
-        Some(crate::modules::aec::ui::style_manager::forms::floor_finish::FloorFinishStyleFormState {
+        Some(crate::app::aec::ui::style_manager::forms::floor_finish::FloorFinishStyleFormState {
             open: true,
             is_new: self.aec.styles.floor_finish_editing_id.is_none(),
             name: &self.aec.styles.floor_finish_name,
@@ -377,7 +377,7 @@ pub(super) fn aec_floor_finish_parts(&self) -> Option<crate::modules::aec::ui::s
         None
     };
 
-    Some(crate::modules::aec::ui::style_manager::forms::floor_finish::parts(
+    Some(crate::app::aec::ui::style_manager::forms::floor_finish::parts(
         library,
         self.aec.aec_project_explorer_file.as_ref(),
         self.aec.aec_session_style_library.as_ref(),
@@ -387,10 +387,10 @@ pub(super) fn aec_floor_finish_parts(&self) -> Option<crate::modules::aec::ui::s
     ))
 }
 
-pub(super) fn aec_wall_parts(&self) -> Option<crate::modules::aec::ui::style_manager::StyleParts<'_>> {
+pub(super) fn aec_wall_parts(&self) -> Option<crate::app::aec::ui::style_manager::StyleParts<'_>> {
     let library = self.aec.aec_style_library.as_ref()?;
     let form = self.aec_wall_style_form_state(library);
-    Some(crate::modules::aec::ui::style_manager::forms::wall::parts(
+    Some(crate::app::aec::ui::style_manager::forms::wall::parts(
         library,
         self.aec.aec_project_explorer_file.as_ref(),
         self.aec.aec_session_style_library.as_ref(),
@@ -400,9 +400,9 @@ pub(super) fn aec_wall_parts(&self) -> Option<crate::modules::aec::ui::style_man
     ))
 }
 
-pub(super) fn aec_plan_parts(&self) -> Option<crate::modules::aec::ui::style_manager::StyleParts<'_>> {
-    use crate::modules::aec::ui::aec_plan_manager::PlanConfigFormState;
-    use crate::modules::aec::ui::aec_ui_util::StyleEditorFormState;
+pub(super) fn aec_plan_parts(&self) -> Option<crate::app::aec::ui::style_manager::StyleParts<'_>> {
+    use crate::app::aec::ui::aec_plan_manager::PlanConfigFormState;
+    use crate::app::aec::ui::aec_ui_util::StyleEditorFormState;
     let Some(library) = self.aec.aec_plan_library.as_ref() else {
         return None;
     };
@@ -437,7 +437,7 @@ pub(super) fn aec_plan_parts(&self) -> Option<crate::modules::aec::ui::style_man
         .aec_project_explorer_file
         .as_ref()
         .is_some_and(|p| !p.display_config_library.configs.is_empty());
-    Some(crate::modules::aec::ui::aec_plan_manager::parts(
+    Some(crate::app::aec::ui::aec_plan_manager::parts(
         library,
         from_project,
         self.aec.styles.plan_selected.as_deref(),

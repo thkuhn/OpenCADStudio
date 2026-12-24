@@ -18,10 +18,19 @@ use document::{
     ReadStage, ReadStats,
 };
 
+mod dwg_read_limits;
 mod dxf_reference_integrity;
 mod ifccad;
 
-pub use dxf_reference_integrity::{has_omitted_dxf_records, prune_omitted_dxf_records};
+pub use dwg_read_limits::{
+    dwg_decompressed_budget, dwg_decompression_budget_message, dwg_read_error_message,
+    dwg_read_options, is_dwg_decompression_budget_error, DWG_DECOMPRESSED_MIN_BYTES,
+    DWG_DECOMPRESSED_RATIO,
+};
+pub use dxf_reference_integrity::{
+    dwg_skips_entity, dwg_skips_object, has_omitted_dxf_records, prune_omitted_dxf_records,
+    prune_unwritable_dwg_records,
+};
 
 /// Worker protocol version. Bumped whenever a request/response payload shape
 /// changes; the `?v=` cache-buster on the worker URL must match. v5 adds the
@@ -82,6 +91,8 @@ pub fn external_format_label(format: &dyn Format) -> &str {
 
 /// Accept the display label and the old converter name in stored settings.
 pub fn external_format_by_label(label: &str) -> Option<&'static (dyn Format + Sync)> {
+    // "IFCX" is the IFCCAD converter's former name.
+    let label = if label.eq_ignore_ascii_case("IFCX") { "IFCCAD" } else { label };
     external_formats().iter().copied().find(|format| {
         external_format_label(*format).eq_ignore_ascii_case(label)
             || format.name().eq_ignore_ascii_case(label)
@@ -325,12 +336,18 @@ pub fn encode_request(doc: &Document, ext: &str) -> Result<Vec<u8>, String> {
 /// Decode a `serialize` request on the worker: returns the document (with
 /// runtime fields restored) and the target extension.
 pub fn decode_request(bytes: &[u8]) -> Result<(Document, String), String> {
+    use bincode::Options as _;
     let (version, ext, mut document, runtime_fields): (
         u16,
         String,
         Document,
         Vec<EntityRuntimeFields>,
-    ) = bincode::deserialize(bytes).map_err(|error| format!("decode save document: {error}"))?;
+    ) = bincode::options()
+        .with_fixint_encoding()
+        .allow_trailing_bytes()
+        .with_limit(bytes.len() as u64)
+        .deserialize(bytes)
+        .map_err(|error| format!("decode save document: {error}"))?;
     if version != PROTOCOL_VERSION {
         return Err(format!(
             "serializer worker protocol mismatch: expected {PROTOCOL_VERSION}, received {version}"
@@ -349,8 +366,13 @@ pub fn encode_response(result: Result<Vec<u8>, String>) -> Result<Vec<u8>, Strin
 /// Decode the worker's reply on the main thread, rejecting stale-protocol
 /// payloads.
 pub fn decode_response(bytes: &[u8]) -> Result<Result<Vec<u8>, String>, String> {
-    let (version, result): (u16, Result<Vec<u8>, String>) =
-        bincode::deserialize(bytes).map_err(|error| format!("decode save response: {error}"))?;
+    use bincode::Options as _;
+    let (version, result): (u16, Result<Vec<u8>, String>) = bincode::options()
+        .with_fixint_encoding()
+        .allow_trailing_bytes()
+        .with_limit(bytes.len() as u64)
+        .deserialize(bytes)
+        .map_err(|error| format!("decode save response: {error}"))?;
     if version != PROTOCOL_VERSION {
         return Err(format!(
             "serializer worker protocol mismatch: expected {PROTOCOL_VERSION}, received {version}"
@@ -436,7 +458,7 @@ mod tests {
     #[test]
     fn ifccad_read_explains_missing_drawing_without_calling_bim_invalid() {
         let bytes = br#"{"header":{"ifcxVersion":"ifcx_alpha"},"imports":[],"schemas":{},"data":[{"path":"wall","attributes":{"usd::usdgeom::mesh":{"points":[]}}}]}"#;
-        let error = read_external(&document::Ifcx, bytes).unwrap_err();
+        let error = read_external(&document::Ifccad, bytes).unwrap_err();
         assert!(
             error.contains("does not contain an IFCCAD drawing"),
             "{error}"
@@ -447,7 +469,7 @@ mod tests {
 
     #[test]
     fn ifccad_read_keeps_malformed_input_distinct_from_missing_drawing() {
-        let error = read_external(&document::Ifcx, b"{broken").unwrap_err();
+        let error = read_external(&document::Ifccad, b"{broken").unwrap_err();
         assert!(error.contains("could not be read"), "{error}");
         assert!(
             !error.contains("does not contain an IFCCAD drawing"),
@@ -458,7 +480,7 @@ mod tests {
 
     #[test]
     fn ifccad_read_explains_unsupported_profile_and_preserves_reader_details() {
-        let (bytes, _) = document::Ifcx.write(&Document::new()).unwrap();
+        let (bytes, _) = document::Ifccad.write(&Document::new()).unwrap();
         // Change only the explicit profile version; retain all real writer output.
         let text = String::from_utf8(bytes).unwrap();
         let start = text.find("\"profileVersion\"").unwrap();
@@ -466,7 +488,7 @@ mod tests {
         let quote_start = value_start + text[value_start..].find('"').unwrap();
         let quote_end = quote_start + 1 + text[quote_start + 1..].find('"').unwrap();
         let changed = format!("{}999.0.0{}", &text[..quote_start + 1], &text[quote_end..]);
-        let error = read_external(&document::Ifcx, changed.as_bytes()).unwrap_err();
+        let error = read_external(&document::Ifccad, changed.as_bytes()).unwrap_err();
         assert!(
             error.contains("unsupported IFCCAD profile version"),
             "{error}"
@@ -478,8 +500,8 @@ mod tests {
     #[test]
     fn ifccad_read_accepts_empty_and_populated_production_output() {
         for doc in [Document::new(), sample_document()] {
-            let (bytes, _) = document::Ifcx.write(&doc).unwrap();
-            let read = read_external(&document::Ifcx, &bytes).unwrap();
+            let (bytes, _) = document::Ifccad.write(&doc).unwrap();
+            let read = read_external(&document::Ifccad, &bytes).unwrap();
             // The importer may add a model viewport helper to an empty drawing.
             let geometry_count = |doc: &Document| {
                 doc.entities()
@@ -580,6 +602,16 @@ mod tests {
         let a = serialize_document(&doc, "dxf").expect("bytes a");
         let b = serialize_document(&doc, "dxf").expect("bytes b");
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn crafted_huge_length_bincode_payload_is_rejected_without_oom() {
+        let mut crafted = Vec::new();
+        crafted.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
+        crafted.extend_from_slice(&0u32.to_le_bytes()); // Ok variant
+        crafted.extend_from_slice(&(u64::MAX / 2).to_le_bytes()); // forged Vec<u8> len
+        assert!(decode_response(&crafted).is_err());
+        assert!(decode_request(&crafted).is_err());
     }
 }
 

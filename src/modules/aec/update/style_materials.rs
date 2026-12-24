@@ -3,7 +3,7 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_style_materials(&mut self, msg: AecMessage) -> Task<Message> {
@@ -168,9 +168,9 @@ impl OpenCADStudio {
                 if let Some((mat_id, _lib)) = self.aec_style_manager_material_save_internal() {
                     let tab_index = self.active_tab;
                     let mut affected_walls = Vec::new();
-                    for entity in self.tabs[tab_index].scene.document.entities() {
+                    for entity in self.tabs[tab_index].scene.session.document.entities() {
                         if let Some(wall) =
-                            crate::modules::aec::engine::xdata::wall_from_entity(entity)
+                            crate::app::aec::engine::xdata::wall_from_entity(entity)
                         {
                             if wall.layers.iter().any(|l| l.material == mat_id) {
                                 affected_walls.push(entity.common().handle);
@@ -229,7 +229,7 @@ impl OpenCADStudio {
             AecMessage::AecStyleManagerCopyWallStyleToGlobal => self.aec_handle_copy_wall_style(false),
             AecMessage::AecStyleManagerCopyConflictConfirm(confirmed) => {
                 self.aec.styles.copy_conflict_open = false;
-                let return_modal = crate::app::ModalKind::Aec(AecModalKind::Styles);
+                let return_modal = crate::app::aec::ui::modal(AecModalKind::Styles);
                 if confirmed {
                     if let Some(pending) = self.aec.styles.pending_copy.take() {
                         self.aec_execute_copy(pending);

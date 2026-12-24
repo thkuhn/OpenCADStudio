@@ -7,17 +7,17 @@ use iced::widget::{
 use iced::{Element, Fill};
 
 use crate::app::{AecColorPickTarget, AecMessage, Message};
-use crate::modules::aec::engine::library::{
+use crate::app::aec::engine::library::{
     combined_material_entries_with_session, LibrarySource, StyleLibrary,
 };
-use crate::modules::aec::engine::project::ProjectFile;
-use crate::modules::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::style_common::StyleOrigin;
 use crate::t;
 use crate::tr;
-use crate::modules::aec::ui::aec_ui_util::*;
-use crate::modules::aec::ui::style_manager::actions::{self, ActionMessages};
-use crate::modules::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
-use crate::modules::aec::ui::style_manager::StyleParts;
+use crate::app::aec::ui::aec_ui_util::*;
+use crate::app::aec::ui::style_manager::actions::{self, ActionMessages};
+use crate::app::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
+use crate::app::aec::ui::style_manager::StyleParts;
 
 /// Edit-buffer fields for the material form, owned by `App` and borrowed
 /// here for rendering.
@@ -71,7 +71,7 @@ pub fn parts<'a>(
 ) -> StyleParts<'a> {
     let entries = combined_material_entries_with_session(project, session);
     let standard_ids: std::collections::HashSet<String> =
-        crate::modules::aec::engine::library::load_or_seed()
+        crate::app::aec::engine::library::load_or_seed()
             .materials
             .into_iter()
             .map(|m| m.style.id)
@@ -104,9 +104,9 @@ pub fn parts<'a>(
             new_label: t!("New Material").into_owned(),
             filter,
             selected: selected_id,
-            on_filter: |v| Message::Aec(AecMessage::AecStyleManagerFilter(v)),
-            on_select: |id| Message::Aec(AecMessage::AecStyleManagerSelectMaterial(id)),
-            on_new: Message::Aec(AecMessage::AecStyleManagerMaterialNew),
+            on_filter: |v| crate::app::aec::msg(AecMessage::AecStyleManagerFilter(v)),
+            on_select: |id| crate::app::aec::msg(AecMessage::AecStyleManagerSelectMaterial(id)),
+            on_new: crate::app::aec::msg(AecMessage::AecStyleManagerMaterialNew),
         },
         &rows,
     );
@@ -126,12 +126,12 @@ pub fn parts<'a>(
     let actions = open.then(|| {
         actions::view(
             ActionMessages {
-                save_apply: Message::Aec(AecMessage::AecStyleManagerMaterialSaveAndApply),
-                save: Message::Aec(AecMessage::AecStyleManagerMaterialSave),
-                duplicate: Message::Aec(AecMessage::AecStyleManagerMaterialDuplicate),
-                delete: Message::Aec(AecMessage::AecStyleManagerMaterialDelete),
-                to_standard: Message::Aec(AecMessage::AecStyleManagerCopyMaterialToGlobal),
-                to_project: Message::Aec(AecMessage::AecStyleManagerCopyMaterialToProject),
+                save_apply: crate::app::aec::msg(AecMessage::AecStyleManagerMaterialSaveAndApply),
+                save: crate::app::aec::msg(AecMessage::AecStyleManagerMaterialSave),
+                duplicate: crate::app::aec::msg(AecMessage::AecStyleManagerMaterialDuplicate),
+                delete: crate::app::aec::msg(AecMessage::AecStyleManagerMaterialDelete),
+                to_standard: crate::app::aec::msg(AecMessage::AecStyleManagerCopyMaterialToGlobal),
+                to_project: crate::app::aec::msg(AecMessage::AecStyleManagerCopyMaterialToProject),
             },
             is_new,
             selected_source.map(StyleOrigin::from),
@@ -167,7 +167,7 @@ fn material_form_view<'a>(
         row![
             text(t!("Name")).size(10).style(muted).width(100),
             text_input("", material_form.name)
-                .on_input(|v| Message::Aec(AecMessage::AecStyleManagerMaterialNameChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialNameChanged(v)))
                 .size(11)
                 .padding([4, 6]),
         ]
@@ -175,19 +175,19 @@ fn material_form_view<'a>(
         row![
             text(t!("Category")).size(10).style(muted).width(100),
             text_input("", material_form.category)
-                .on_input(|v| Message::Aec(AecMessage::AecStyleManagerMaterialCategoryChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialCategoryChanged(v)))
                 .size(11)
                 .padding([4, 6]),
         ]
         .spacing(8),
         row![
             text(t!("Hatch pattern")).size(10).style(muted).width(100),
-            crate::modules::aec::ui::aec_ui_util::hatch_pattern_field(
+            crate::app::aec::ui::aec_ui_util::hatch_pattern_field(
                 material_form.hatch,
                 material_form.hatch_picker_open,
                 None,
-                Message::Aec(AecMessage::AecStyleManagerMaterialHatchPickerToggle),
-                |v| Message::Aec(AecMessage::AecStyleManagerMaterialHatchSelected(v)),
+                crate::app::aec::msg(AecMessage::AecStyleManagerMaterialHatchPickerToggle),
+                |v| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialHatchSelected(v)),
             ),
         ]
         .spacing(8),
@@ -201,12 +201,12 @@ fn material_form_view<'a>(
                     by_block: false,
                     ..Default::default()
                 },
-                |v| Message::Aec(AecMessage::AecStyleManagerMaterialColorPicked(v)),
-                Message::Aec(AecMessage::AecStyleManagerMaterialColorPickerToggle),
-                Message::OpenColorWindow(
-                    crate::app::ColorPickTarget::Aec(AecColorPickTarget::Material),
+                |v| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialColorPicked(v)),
+                crate::app::aec::msg(AecMessage::AecStyleManagerMaterialColorPickerToggle),
+                Message::ColorWindow(crate::ui::messages::ColorWindowMsg::OpenColorWindow(
+                    crate::app::aec::ui::color_target(AecColorPickTarget::Material),
                     hex_to_acad_color(material_form.color),
-                ),
+                )),
             ))
             .width(180),
         ]
@@ -233,13 +233,13 @@ fn material_form_view<'a>(
                         }
                         _ => 0xFFFFFF,
                     };
-                    Message::Aec(AecMessage::AecStyleManagerMaterialHatchColorChanged(value))
+                    crate::app::aec::msg(AecMessage::AecStyleManagerMaterialHatchColorChanged(value))
                 },
-                Message::Aec(AecMessage::AecStyleManagerMaterialHatchColorPickerToggle),
-                Message::OpenColorWindow(
-                    crate::app::ColorPickTarget::Aec(AecColorPickTarget::MaterialHatch),
+                crate::app::aec::msg(AecMessage::AecStyleManagerMaterialHatchColorPickerToggle),
+                Message::ColorWindow(crate::ui::messages::ColorWindowMsg::OpenColorWindow(
+                    crate::app::aec::ui::color_target(AecColorPickTarget::MaterialHatch),
                     hatch_acad,
-                ),
+                )),
             ))
             .width(180),
         ]
@@ -247,7 +247,7 @@ fn material_form_view<'a>(
         row![
             text(t!("Hatch scale")).size(10).style(muted).width(100),
             text_input("1.0", material_form.hatch_scale)
-                .on_input(|v| Message::Aec(AecMessage::AecStyleManagerMaterialHatchScaleChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialHatchScaleChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(180),
@@ -256,12 +256,12 @@ fn material_form_view<'a>(
         row![
             text(t!("Hatch angle")).size(10).style(muted).width(100),
             text_input("0.0", material_form.hatch_angle)
-                .on_input(|v| Message::Aec(AecMessage::AecStyleManagerMaterialHatchAngleChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialHatchAngleChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(90),
             iced::widget::checkbox(material_form.hatch_angle_relative)
-                .on_toggle(|_| Message::Aec(AecMessage::AecStyleManagerMaterialHatchAngleRelativeToggle))
+                .on_toggle(|_| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialHatchAngleRelativeToggle))
                 .size(13),
             text(t!("Relativ zur Wand")).size(11),
         ]
@@ -269,18 +269,18 @@ fn material_form_view<'a>(
         .align_y(iced::Center),
         row![
             text(t!("Line type")).size(10).style(muted).width(100),
-            crate::modules::aec::ui::aec_ui_util::linetype_field(
+            crate::app::aec::ui::aec_ui_util::linetype_field(
                 material_form.line_type,
                 material_form.linetype_items,
                 material_form.linetype_combo,
-                |v| Message::Aec(AecMessage::AecStyleManagerMaterialLineTypeChanged(v)),
+                |v| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialLineTypeChanged(v)),
             ),
         ]
         .spacing(8),
         row![
             text(t!("Render ref")).size(10).style(muted).width(100),
             text_input("", material_form.render_material_ref)
-                .on_input(|v| Message::Aec(AecMessage::AecStyleManagerMaterialRenderRefChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecStyleManagerMaterialRenderRefChanged(v)))
                 .size(11)
                 .padding([4, 6]),
         ]

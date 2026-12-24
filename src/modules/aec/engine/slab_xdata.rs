@@ -347,7 +347,7 @@ pub fn slab_from_values(v: &[XDataValue]) -> Option<Slab> {
         (None, None)
     };
 
-    let mut formulas = crate::modules::aec::engine::formulas::AecFormulas::default();
+    let mut formulas = crate::app::aec::engine::formulas::AecFormulas::default();
     if let Some(pos) = v
         .iter()
         .rposition(|x| matches!(x, XDataValue::String(s) if s == "formulas" || s == "FORMULAS"))
@@ -535,7 +535,7 @@ pub fn write_slab_style(
     layers: Vec<SlabLayer>,
 ) -> bool {
     let slab_handle = resolve_slab_package(scene, slab_handle);
-    let Some(entity) = scene.document.get_entity(slab_handle) else {
+    let Some(entity) = scene.session.document.get_entity(slab_handle) else {
         return false;
     };
     let Some(mut slab) = slab_from_entity(entity) else {
@@ -543,20 +543,20 @@ pub fn write_slab_style(
     };
     slab.style_id = style_id.to_string();
     slab.layers = layers;
-    write_slab_record(&mut scene.document, slab_handle, &slab)
+    write_slab_record(&mut scene.session.document, slab_handle, &slab)
 }
 
 /// Overwrites only the layer snapshot of a slab's `SLAB` XDATA record.
 pub fn write_slab_layers(scene: &mut Scene, slab_handle: Handle, layers: Vec<SlabLayer>) -> bool {
     let slab_handle = resolve_slab_package(scene, slab_handle);
-    let Some(entity) = scene.document.get_entity(slab_handle) else {
+    let Some(entity) = scene.session.document.get_entity(slab_handle) else {
         return false;
     };
     let Some(mut slab) = slab_from_entity(entity) else {
         return false;
     };
     slab.layers = layers;
-    write_slab_record(&mut scene.document, slab_handle, &slab)
+    write_slab_record(&mut scene.session.document, slab_handle, &slab)
 }
 
 /// Overwrites only the `justification` field of a slab's `SLAB` XDATA record.
@@ -566,27 +566,27 @@ pub fn write_slab_justification(
     justification: SlabJustification,
 ) -> bool {
     let slab_handle = resolve_slab_package(scene, slab_handle);
-    let Some(entity) = scene.document.get_entity(slab_handle) else {
+    let Some(entity) = scene.session.document.get_entity(slab_handle) else {
         return false;
     };
     let Some(mut slab) = slab_from_entity(entity) else {
         return false;
     };
     slab.justification = justification;
-    write_slab_record(&mut scene.document, slab_handle, &slab)
+    write_slab_record(&mut scene.session.document, slab_handle, &slab)
 }
 
 /// Overwrites only the `phase` field of a slab's `SLAB` XDATA record.
 pub fn write_slab_phase(scene: &mut Scene, slab_handle: Handle, phase: PlanPhase) -> bool {
     let slab_handle = resolve_slab_package(scene, slab_handle);
-    let Some(entity) = scene.document.get_entity(slab_handle) else {
+    let Some(entity) = scene.session.document.get_entity(slab_handle) else {
         return false;
     };
     let Some(mut slab) = slab_from_entity(entity) else {
         return false;
     };
     slab.phase = phase;
-    write_slab_record(&mut scene.document, slab_handle, &slab)
+    write_slab_record(&mut scene.session.document, slab_handle, &slab)
 }
 
 /// Overwrites base and/or top plane offsets, keeping all other fields intact.
@@ -597,7 +597,7 @@ pub fn write_slab_plane_offsets(
     top_offset: Option<f64>,
 ) -> bool {
     let slab_handle = resolve_slab_package(scene, slab_handle);
-    let Some(entity) = scene.document.get_entity(slab_handle) else {
+    let Some(entity) = scene.session.document.get_entity(slab_handle) else {
         return false;
     };
     let Some(mut slab) = slab_from_entity(entity) else {
@@ -609,13 +609,13 @@ pub fn write_slab_plane_offsets(
     if let Some(t) = top_offset {
         slab.top_offset = t;
     }
-    write_slab_record(&mut scene.document, slab_handle, &slab)
+    write_slab_record(&mut scene.session.document, slab_handle, &slab)
 }
 
 /// Writes a fully updated [`Slab`] while resolving package ownership first.
 pub fn write_slab_model(scene: &mut Scene, slab_handle: Handle, slab: &Slab) -> bool {
     let slab_handle = resolve_slab_package(scene, slab_handle);
-    write_slab_record(&mut scene.document, slab_handle, slab)
+    write_slab_record(&mut scene.session.document, slab_handle, slab)
 }
 
 // ── Slab Openings ────────────────────────────────────────────────────────────
@@ -752,7 +752,7 @@ pub fn write_slab_opening_record(
 
 /// Writes a [`SlabOpening`] onto `handle` in a scene document.
 pub fn write_slab_opening_model(scene: &mut Scene, handle: Handle, opening: &SlabOpening) -> bool {
-    write_slab_opening_record(&mut scene.document, handle, opening)
+    write_slab_opening_record(&mut scene.session.document, handle, opening)
 }
 
 /// Overwrites only the opening kind, keeping host/depth/boundary/handles intact.
@@ -761,14 +761,14 @@ pub fn write_slab_opening_kind(
     opening_handle: Handle,
     kind: SlabOpeningKind,
 ) -> bool {
-    let Some(entity) = scene.document.get_entity(opening_handle) else {
+    let Some(entity) = scene.session.document.get_entity(opening_handle) else {
         return false;
     };
     let Some(mut opening) = slab_opening_from_entity(entity) else {
         return false;
     };
     opening.kind = kind;
-    write_slab_opening_record(&mut scene.document, opening_handle, &opening)
+    write_slab_opening_record(&mut scene.session.document, opening_handle, &opening)
 }
 
 /// Overwrites only the opening depth mode/value.
@@ -777,14 +777,14 @@ pub fn write_slab_opening_depth(
     opening_handle: Handle,
     depth: SlabOpeningDepth,
 ) -> bool {
-    let Some(entity) = scene.document.get_entity(opening_handle) else {
+    let Some(entity) = scene.session.document.get_entity(opening_handle) else {
         return false;
     };
     let Some(mut opening) = slab_opening_from_entity(entity) else {
         return false;
     };
     opening.depth = depth;
-    write_slab_opening_record(&mut scene.document, opening_handle, &opening)
+    write_slab_opening_record(&mut scene.session.document, opening_handle, &opening)
 }
 
 /// Appends `opening_handle` to the host slab's XDATA opening handles list.
@@ -1036,7 +1036,7 @@ mod tests {
         slab.top_plane_name = Some("Roof".into());
         slab.opening_handles = vec![opening_h];
         slab.derived_handles = vec![derived_h];
-        assert!(write_slab_record(&mut scene.document, handle, &slab));
+        assert!(write_slab_record(&mut scene.session.document, handle, &slab));
 
         let new_layers = vec![
             SlabLayer::new("Tiles", 0.02, LayerFunction::Finish),
@@ -1049,7 +1049,7 @@ mod tests {
             new_layers.clone()
         ));
 
-        let entity = scene.document.get_entity(handle).expect("entity");
+        let entity = scene.session.document.get_entity(handle).expect("entity");
         let back = slab_from_entity(entity).expect("slab");
         assert_eq!(back.style_id, "new_style");
         assert_eq!(back.layers, new_layers);
@@ -1086,7 +1086,7 @@ mod tests {
         slab.phase = PlanPhase::New;
         slab.base_plane_id = Some(plane_id);
         slab.base_plane_name = Some("FFL".into());
-        assert!(write_slab_record(&mut scene.document, handle, &slab));
+        assert!(write_slab_record(&mut scene.session.document, handle, &slab));
 
         assert!(write_slab_justification(
             &mut scene,
@@ -1095,7 +1095,7 @@ mod tests {
         ));
         assert!(write_slab_phase(&mut scene, handle, PlanPhase::Demolition));
 
-        let entity = scene.document.get_entity(handle).expect("entity");
+        let entity = scene.session.document.get_entity(handle).expect("entity");
         let back = slab_from_entity(entity).expect("slab");
         assert_eq!(back.style_id, "style_a");
         assert_eq!(back.justification, SlabJustification::Bottom);

@@ -52,7 +52,7 @@ fn validate_fields(req: &Value, fields: &[&str]) -> Result<(), Value> {
     Ok(())
 }
 
-fn kind_name(kind: RefKind) -> &'static str {
+pub(crate) fn kind_name(kind: RefKind) -> &'static str {
     match kind {
         RefKind::DwgXref => "dwg_xref",
         RefKind::Image => "image",
@@ -98,7 +98,7 @@ fn modified_unix_ms(modified: Option<std::time::SystemTime>) -> Option<i64> {
 /// Serialize the shared manager row without reconstituting reference state from
 /// the legacy `(name, path, status)` automation cache.
 pub(super) fn reference_json(document: &Document, entry: &ReferenceEntry) -> Value {
-    let reference_type = (entry.kind == RefKind::DwgXref).then(|| match entry.ref_type {
+    let reference_type = (entry.kind == RefKind::DwgXref).then_some(match entry.ref_type {
         RefType::Attach => "attach",
         RefType::Overlay => "overlay",
     });
@@ -247,7 +247,7 @@ impl OpenCADStudio {
             .and_then(Path::parent)
             .unwrap_or_else(|| Path::new("."));
         let entry = crate::io::xref::collect_direct_entry_with_prev(
-            &self.tabs[i].scene.document,
+            &self.tabs[i].scene.session.document,
             base_dir,
             self.tabs[i].xref_unloaded.as_set(),
             &self.tabs[i].xref_stat_cache.0,
@@ -264,7 +264,7 @@ impl OpenCADStudio {
             &mut entries,
             self.tabs[i].ifccad_session.as_ref(),
         );
-        Ok(reference_json(&self.tabs[i].scene.document, &entries[0]))
+        Ok(reference_json(&self.tabs[i].scene.session.document, &entries[0]))
     }
 
     fn saved_host_dir(&self, i: usize) -> Result<PathBuf, Value> {
@@ -295,7 +295,7 @@ impl OpenCADStudio {
         }
         let i = self.active_tab;
         let entries = self.fresh_reference_entries(i);
-        let document = &self.tabs[i].scene.document;
+        let document = &self.tabs[i].scene.session.document;
         let xrefs = entries
             .iter()
             .map(|entry| reference_json(document, entry))
@@ -412,16 +412,16 @@ impl OpenCADStudio {
         // root definitions remain the only editable/persisted associations.
         let roots = self.tabs[i]
             .scene
-            .document
+            .session.document
             .block_records
             .iter()
             .filter(|r| session.external_source(r.handle).is_some())
             .map(|r| r.handle)
             .collect();
         let merges = crate::io::xref::capture_reference_merges(&roots);
-        let before = self.tabs[i].scene.document.clone();
+        let before = self.tabs[i].scene.session.document.clone();
         let infos = crate::io::xref::resolve_xrefs_for_keys_in_session(
-            &mut self.tabs[i].scene.document,
+            &mut self.tabs[i].scene.session.document,
             &base,
             &roots,
             Some(&session),
@@ -430,7 +430,7 @@ impl OpenCADStudio {
             .iter()
             .find(|info| info.status == crate::io::xref::XrefStatus::Failed)
         {
-            self.tabs[i].scene.document = before;
+            self.tabs[i].scene.session.document = before;
             crate::io::xref::restore_reference_merges(merges);
             session.restore_source_registry(checkpoint);
             return Err(load_failed(failed));
@@ -446,7 +446,14 @@ impl OpenCADStudio {
         let i = self.active_tab;
         let id = target.key;
         if target.kind == RefKind::Image {
-            return Err(kind_unsupported("xref_reload", &target));
+            // A raster image reloads as the manager's Reload does: its
+            // decoded pixels are forgotten and read again from the path.
+            if target.found_at.is_none() {
+                return Err(source_missing(target.saved_path, Vec::new()));
+            }
+            self.reload_image_refs(i, &[id]);
+            self.set_control_result(json!({"source_status":"loaded","kind":"image"}));
+            return Ok(Task::none());
         }
         let selected_bytes = self.tabs[i]
             .ifccad_session
@@ -470,8 +477,8 @@ impl OpenCADStudio {
                 self.push_undo_snapshot(i, "XREF-RELOAD");
                 let handles = [Handle::new(id)].into_iter().collect();
                 let xref_session = self.tabs[i].ifccad_session.clone();
-                let infos = crate::io::xref::resolve_xrefs_for_keys_in_session(
-                    &mut self.tabs[i].scene.document,
+                let (infos, _upgrades) = crate::io::xref::resolve_xrefs_for_keys_with_ifc_upgrades(
+                    &mut self.tabs[i].scene.session.document,
                     &base_dir,
                     &handles,
                     xref_session.as_ref(),
@@ -495,7 +502,7 @@ impl OpenCADStudio {
                 self.tabs[i].xref_unloaded.remove(&id);
                 self.tabs[i].xref_stat_cache.remove(&id);
                 let fresh = crate::io::xref::collect_entries_with_prev(
-                    &self.tabs[i].scene.document,
+                    &self.tabs[i].scene.session.document,
                     &base_dir,
                     self.tabs[i].xref_unloaded.as_set(),
                     &self.tabs[i].xref_stat_cache.0,
@@ -518,7 +525,7 @@ impl OpenCADStudio {
                 self.push_undo_snapshot(i, "XREF-RELOAD");
                 let handle = Handle::new(id);
                 let Some(document::objects::ObjectType::UnderlayDefinition(definition)) =
-                    self.tabs[i].scene.document.objects.get_mut(&handle)
+                    self.tabs[i].scene.session.document.objects.get_mut(&handle)
                 else {
                     return Err(self.reject_pending_ref_edit(
                         i,
@@ -536,7 +543,7 @@ impl OpenCADStudio {
             RefKind::PointCloud => {
                 self.push_undo_snapshot(i, "XREF-RELOAD");
                 crate::io::xref::set_point_cloud_loaded(
-                    &mut self.tabs[i].scene.document,
+                    &mut self.tabs[i].scene.session.document,
                     Handle::new(id),
                     true,
                 );
@@ -562,7 +569,7 @@ impl OpenCADStudio {
         // instead held in DocumentTab::xref_unloaded for this session.
         let session_only = matches!(target.kind, RefKind::DwgXref | RefKind::Image);
         if target.status == RefStatus::Unloaded {
-            let reference = reference_json(&self.tabs[i].scene.document, &target);
+            let reference = reference_json(&self.tabs[i].scene.session.document, &target);
             self.set_control_result(json!({
                 "reference": reference,
                 "session_only": session_only,
@@ -571,7 +578,7 @@ impl OpenCADStudio {
             return Ok(Task::none());
         }
         self.push_undo_snapshot(i, "XREF-UNLOAD");
-        let name = match crate::io::xref::unload_reference(&mut self.tabs[i].scene.document, id) {
+        let name = match crate::io::xref::unload_reference(&mut self.tabs[i].scene.session.document, id) {
             Ok(name) => name,
             Err(error) => {
                 return Err(self.reject_pending_ref_edit(i, failure("xref_unload_failed", error)))
@@ -597,7 +604,7 @@ impl OpenCADStudio {
         let i = self.active_tab;
         let id = target.key;
         self.push_undo_snapshot(i, "XREF-DETACH");
-        let name = match crate::io::xref::detach_reference(&mut self.tabs[i].scene.document, id) {
+        let name = match crate::io::xref::detach_reference(&mut self.tabs[i].scene.session.document, id) {
             Ok(name) => name,
             Err(error) => {
                 return Err(self.reject_pending_ref_edit(i, failure("xref_detach_failed", error)))
@@ -628,7 +635,7 @@ impl OpenCADStudio {
         }
         self.push_undo_snapshot(i, "XREF-BIND");
         let outcome = match crate::io::xref::bind_reference(
-            &mut self.tabs[i].scene.document,
+            &mut self.tabs[i].scene.session.document,
             id,
             &host_dir,
             &host_dir,
@@ -679,7 +686,7 @@ impl OpenCADStudio {
         let id = target.key;
         let old_path = target.saved_path.clone();
         if new_path.as_deref() == Some(old_path.as_str()) {
-            let reference = reference_json(&self.tabs[i].scene.document, &target);
+            let reference = reference_json(&self.tabs[i].scene.session.document, &target);
             self.set_control_result(json!({
                 "old_path": old_path.clone(),
                 "saved_path": old_path,
@@ -696,7 +703,7 @@ impl OpenCADStudio {
         }
         self.push_undo_snapshot(i, "XREF-PATH");
         let saved_path = if let Some(new_path) = new_path {
-            match crate::io::xref::set_ref_path(&mut self.tabs[i].scene.document, id, &new_path) {
+            match crate::io::xref::set_ref_path(&mut self.tabs[i].scene.session.document, id, &new_path) {
                 Ok(_) => new_path,
                 Err(error) => {
                     return Err(self.reject_pending_ref_edit(i, failure("xref_path_failed", error)))
@@ -706,7 +713,7 @@ impl OpenCADStudio {
             let path_type = requested_path_type.expect("exactly one path field");
             let host = host.flatten().unwrap_or_else(|| PathBuf::from("."));
             match crate::io::xref::apply_pathtype_typed(
-                &mut self.tabs[i].scene.document,
+                &mut self.tabs[i].scene.session.document,
                 id,
                 path_type,
                 &host,
@@ -719,7 +726,7 @@ impl OpenCADStudio {
         };
         if saved_path == old_path {
             self.drop_unchanged_pending_history(i);
-            let reference = reference_json(&self.tabs[i].scene.document, &target);
+            let reference = reference_json(&self.tabs[i].scene.session.document, &target);
             self.set_control_result(json!({
                 "old_path": old_path,
                 "saved_path": saved_path,
@@ -729,7 +736,11 @@ impl OpenCADStudio {
             }));
             return Ok(Task::none());
         }
-        self.post_ref_op(i);
+        if target.kind == RefKind::Image {
+            self.post_image_ref_op(i);
+        } else {
+            self.post_ref_op(i);
+        }
         let reference = self.reference_after(i, id)?;
         self.set_control_result(json!({
             "old_path": old_path,
@@ -759,7 +770,7 @@ impl OpenCADStudio {
         let i = self.active_tab;
         let id = target.key;
         if target.ref_type == requested {
-            let reference = reference_json(&self.tabs[i].scene.document, &target);
+            let reference = reference_json(&self.tabs[i].scene.session.document, &target);
             self.set_control_result(json!({"reference": reference, "unchanged": true}));
             return Ok(Task::none());
         }
@@ -772,7 +783,7 @@ impl OpenCADStudio {
             },
         );
         if let Err(error) =
-            crate::io::xref::set_ref_type(&mut self.tabs[i].scene.document, id, requested)
+            crate::io::xref::set_ref_type(&mut self.tabs[i].scene.session.document, id, requested)
         {
             return Err(self.reject_pending_ref_edit(i, failure("xref_type_failed", error)));
         }
@@ -866,6 +877,7 @@ mod tests {
             path: source.to_string_lossy().into_owned(),
             overlay: false,
             path_type: Pathtype::Relative,
+            ignore_units: false,
         };
         let i = app.active_tab;
         let host = app.tabs[i].current_path.clone();
@@ -876,7 +888,7 @@ mod tests {
         );
         let id = app.tabs[i]
             .scene
-            .document
+            .session.document
             .block_records
             .get(&name)
             .expect("fixture definition")
@@ -897,7 +909,7 @@ mod tests {
         let i = app.active_tab;
         let before = (
             app.tabs[i].edit_revision,
-            app.tabs[i].scene.geometry_epoch,
+            app.tabs[i].scene.epochs.geometry_epoch,
             app.tabs[i].dirty,
             history_depth(app),
         );
@@ -907,7 +919,7 @@ mod tests {
         assert_eq!(response["code"], code, "{response}");
         let after = (
             app.tabs[i].edit_revision,
-            app.tabs[i].scene.geometry_epoch,
+            app.tabs[i].scene.epochs.geometry_epoch,
             app.tabs[i].dirty,
             history_depth(app),
         );
@@ -926,7 +938,7 @@ mod tests {
             source: None,
         };
         crate::io::ole_embed::add_embedded_image(
-            &mut app.tabs[app.active_tab].scene.document,
+            &mut app.tabs[app.active_tab].scene.session.document,
             &embedded,
             document::types::Vector3::ZERO,
             1.0,
@@ -935,14 +947,14 @@ mod tests {
         let i = app.active_tab;
         let before = (
             app.tabs[i].edit_revision,
-            app.tabs[i].scene.geometry_epoch,
+            app.tabs[i].scene.epochs.geometry_epoch,
             app.tabs[i].dirty,
             history_depth(&app),
         );
         assert!(list(&mut app).is_empty());
         let after = (
             app.tabs[i].edit_revision,
-            app.tabs[i].scene.geometry_epoch,
+            app.tabs[i].scene.epochs.geometry_epoch,
             app.tabs[i].dirty,
             history_depth(&app),
         );
@@ -960,7 +972,7 @@ mod tests {
         );
 
         let image = {
-            let document = &mut app.tabs[app.active_tab].scene.document;
+            let document = &mut app.tabs[app.active_tab].scene.session.document;
             let handle = document.allocate_handle();
             let mut definition =
                 document::objects::ImageDefinition::with_dimensions("missing.png", 1, 1);
@@ -973,7 +985,13 @@ mod tests {
         };
         let id = format!("{image:X}");
         assert_eq!(list(&mut app)[0]["kind"], "image");
-        for op in ["xref_reload", "xref_bind", "xref_set_type"] {
+        // An image reloads, but not from a file that is not there.
+        assert_quiet_rejection(
+            &mut app,
+            json!({"op":"xref_reload", "id":id.clone()}),
+            "xref_source_missing",
+        );
+        for op in ["xref_bind", "xref_set_type"] {
             let mut request = json!({"op":op, "id":id.clone()});
             if op == "xref_set_type" {
                 request["reference_type"] = json!("overlay");
@@ -982,12 +1000,69 @@ mod tests {
         }
     }
 
+    /// A raster image given a relative path after the drawing opened is
+    /// drawn once reloaded: the reload resolves the path against the host
+    /// drawing's folder, as opening the drawing does.
+    #[test]
+    fn an_image_reloads_from_a_relative_path_set_after_opening() {
+        let dir = scratch("image_relative_reload");
+        std::fs::create_dir_all(dir.0.join("photos")).expect("create image folder");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 9, 9, 255]))
+            .save(dir.0.join("photos").join("ortho.png"))
+            .expect("write image");
+        let mut app = app_in(&dir.0);
+        let i = app.active_tab;
+        let entity = {
+            let document = &mut app.tabs[i].scene.session.document;
+            let definition_handle = document.allocate_handle();
+            let mut definition =
+                document::objects::ImageDefinition::with_dimensions("missing.png", 8, 8);
+            definition.handle = definition_handle;
+            document.objects.insert(
+                definition_handle,
+                document::objects::ObjectType::ImageDefinition(definition),
+            );
+            let mut image = document::entities::RasterImage::new(
+                "missing.png",
+                document::types::Vector3::ZERO,
+                8.0,
+                8.0,
+            );
+            image.definition_handle = Some(definition_handle);
+            let entity = document
+                .add_entity(document::EntityType::RasterImage(image))
+                .expect("add image");
+            (definition_handle.value(), entity)
+        };
+        let (definition, entity) = entity;
+        let id = format!("{definition:X}");
+        let relative = format!("photos{}ortho.png", std::path::MAIN_SEPARATOR);
+        let set = call(&mut app, json!({"op":"xref_set_path", "id":id.clone(), "path":relative}));
+        assert_eq!(set["ok"], true, "{set}");
+        let reloaded = call(&mut app, json!({"op":"xref_reload", "id":id}));
+        assert_eq!(reloaded["ok"], true, "{reloaded}");
+        let Some(document::EntityType::RasterImage(image)) =
+            app.tabs[i].scene.session.document.get_entity(entity)
+        else {
+            panic!("the image entity");
+        };
+        assert!(
+            Path::new(&image.file_path).is_file(),
+            "the path is resolved to the file: {}",
+            image.file_path
+        );
+        assert!(
+            app.tabs[i].scene.models.images.contains_key(&entity),
+            "the image is drawn"
+        );
+    }
+
     #[test]
     fn image_session_unload_is_undoable_even_when_already_dirty() {
         let scratch = scratch("image-undo");
         let mut app = app_in(&scratch.0);
         let image = {
-            let document = &mut app.tabs[app.active_tab].scene.document;
+            let document = &mut app.tabs[app.active_tab].scene.session.document;
             let handle = document.allocate_handle();
             let mut definition =
                 document::objects::ImageDefinition::with_dimensions("missing.png", 1, 1);
@@ -1031,7 +1106,7 @@ mod tests {
 
         let mut app = app_in(&scratch.0);
         let parent = {
-            let document = &mut app.tabs[app.active_tab].scene.document;
+            let document = &mut app.tabs[app.active_tab].scene.session.document;
             let mut parent = document::tables::BlockRecord::new("MIDDLE");
             parent.flags.is_xref = true;
             parent.xref_path = middle_path.to_string_lossy().into_owned();
@@ -1061,7 +1136,7 @@ mod tests {
         let scratch = scratch("path-errors");
         let mut app = app_in(&scratch.0);
         let id = {
-            let document = &mut app.tabs[app.active_tab].scene.document;
+            let document = &mut app.tabs[app.active_tab].scene.session.document;
             let mut record = document::tables::BlockRecord::new("DISTANT");
             record.flags.is_xref = true;
             record.xref_path = "D:/library/site.dwg".into();
@@ -1088,7 +1163,7 @@ mod tests {
         let scratch = scratch("missing-sources");
         let mut app = app_in(&scratch.0);
         let underlay = {
-            let document = &mut app.tabs[app.active_tab].scene.document;
+            let document = &mut app.tabs[app.active_tab].scene.session.document;
             let handle = document.allocate_handle();
             let mut definition = document::objects::UnderlayDefinition::pdf("missing.pdf", "1");
             definition.handle = handle;
@@ -1102,7 +1177,7 @@ mod tests {
             use document::objects::{
                 ClassObject, ClassObjectData, ObjectType, PointCloudDefinition,
             };
-            let document = &mut app.tabs[app.active_tab].scene.document;
+            let document = &mut app.tabs[app.active_tab].scene.session.document;
             let handle = document.allocate_handle();
             let mut definition = ClassObject::new(ClassObjectData::PointCloudDefinitionEx(
                 PointCloudDefinition {
@@ -1177,7 +1252,7 @@ mod tests {
 
         let mut app = app_in(&scratch.0);
         let id = {
-            let document = &mut app.tabs[app.active_tab].scene.document;
+            let document = &mut app.tabs[app.active_tab].scene.session.document;
             let mut parent = document::tables::BlockRecord::new("MIDDLE");
             parent.flags.is_xref = true;
             parent.xref_path = middle_path.to_string_lossy().into_owned();
@@ -1295,7 +1370,7 @@ mod tests {
         assert_eq!(call(&mut app, json!({"op":"redo"}))["ok"], true);
         let loaded_after_redo = list(&mut app);
         assert_eq!(loaded_after_redo[0]["status"], "loaded");
-        let document = &app.tabs[app.active_tab].scene.document;
+        let document = &app.tabs[app.active_tab].scene.session.document;
         let record = document.block_records.get("site").expect("xref block");
         assert!(document.entities().any(|entity| matches!(
             entity,
@@ -1312,7 +1387,7 @@ mod tests {
         assert!(list(&mut app).is_empty());
         let record = app.tabs[app.active_tab]
             .scene
-            .document
+            .session.document
             .block_records
             .get("site")
             .expect("bound local block");
@@ -1335,7 +1410,7 @@ mod tests {
         let insert_handle = u64::from_str_radix(insert.as_str(), 16).unwrap();
         assert!(app.tabs[app.active_tab]
             .scene
-            .document
+            .session.document
             .get_entity(Handle::new(insert_handle))
             .is_none());
     }
@@ -1348,14 +1423,14 @@ mod tests {
         let (id, _) = placed_reference(&mut app, &source);
         let block = app.tabs[app.active_tab]
             .scene
-            .document
+            .session.document
             .block_records
             .get("site")
             .expect("xref block")
             .handle;
         let original = app.tabs[app.active_tab]
             .scene
-            .document
+            .session.document
             .entities()
             .filter(|entity| entity.common().owner_handle == block)
             .cloned()
@@ -1379,7 +1454,7 @@ mod tests {
         assert_eq!(after, before);
         let retained = app.tabs[app.active_tab]
             .scene
-            .document
+            .session.document
             .entities()
             .filter(|entity| entity.common().owner_handle == block)
             .cloned()

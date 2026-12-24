@@ -31,7 +31,7 @@ fn merge_layers<T: Clone, E>(
 /// Builds a combined material list from the Standard library and (when present)
 /// the project's embedded library. Project entries win on id collision.
 pub fn combined_material_entries(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Vec<CombinedMaterialEntry> {
     combined_material_entries_with_session(project, None)
 }
@@ -39,7 +39,7 @@ pub fn combined_material_entries(
 /// Like [`combined_material_entries`], with a session overlay after project
 /// and before Standard. Project and session win on id; Standard fills gaps.
 pub fn combined_material_entries_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
 ) -> Vec<CombinedMaterialEntry> {
     let standard = load_or_seed();
@@ -59,7 +59,7 @@ pub fn combined_material_entries_with_session(
 /// Builds a combined wall-style list from the Standard library and (when
 /// present) the project's embedded library. Project entries win on id collision.
 pub fn combined_wall_style_entries(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Vec<CombinedWallStyleEntry> {
     combined_wall_style_entries_with_session(project, None)
 }
@@ -67,7 +67,7 @@ pub fn combined_wall_style_entries(
 /// Like [`combined_wall_style_entries`], with a session overlay after project
 /// and before Standard.
 pub fn combined_wall_style_entries_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
 ) -> Vec<CombinedWallStyleEntry> {
     let standard = load_or_seed();
@@ -86,7 +86,7 @@ pub fn combined_wall_style_entries_with_session(
 
 /// Builds a combined opening-style list. Project wins, then session, then Standard.
 pub fn combined_opening_style_entries(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Vec<CombinedOpeningStyleEntry> {
     combined_opening_style_entries_with_session(project, None)
 }
@@ -94,7 +94,7 @@ pub fn combined_opening_style_entries(
 /// Like [`combined_opening_style_entries`], with a session overlay after project
 /// and before Standard.
 pub fn combined_opening_style_entries_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
 ) -> Vec<CombinedOpeningStyleEntry> {
     let standard = load_or_seed();
@@ -113,7 +113,7 @@ pub fn combined_opening_style_entries_with_session(
 
 /// Builds a combined slab-style list. Project wins, then session, then Standard.
 pub fn combined_slab_style_entries(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Vec<CombinedSlabStyleEntry> {
     combined_slab_style_entries_with_session(project, None)
 }
@@ -121,7 +121,7 @@ pub fn combined_slab_style_entries(
 /// Like [`combined_slab_style_entries`], with a session overlay after project
 /// and before Standard.
 pub fn combined_slab_style_entries_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
 ) -> Vec<CombinedSlabStyleEntry> {
     let standard = load_or_seed();
@@ -140,7 +140,7 @@ pub fn combined_slab_style_entries_with_session(
 
 /// Builds a combined structural slab-style list. Project wins, then session, then Standard.
 pub fn combined_slab_structural_style_entries(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Vec<CombinedSlabStructuralStyleEntry> {
     combined_slab_structural_style_entries_with_session(project, None)
 }
@@ -148,7 +148,7 @@ pub fn combined_slab_structural_style_entries(
 /// Like [`combined_slab_structural_style_entries`], with a session overlay after project
 /// and before Standard.
 pub fn combined_slab_structural_style_entries_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
 ) -> Vec<CombinedSlabStructuralStyleEntry> {
     let standard = load_or_seed();
@@ -167,7 +167,7 @@ pub fn combined_slab_structural_style_entries_with_session(
 
 /// Builds a combined floor finish style list. Project wins, then session, then Standard.
 pub fn combined_floor_finish_style_entries(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Vec<CombinedFloorFinishStyleEntry> {
     combined_floor_finish_style_entries_with_session(project, None)
 }
@@ -175,7 +175,7 @@ pub fn combined_floor_finish_style_entries(
 /// Like [`combined_floor_finish_style_entries`], with a session overlay after project
 /// and before Standard.
 pub fn combined_floor_finish_style_entries_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
 ) -> Vec<CombinedFloorFinishStyleEntry> {
     let standard = load_or_seed();
@@ -194,7 +194,7 @@ pub fn combined_floor_finish_style_entries_with_session(
 
 /// Builds a combined section-profile list. Project wins, then session, then Standard.
 pub fn combined_section_profile_entries(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Vec<CombinedSectionProfileEntry> {
     combined_section_profile_entries_with_session(project, None)
 }
@@ -202,7 +202,7 @@ pub fn combined_section_profile_entries(
 /// Like [`combined_section_profile_entries`], with a session overlay after project
 /// and before Standard.
 pub fn combined_section_profile_entries_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
 ) -> Vec<CombinedSectionProfileEntry> {
     let standard = load_or_seed();
@@ -221,14 +221,14 @@ pub fn combined_section_profile_entries_with_session(
 
 /// Merged Standard+Project style library for UI lookups (project wins on id).
 pub fn combined_style_library(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> StyleLibrary {
     combined_style_library_with_session(project, None)
 }
 
 /// Merged Project + Session + Standard library (project, then session, then Standard).
 pub fn combined_style_library_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
 ) -> StyleLibrary {
     let mut lib = StyleLibrary::empty();
@@ -258,14 +258,14 @@ pub fn combined_style_library_with_session(
 
 /// Source of a material id in the combined view, if present.
 pub fn material_library_source(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     id: &str,
 ) -> Option<LibrarySource> {
     material_library_source_with_session(project, None, id)
 }
 
 pub fn material_library_source_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
     id: &str,
 ) -> Option<LibrarySource> {
@@ -277,14 +277,14 @@ pub fn material_library_source_with_session(
 
 /// Source of a wall-style id in the combined view, if present.
 pub fn wall_style_library_source(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     id: &str,
 ) -> Option<LibrarySource> {
     wall_style_library_source_with_session(project, None, id)
 }
 
 pub fn wall_style_library_source_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
     id: &str,
 ) -> Option<LibrarySource> {
@@ -296,14 +296,14 @@ pub fn wall_style_library_source_with_session(
 
 /// Source of an opening-style id in the combined view, if present.
 pub fn opening_style_library_source(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     id: &str,
 ) -> Option<LibrarySource> {
     opening_style_library_source_with_session(project, None, id)
 }
 
 pub fn opening_style_library_source_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
     id: &str,
 ) -> Option<LibrarySource> {
@@ -315,14 +315,14 @@ pub fn opening_style_library_source_with_session(
 
 /// Source of a slab-style id in the combined view, if present.
 pub fn slab_style_library_source(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     id: &str,
 ) -> Option<LibrarySource> {
     slab_style_library_source_with_session(project, None, id)
 }
 
 pub fn slab_style_library_source_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
     id: &str,
 ) -> Option<LibrarySource> {
@@ -334,14 +334,14 @@ pub fn slab_style_library_source_with_session(
 
 /// Source of a floor-finish-style id in the combined view, if present.
 pub fn floor_finish_style_library_source(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     id: &str,
 ) -> Option<LibrarySource> {
     floor_finish_style_library_source_with_session(project, None, id)
 }
 
 pub fn floor_finish_style_library_source_with_session(
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
     session: Option<&StyleLibrary>,
     id: &str,
 ) -> Option<LibrarySource> {

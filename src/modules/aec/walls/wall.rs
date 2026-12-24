@@ -8,10 +8,10 @@ use uuid::Uuid;
 use glam::{DVec2, DVec3};
 
 use crate::command::{CadCommand, CmdOption, CmdResult, WorkingPlane};
-use crate::modules::aec::engine::join_ops::auto_join_committed_wall_segment;
-use crate::modules::aec::engine::wall_regen::{erase_wall_live_preview_companions, regenerate_wall_representation, tessellate_bulge_segment};
-use crate::modules::aec::engine::xdata::{resolve_wall_style_layers, wall_from_entity, wall_record_for_wall, AEC_APPID};
-use crate::modules::aec::engine::{self, StyleLibrary, Wall, WallJustification, WallLayer};
+use crate::app::aec::engine::join_ops::auto_join_committed_wall_segment;
+use crate::app::aec::engine::wall_regen::{erase_wall_live_preview_companions, regenerate_wall_representation, tessellate_bulge_segment};
+use crate::app::aec::engine::xdata::{resolve_wall_style_layers, wall_from_entity, wall_record_for_wall, AEC_APPID};
+use crate::app::aec::engine::{self, StyleLibrary, Wall, WallJustification, WallLayer};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -148,7 +148,7 @@ impl WallCommand {
 
     pub fn with_storey_planes(
         mut self,
-        storey: &crate::modules::aec::engine::project::StoreyRef,
+        storey: &crate::app::aec::engine::project::StoreyRef,
     ) -> Self {
         self.wall.bind_storey_planes(storey, 0.0, 0.0);
         self
@@ -285,7 +285,7 @@ impl WallCommand {
             .collect();
         self.live_handle = None;
         self.live_contour_handle = None;
-        CmdResult::CommitEntity(entity)
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity))
     }
 
     fn build_entity(&self) -> Option<EntityType> {
@@ -442,17 +442,17 @@ impl WallCommand {
                 if let (Some(c), None) = (&contour, self.live_contour_handle) {
                     // We just gained a contour (e.g. style assigned mid-draw);
                     // replace the single axis with both axis + contour.
-                    CmdResult::ReplaceEntity(h_axis, vec![a, c.clone()])
+                    CmdResult::Edit(crate::command::result::DocumentEdit::ReplaceEntity(h_axis, vec![a, c.clone()]))
                 } else if let (None, Some(h_contour)) = (&contour, self.live_contour_handle) {
                     // Style removed mid-draw? Rare, but handle it by replacing
                     // both with just the axis.
-                    CmdResult::ReplaceManyContinue(vec![(h_axis, vec![a]), (h_contour, vec![])])
+                    CmdResult::Edit(crate::command::result::DocumentEdit::ReplaceManyContinue(vec![(h_axis, vec![a]), (h_contour, vec![])]))
                 } else {
                     let mut updates = vec![(h_axis, a)];
                     if let (Some(c), Some(h_contour)) = (contour, self.live_contour_handle) {
                         updates.push((h_contour, c));
                     }
-                    CmdResult::UpdateLiveEntities { updates, finish }
+                    CmdResult::Edit(crate::command::result::DocumentEdit::UpdateLiveEntities { updates, finish })
                 }
             }
             (Some(a), None) => {
@@ -460,7 +460,7 @@ impl WallCommand {
                 if let Some(c) = contour {
                     entities.push(c);
                 }
-                CmdResult::CommitLiveEntities(entities)
+                CmdResult::Edit(crate::command::result::DocumentEdit::CommitLiveEntities(entities))
             }
             (None, _) => CmdResult::Cancel,
         }
@@ -631,15 +631,6 @@ impl CadCommand for WallCommand {
         ]
     }
 
-    fn set_ctrl(&mut self, ctrl: bool) {
-        if ctrl && !self.ctrl_was_down {
-            self.justification = self.justification.next();
-            // In a real CLI we would use CmdResult::Log, but set_ctrl doesn't
-            // return it. Toggling the prompt is the next best thing for
-            // live feedback.
-        }
-        self.ctrl_was_down = ctrl;
-    }
 
     fn on_preview_wires(&mut self, pt: DVec3) -> Vec<WireModel> {
         if self.vertices.is_empty() {
@@ -782,7 +773,7 @@ impl CadCommand for WallCommand {
             return;
         };
         let is_wall = scene
-            .document
+            .session.document
             .get_entity(wall_handle)
             .is_some_and(|e| wall_from_entity(e).is_some());
         if !is_wall {
@@ -811,18 +802,6 @@ impl CadCommand for WallCommand {
         self.live_contour_handle = handles.get(1).copied();
     }
 
-    fn on_entity_replaced(&mut self, old: Handle, new_handles: &[Handle]) {
-        if Some(old) == self.live_handle {
-            self.live_handle = new_handles.first().copied();
-            if new_handles.len() > 1 {
-                self.live_contour_handle = Some(new_handles[1]);
-            }
-        } else if Some(old) == self.live_contour_handle {
-            if new_handles.is_empty() {
-                self.live_contour_handle = None;
-            }
-        }
-    }
 
     fn on_enter(&mut self) -> CmdResult {
         self.start_dimension_prompt()
@@ -962,6 +941,39 @@ impl CadCommand for WallCommand {
                 self.sync_live_if_previewable(false)
             }
             _ => CmdResult::NeedPoint,
+        }
+    }
+    fn modifier_keys_mut(&mut self) -> Option<&mut dyn crate::command::ModifierKeys> {
+        Some(self)
+    }
+    fn document_feedback_mut(&mut self) -> Option<&mut dyn crate::command::DocumentFeedback> {
+        Some(self)
+    }
+}
+
+impl crate::command::ModifierKeys for WallCommand {
+    fn set_ctrl(&mut self, ctrl: bool) {
+        if ctrl && !self.ctrl_was_down {
+            self.justification = self.justification.next();
+            // In a real CLI we would use CmdResult::Log, but set_ctrl doesn't
+            // return it. Toggling the prompt is the next best thing for
+            // live feedback.
+        }
+        self.ctrl_was_down = ctrl;
+    }
+}
+
+impl crate::command::DocumentFeedback for WallCommand {
+    fn on_entity_replaced(&mut self, old: Handle, new_handles: &[Handle]) {
+        if Some(old) == self.live_handle {
+            self.live_handle = new_handles.first().copied();
+            if new_handles.len() > 1 {
+                self.live_contour_handle = Some(new_handles[1]);
+            }
+        } else if Some(old) == self.live_contour_handle {
+            if new_handles.is_empty() {
+                self.live_contour_handle = None;
+            }
         }
     }
 }

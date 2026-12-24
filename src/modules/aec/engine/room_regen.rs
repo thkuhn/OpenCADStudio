@@ -179,7 +179,7 @@ pub fn regenerate_room_representation_with_display(
     _lib: Option<&StyleLibrary>,
     display: RoomDisplay,
 ) -> Option<()> {
-    let entity = scene.document.get_entity(room_handle)?.clone();
+    let entity = scene.session.document.get_entity(room_handle)?.clone();
     let mut room = room_from_entity(&entity)?;
     let points = room_boundary_points(&entity);
     if points.len() < 3 {
@@ -198,10 +198,10 @@ pub fn regenerate_room_representation_with_display(
     room.stamp_pos = Some(stamp_pos);
 
     // Update XDATA on carrier entity
-    write_room_record(&mut scene.document, room_handle, &room);
+    write_room_record(&mut scene.session.document, room_handle, &room);
 
     let retained_stamp_scale = room_stamp_handle(scene, room_handle).and_then(|stamp_handle| {
-        super::annotative_label::native_annotation_scale(&scene.document, stamp_handle)
+        super::annotative_label::native_annotation_scale(&scene.session.document, stamp_handle)
     });
 
     // Remove old derived display children
@@ -275,7 +275,7 @@ pub fn regenerate_room_representation_with_display(
     if display.stamp {
         let stamp_handle = scene.add_entity(stamp_entity);
         let _ = super::annotative_label::bind_annotative_mtext(
-            &mut scene.document,
+            &mut scene.session.document,
             stamp_handle,
             retained_stamp_scale,
         );
@@ -327,7 +327,7 @@ pub fn regenerate_room_representation_with_display(
                     [0.6, 0.6, 0.6, 0.7],
                 ) {
                     let hatch_handle = scene.add_hatch(model, None, None);
-                    if let Some(e) = scene.document.get_entity_mut(hatch_handle) {
+                    if let Some(e) = scene.session.document.get_entity_mut(hatch_handle) {
                         e.as_entity_mut()
                             .set_layer(AEC_ROOM_HATCH_LAYER.to_string());
                         e.common_mut().owner_handle = room_handle;
@@ -346,7 +346,7 @@ pub fn regenerate_room_representation_with_display(
                         [0.6, 0.6, 0.6, 0.7],
                     ) {
                         let hatch_handle = scene.add_hatch(model, None, None);
-                        if let Some(e) = scene.document.get_entity_mut(hatch_handle) {
+                        if let Some(e) = scene.session.document.get_entity_mut(hatch_handle) {
                             e.as_entity_mut()
                                 .set_layer(AEC_ROOM_HATCH_LAYER.to_string());
                             e.common_mut().owner_handle = room_handle;
@@ -377,7 +377,7 @@ pub fn regenerate_room_representation_with_display(
                     [0.4, 0.6, 0.8, 0.6],
                 ) {
                     let hatch_handle = scene.add_hatch(model, None, None);
-                    if let Some(e) = scene.document.get_entity_mut(hatch_handle) {
+                    if let Some(e) = scene.session.document.get_entity_mut(hatch_handle) {
                         e.as_entity_mut()
                             .set_layer(AEC_ROOM_CEILING_HATCH_LAYER.to_string());
                         e.common_mut().owner_handle = room_handle;
@@ -395,10 +395,10 @@ pub fn regenerate_room_representation_with_display(
     }
 
     // Register all child handles in owner index
-    owner_index::set_children(&mut scene.document, room_handle, &child_handles);
+    owner_index::set_children(&mut scene.session.document, room_handle, &child_handles);
 
     // Synchronize any existing room schedule tables in the drawing
-    crate::modules::aec::rooms::schedule::update_all_room_schedules(scene);
+    crate::app::aec::rooms::schedule::update_all_room_schedules(scene);
 
     Some(())
 }
@@ -407,7 +407,7 @@ pub fn regenerate_room_representation_with_display(
 mod tests {
     use super::*;
     use crate::entities::traits::EntityTypeOps;
-    use crate::modules::aec::engine::room::RoomFinish;
+    use crate::app::aec::engine::room::RoomFinish;
     use crate::scene::model::object::GripMenuAction;
 
     #[test]
@@ -423,37 +423,37 @@ mod tests {
 
         let mut room = Room::from_polygon("Wohnzimmer", &pts, 2.5, 0).with_number("EG-01");
         room.floor_finish = Some(vec![RoomFinish::new("Parkett", 0.015).with_hatch("ANSI31")]);
-        write_room_record(&mut scene.document, room_h, &room);
+        write_room_record(&mut scene.session.document, room_h, &room);
 
         assert!(regenerate_room_representation(&mut scene, room_h, None).is_some());
 
-        let room_before = room_from_entity(scene.document.get_entity(room_h).unwrap()).unwrap();
+        let room_before = room_from_entity(scene.session.document.get_entity(room_h).unwrap()).unwrap();
         assert!((room_before.area - 100.0).abs() < 1e-4);
 
         // 1. Add vertex at edge 0 midpoint (between (0,0) and (10,0)) -> new vertex at (5,0)
-        let ent = scene.document.get_entity_mut(room_h).unwrap();
+        let ent = scene.session.document.get_entity_mut(room_h).unwrap();
         ent.apply_grip_menu(4, GripMenuAction::AddVertex);
-        let pl_after_add = match scene.document.get_entity(room_h).unwrap() {
+        let pl_after_add = match scene.session.document.get_entity(room_h).unwrap() {
             EntityType::LwPolyline(p) => p.clone(),
             _ => panic!("expected LwPolyline"),
         };
         assert_eq!(pl_after_add.vertices.len(), 5);
 
         // Move the added vertex (index 1) to (5, -2) to change the area
-        let ent = scene.document.get_entity_mut(room_h).unwrap();
+        let ent = scene.session.document.get_entity_mut(room_h).unwrap();
         if let EntityType::LwPolyline(pl) = ent {
             pl.vertices[1].location = Vector2::new(5.0, -2.0);
         }
 
         assert!(regenerate_room_representation(&mut scene, room_h, None).is_some());
-        let room_after_move = room_from_entity(scene.document.get_entity(room_h).unwrap()).unwrap();
+        let room_after_move = room_from_entity(scene.session.document.get_entity(room_h).unwrap()).unwrap();
         // Area is now 100 + triangle (base 10, height 2 / 2 = 10) = 110.0
         assert!((room_after_move.area - 110.0).abs() < 1e-4);
 
         // 2. Remove vertex at index 1
-        let ent = scene.document.get_entity_mut(room_h).unwrap();
+        let ent = scene.session.document.get_entity_mut(room_h).unwrap();
         ent.apply_grip_menu(1, GripMenuAction::RemoveVertex);
-        let pl_after_remove = match scene.document.get_entity(room_h).unwrap() {
+        let pl_after_remove = match scene.session.document.get_entity(room_h).unwrap() {
             EntityType::LwPolyline(p) => p.clone(),
             _ => panic!("expected LwPolyline"),
         };
@@ -461,7 +461,7 @@ mod tests {
 
         assert!(regenerate_room_representation(&mut scene, room_h, None).is_some());
         let room_after_remove_entity =
-            room_from_entity(scene.document.get_entity(room_h).unwrap()).unwrap();
+            room_from_entity(scene.session.document.get_entity(room_h).unwrap()).unwrap();
         assert!((room_after_remove_entity.area - 100.0).abs() < 1e-4);
     }
 
@@ -481,7 +481,7 @@ mod tests {
         room.ceiling_finish = Some(vec![
             RoomFinish::new("Acoustic Grid", 0.20).with_hatch("ANSI31")
         ]);
-        write_room_record(&mut scene.document, room_h, &room);
+        write_room_record(&mut scene.session.document, room_h, &room);
 
         assert!(regenerate_room_representation(&mut scene, room_h, None).is_some());
 
@@ -491,7 +491,7 @@ mod tests {
 
         // Verify stamp contents
         let stamp_h = room_stamp_handle(&scene, room_h).expect("Room stamp should exist");
-        if let Some(EntityType::MText(mtext)) = scene.document.get_entity(stamp_h) {
+        if let Some(EntityType::MText(mtext)) = scene.session.document.get_entity(stamp_h) {
             assert!(mtext.value.contains("Office"));
             assert!(mtext.value.contains("101"));
             assert!(mtext
@@ -509,9 +509,9 @@ mod tests {
     #[test]
     fn room_stamp_keeps_its_native_annotation_scale_after_regeneration() {
         let mut scene = Scene::new();
-        scene.document.header.current_annotation_scale = "1:50".to_string();
+        scene.session.document.header.current_annotation_scale = "1:50".to_string();
         let native_scale = crate::scene::annotative::ensure_scale_object(
-            &mut scene.document,
+            &mut scene.session.document,
             &codec::objects::Scale::new("1:50", 1.0, 50.0),
         );
 
@@ -523,34 +523,34 @@ mod tests {
         boundary.is_closed = true;
         let room_handle = scene.add_entity(EntityType::LwPolyline(boundary));
         let room = Room::from_polygon("Office", &points, 2.8, 0);
-        write_room_record(&mut scene.document, room_handle, &room);
+        write_room_record(&mut scene.session.document, room_handle, &room);
 
         assert!(regenerate_room_representation(&mut scene, room_handle, None).is_some());
         let first_stamp = room_stamp_handle(&scene, room_handle).expect("first room stamp");
         assert_eq!(
-            super::super::annotative_label::native_annotation_scale(&scene.document, first_stamp),
+            super::super::annotative_label::native_annotation_scale(&scene.session.document, first_stamp),
             Some(native_scale)
         );
 
-        scene.document.header.current_annotation_scale = "1:20".to_string();
+        scene.session.document.header.current_annotation_scale = "1:20".to_string();
         let _ = crate::scene::annotative::ensure_scale_object(
-            &mut scene.document,
+            &mut scene.session.document,
             &codec::objects::Scale::new("1:20", 1.0, 20.0),
         );
         assert!(regenerate_room_representation(&mut scene, room_handle, None).is_some());
 
         let second_stamp = room_stamp_handle(&scene, room_handle).expect("regenerated room stamp");
         assert_eq!(
-            super::super::annotative_label::native_annotation_scale(&scene.document, second_stamp),
+            super::super::annotative_label::native_annotation_scale(&scene.session.document, second_stamp),
             Some(native_scale)
         );
         assert!(matches!(
-            scene.document.get_entity(second_stamp),
+            scene.session.document.get_entity(second_stamp),
             Some(EntityType::MText(mtext))
                 if mtext.is_annotative && (mtext.height - 0.22).abs() < 1.0e-9
         ));
         assert_eq!(
-            crate::scene::annotative::object_scale_memberships(&scene.document, second_stamp).len(),
+            crate::scene::annotative::object_scale_memberships(&scene.session.document, second_stamp).len(),
             1
         );
     }

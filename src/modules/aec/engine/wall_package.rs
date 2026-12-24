@@ -57,18 +57,18 @@ pub(crate) fn wall_rep_owner_from_entity(entity: &EntityType) -> Option<Handle> 
 
 pub(crate) fn collect_wall_display_children(scene: &Scene, owner: Handle) -> Vec<Handle> {
     let mut out = Vec::new();
-    if let Some(entity) = scene.document.get_entity(owner) {
+    if let Some(entity) = scene.session.document.get_entity(owner) {
         if let Some(wall) = wall_from_entity(entity) {
             out.extend(wall.derived_handles);
         }
     }
-    for h in engine::owner_index::children_of(&scene.document, owner) {
+    for h in engine::owner_index::children_of(&scene.session.document, owner) {
         if out.contains(&h) {
             continue;
         }
         // Openings (and their OPENING_REP children) share CHILD_HANDLES with
         // wall display children; they must not be erased as wall representation.
-        if let Some(entity) = scene.document.get_entity(h) {
+        if let Some(entity) = scene.session.document.get_entity(h) {
             if opening_from_entity(entity, h).is_some()
                 || engine::opening_display::opening_rep_owner_from_entity(entity).is_some()
             {
@@ -77,7 +77,7 @@ pub(crate) fn collect_wall_display_children(scene: &Scene, owner: Handle) -> Vec
         }
         out.push(h);
     }
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let handle = entity.common().handle;
         if handle == owner {
             continue;
@@ -98,10 +98,10 @@ pub(crate) fn reuse_or_add_wall_contour(
     owner_handle: Option<Handle>,
 ) -> Handle {
     while let Some(handle) = reusable.pop() {
-        if scene.document.get_entity(handle).is_none() {
+        if scene.session.document.get_entity(handle).is_none() {
             continue;
         }
-        if let Some(EntityType::LwPolyline(dst)) = scene.document.get_entity_mut(handle) {
+        if let Some(EntityType::LwPolyline(dst)) = scene.session.document.get_entity_mut(handle) {
             dst.vertices = pl.vertices;
             dst.is_closed = pl.is_closed;
             dst.elevation = pl.elevation;
@@ -114,7 +114,7 @@ pub(crate) fn reuse_or_add_wall_contour(
     }
     let mut entity = EntityType::LwPolyline(pl);
     if let Some(owner) = owner_handle {
-        if !owner.is_null() && owner != scene.document.header.model_space_block_handle {
+        if !owner.is_null() && owner != scene.session.document.header.model_space_block_handle {
             entity.common_mut().owner_handle = owner;
         }
     }
@@ -122,7 +122,7 @@ pub(crate) fn reuse_or_add_wall_contour(
 }
 
 pub(crate) fn clicked_sample_xy(scene: &Scene, handle: Handle) -> Vec<(f64, f64)> {
-    match scene.document.get_entity(handle) {
+    match scene.session.document.get_entity(handle) {
         Some(EntityType::LwPolyline(pl)) => {
             if pl.vertices.len() < 3 {
                 return Vec::new();
@@ -133,7 +133,7 @@ pub(crate) fn clicked_sample_xy(scene: &Scene, handle: Handle) -> Vec<(f64, f64)
                 .collect()
         }
         Some(EntityType::Hatch(_)) => {
-            let Some(model) = scene.hatches.get(&handle) else {
+            let Some(model) = scene.models.hatches.get(&handle) else {
                 return Vec::new();
             };
             let (ox, oy) = (model.world_origin[0], model.world_origin[1]);
@@ -151,7 +151,7 @@ pub(crate) fn clicked_sample_xy(scene: &Scene, handle: Handle) -> Vec<(f64, f64)
         }
         Some(EntityType::Solid3D(solid)) => {
             let mut samples = Vec::new();
-            if let Some(mesh) = scene.meshes.get(&handle) {
+            if let Some(mesh) = scene.models.meshes.get(&handle) {
                 let [xmin, ymin, xmax, ymax] = mesh.world_aabb;
                 if xmin.is_finite() && ymin.is_finite() && xmax.is_finite() && ymax.is_finite() {
                     samples.extend([
@@ -191,7 +191,7 @@ pub(crate) fn resolve_wall_package_by_geometry(scene: &Scene, clicked: Handle) -
         return None;
     }
     let mut best: Option<(Handle, f64)> = None;
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let Some(wall) = wall_from_entity(entity) else {
             continue;
         };
@@ -231,7 +231,7 @@ pub(crate) fn resolve_wall_package_by_geometry(scene: &Scene, clicked: Handle) -
 }
 
 pub fn resolve_wall_package(scene: &Scene, clicked: Handle) -> Handle {
-    let Some(entity) = scene.document.get_entity(clicked) else {
+    let Some(entity) = scene.session.document.get_entity(clicked) else {
         return clicked;
     };
     if opening_from_entity(entity, clicked).is_some()
@@ -243,25 +243,25 @@ pub fn resolve_wall_package(scene: &Scene, clicked: Handle) -> Handle {
         return clicked;
     }
     if let Some(axis) = wall_rep_owner_from_entity(entity) {
-        if scene.document.get_entity(axis).is_some() {
+        if scene.session.document.get_entity(axis).is_some() {
             return axis;
         }
     }
     // Fallback: the clicked entity is listed on a wall's derived_handles /
     // CHILD_HANDLES even if child XDATA was stripped (DWG round-trip / merge).
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let owner = entity.common().handle;
         if let Some(wall) = wall_from_entity(entity) {
             if wall.derived_handles.iter().any(|h| *h == clicked) {
                 return owner;
             }
         }
-        if engine::owner_index::children_of(&scene.document, owner)
+        if engine::owner_index::children_of(&scene.session.document, owner)
             .iter()
             .any(|h| *h == clicked)
             && wall_from_entity(entity).is_some()
             && opening_from_entity(
-                scene.document.get_entity(clicked).unwrap_or(entity),
+                scene.session.document.get_entity(clicked).unwrap_or(entity),
                 clicked,
             )
             .is_none()
@@ -292,7 +292,7 @@ pub fn expand_handles_for_wall_packages(scene: &Scene, handles: &[Handle]) -> Ve
             continue;
         }
         let owner = resolve_wall_package(scene, handle);
-        if scene.document.get_entity(owner).is_some_and(|e| wall_from_entity(e).is_some()) {
+        if scene.session.document.get_entity(owner).is_some_and(|e| wall_from_entity(e).is_some()) {
             for package in wall_package_handles(scene, owner) {
                 if seen.insert(package) {
                     out.push(package);
@@ -345,7 +345,7 @@ pub fn wall_axis_snap_wires(
     scene: &Scene,
     wires: std::sync::Arc<Vec<WireModel>>,
 ) -> std::sync::Arc<Vec<WireModel>> {
-    if scene.document.layers.get(AEC_WALL_AXIS_LAYER).is_none() {
+    if scene.session.document.layers.get(AEC_WALL_AXIS_LAYER).is_none() {
         return wires;
     }
     let mut filtered: Vec<WireModel> = wires
@@ -358,7 +358,7 @@ pub fn wall_axis_snap_wires(
         .collect();
 
     let axis_entities: Vec<EntityType> = scene
-        .document
+        .session.document
         .entities()
         .filter(|e| is_wall_axis_entity(e))
         .cloned()
@@ -389,9 +389,9 @@ pub(crate) fn is_derived_display_solid(entity: &EntityType) -> bool {
 
 /// Remove `wall` from every peer's `JOINED_PEERS` list and clear its own.
 pub fn unlink_all_wall_peers(scene: &mut Scene, wall: Handle) {
-    let peers = engine::owner_index::peers_of(&scene.document, wall);
+    let peers = engine::owner_index::peers_of(&scene.session.document, wall);
     for peer in peers {
-        engine::owner_index::unlink_peers(&mut scene.document, wall, peer);
+        engine::owner_index::unlink_peers(&mut scene.session.document, wall, peer);
     }
 }
 
@@ -408,7 +408,7 @@ pub fn expand_with_wall_derived_handles(scene: &Scene, handles: &mut Vec<Handle>
     for handle in handles.iter() {
         let owner = resolve_wall_package(scene, *handle);
         extra.push(owner);
-        let Some(entity) = scene.document.get_entity(owner) else {
+        let Some(entity) = scene.session.document.get_entity(owner) else {
             continue;
         };
         let Some(record) = read_aec_record(entity) else {
@@ -422,7 +422,7 @@ pub fn expand_with_wall_derived_handles(scene: &Scene, handles: &mut Vec<Handle>
             if let Some(v2) = wall_from_entity(entity) {
                 extra.extend(v2.derived_handles.iter().copied());
             }
-            for child in engine::owner_index::children_of(&scene.document, owner) {
+            for child in engine::owner_index::children_of(&scene.session.document, owner) {
                 extra.push(child);
                 extra.extend(engine::opening_display::collect_opening_display_children(
                     scene, child,
@@ -437,7 +437,7 @@ pub fn expand_with_wall_derived_handles(scene: &Scene, handles: &mut Vec<Handle>
         }
     }
     for h in extra {
-        if !handles.contains(&h) && scene.document.get_entity(h).is_some() {
+        if !handles.contains(&h) && scene.session.document.get_entity(h).is_some() {
             handles.push(h);
         }
     }
@@ -459,7 +459,7 @@ pub fn is_wall_pick_target(scene: &Scene, handle: Handle) -> bool {
     }
     let axis = resolve_wall_package(scene, handle);
     scene
-        .document
+        .session.document
         .get_entity(axis)
         .is_some_and(|e| wall_thickness_and_height(e).is_some())
 }
@@ -476,7 +476,7 @@ pub(crate) fn is_wall_axis_xdata(entity: &EntityType) -> bool {
 /// Collect every wall axis handle in the document (excluding derived geometry).
 pub(crate) fn all_wall_axis_handles(scene: &Scene) -> Vec<Handle> {
     scene
-        .document
+        .session.document
         .entities()
         .filter(|e| is_wall_axis_xdata(e))
         .map(|e| e.common().handle)
@@ -500,12 +500,12 @@ pub fn wall_package_handles(scene: &Scene, wall_handle: Handle) -> Vec<Handle> {
 ///
 /// If the host entity belongs to an XREF block record, returns its owner handle and the XREF name prefix (e.g. `"XREF|"`).
 pub fn wall_owner_and_layer_prefix(scene: &Scene, host_handle: Handle) -> (Handle, Option<String>) {
-    let Some(entity) = scene.document.get_entity(host_handle) else {
+    let Some(entity) = scene.session.document.get_entity(host_handle) else {
         return (Handle::NULL, None);
     };
     let owner = entity.common().owner_handle;
-    if !owner.is_null() && owner != scene.document.header.model_space_block_handle {
-        if let Some(br) = scene.document.block_records.iter().find(|br| br.handle == owner) {
+    if !owner.is_null() && owner != scene.session.document.header.model_space_block_handle {
+        if let Some(br) = scene.session.document.block_records.iter().find(|br| br.handle == owner) {
             if !br.name.is_empty() {
                 return (owner, Some(format!("{}|", br.name)));
             }

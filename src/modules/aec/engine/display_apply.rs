@@ -313,7 +313,7 @@ pub fn apply_display_config_to_scene_with_representation(
     super::wall_regen::set_solid_reuse_token(Some(reuse_token));
     let mut touched = Vec::new();
     for wall_handle in all_wall_axis_handles(scene) {
-        let Some(entity) = scene.document.get_entity(wall_handle) else {
+        let Some(entity) = scene.session.document.get_entity(wall_handle) else {
             continue;
         };
         let Some(wall) = wall_from_entity(entity) else {
@@ -365,7 +365,7 @@ pub fn apply_display_config_to_scene_with_representation(
 
     // Regenerates every slab under the active DisplayConfig / representation mode.
     for slab_handle in super::slab_package::all_slab_carrier_handles(scene) {
-        let Some(entity) = scene.document.get_entity(slab_handle) else {
+        let Some(entity) = scene.session.document.get_entity(slab_handle) else {
             continue;
         };
         let Some(slab) = super::slab_xdata::slab_from_entity(entity) else {
@@ -472,16 +472,16 @@ mod slab_display_tests {
     use super::*;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
-    use crate::modules::aec::engine::display_component::{
+    use crate::app::aec::engine::display_component::{
         RepresentationMode, SlabComponentSlot,
     };
-    use crate::modules::aec::engine::plan_view::{
+    use crate::app::aec::engine::plan_view::{
         DisplayConfig, PlanningStage, ViewType,
     };
-    use crate::modules::aec::engine::slab::{Slab, SlabLayer};
-    use crate::modules::aec::engine::slab_package::all_slab_carrier_handles;
-    use crate::modules::aec::engine::slab_xdata::{slab_from_entity, write_slab_record};
-    use crate::modules::aec::engine::wall_style::LayerFunction;
+    use crate::app::aec::engine::slab::{Slab, SlabLayer};
+    use crate::app::aec::engine::slab_package::all_slab_carrier_handles;
+    use crate::app::aec::engine::slab_xdata::{slab_from_entity, write_slab_record};
+    use crate::app::aec::engine::wall_style::LayerFunction;
     use crate::scene::Scene;
 
     fn add_test_slab(scene: &mut Scene) -> Handle {
@@ -498,7 +498,7 @@ mod slab_display_tests {
             0.20,
             LayerFunction::Structural,
         )];
-        assert!(write_slab_record(&mut scene.document, handle, &slab));
+        assert!(write_slab_record(&mut scene.session.document, handle, &slab));
         handle
     }
 
@@ -525,7 +525,7 @@ mod slab_display_tests {
             touched.contains(&handle),
             "display apply should touch the slab carrier"
         );
-        let entity = scene.document.get_entity(handle).expect("slab entity");
+        let entity = scene.session.document.get_entity(handle).expect("slab entity");
         let slab = slab_from_entity(entity).expect("slab xdata");
         // 2D mode should still keep the slab record intact.
         assert_eq!(slab.style_id, "style_slab_concrete_20");
@@ -536,7 +536,7 @@ mod slab_display_tests {
     #[test]
     fn slab_xdata_handles_are_typed_for_xref_remapping() {
         use acadrust::xdata::XDataValue;
-        use crate::modules::aec::engine::slab_xdata::slab_record_for_slab;
+        use crate::app::aec::engine::slab_xdata::slab_record_for_slab;
 
         let mut slab = Slab::new("s", 1);
         slab.derived_handles = vec![Handle::from(11u64), Handle::from(12u64)];

@@ -139,7 +139,9 @@ fn heap_breakdown(wires: &[WireModel]) -> Vec<(&'static str, usize)> {
     let mut taper = 0;
     for wire in wires {
         let elem = |n: usize, bytes: usize| n * bytes;
-        points += elem(wire.points.capacity(), v3);
+        // WirePoints has no public capacity (owned Vec cap or shared range
+        // is private); count the resident slice length instead.
+        points += elem(wire.points.len(), v3);
         points_low += wire.points_low.allocated_bytes();
         tris += elem(
             wire.fill_tris.capacity() + wire.fill_tris_low.capacity(),
@@ -184,7 +186,7 @@ fn heap_breakdown(wires: &[WireModel]) -> Vec<(&'static str, usize)> {
 fn main() {
     let before_build = live();
     let mut scene = build_scene();
-    let cam = scene.camera.borrow().clone();
+    let cam = scene.view_state.camera.borrow().clone();
     let wires = scene.model_tile_wires_arc(0, &cam, 1.0, 1.0);
     let resident = live() - before_build;
     let wire_count = wires.len();

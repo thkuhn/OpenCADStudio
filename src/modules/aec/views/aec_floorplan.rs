@@ -11,11 +11,11 @@ use crate::command::{
     CadCommand, CmdOption, CmdResult, LiveCommandField, LiveCommandProperties, LiveFieldValue,
     WorkingPlane,
 };
-use crate::modules::aec::engine::views::carrier::{
+use crate::app::aec::engine::views::carrier::{
     create_view_carrier, sync_carrier_primitives, write_view_carrier_definitions,
 };
-use crate::modules::aec::engine::views::floorplan_engine::{derive_floorplan_view, FloorPlanEngineOptions};
-use crate::modules::aec::engine::views::*;
+use crate::app::aec::engine::views::floorplan_engine::{derive_floorplan_view, FloorPlanEngineOptions};
+use crate::app::aec::engine::views::*;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -87,8 +87,8 @@ impl FloorPlanCommand {
         &mut self,
         scene: &mut Scene,
         insertion_pt: Point2,
-        display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-        style_library: &crate::modules::aec::engine::library::StyleLibrary,
+        display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+        style_library: &crate::app::aec::engine::library::StyleLibrary,
         active_name: Option<&str>,
     ) -> Option<Handle> {
         let (axes, view_kind) = match self.kind {
@@ -117,7 +117,7 @@ impl FloorPlanCommand {
         let z_max = Metres::new(self.z_max).ok()?;
         let z_range = VerticalRange::new(z_min, z_max).ok()?;
 
-        let collector = SceneGeometryCollector::collect_from_document(&scene.document, ModelId::new());
+        let collector = SceneGeometryCollector::collect_from_document(&scene.session.document, ModelId::new());
         let (origin_x, origin_y) = if let Some((b_min, _)) = collector.bounding_box_2d() {
             (b_min.x_m, b_min.y_m)
         } else {
@@ -150,9 +150,9 @@ impl FloorPlanCommand {
             revisions: Default::default(),
         };
 
-        let display_config = crate::modules::aec::engine::views::style_resolver::resolve_view_display_config(
+        let display_config = crate::app::aec::engine::views::style_resolver::resolve_view_display_config(
             display_config_library,
-            crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+            crate::app::aec::engine::plan_view::ViewType::FloorPlan,
             Some(model_view.profile_id.as_uuid()),
             active_name,
         );
@@ -170,7 +170,7 @@ impl FloorPlanCommand {
         ).unwrap_or_default();
 
         let mut carrier = create_view_carrier(
-            &mut scene.document,
+            &mut scene.session.document,
             viewpoint.id,
             model_view.id,
             insertion_pt,
@@ -179,8 +179,8 @@ impl FloorPlanCommand {
             UpdatePolicy::Automatic,
         ).ok()?;
 
-        let _ = sync_carrier_primitives(&mut scene.document, &mut carrier, &primitives);
-        write_view_carrier_definitions(&mut scene.document, carrier.handle, &viewpoint, &model_view);
+        let _ = sync_carrier_primitives(&mut scene.session.document, &mut carrier, &primitives);
+        write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &viewpoint, &model_view);
         scene.bump_geometry();
 
         self.last_committed = Some(carrier.handle);
@@ -301,8 +301,8 @@ pub fn aec_floorplan_do(
     scene: &mut Scene,
     command_line: &mut CommandLine,
     args: &str,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> Option<Handle> {
     // Format: kind_code|name|cut_height|z_min|z_max|ins_x,ins_y
@@ -356,8 +356,8 @@ mod tests {
         let mut cmd = FloorPlanCommand::new_floorplan();
         let mut scene = Scene::new();
         cmd.on_point(DVec3::new(10.0, 10.0, 0.0));
-        let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-        let style_library = crate::modules::aec::engine::library::StyleLibrary::default();
+        let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+        let style_library = crate::app::aec::engine::library::StyleLibrary::default();
         let handle = cmd.commit_plan_view(
             &mut scene,
             Point2::new(10.0, 10.0),
@@ -373,8 +373,8 @@ mod tests {
         let mut cmd = FloorPlanCommand::new_rcp();
         let mut scene = Scene::new();
         cmd.on_point(DVec3::new(10.0, 10.0, 0.0));
-        let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-        let style_library = crate::modules::aec::engine::library::StyleLibrary::default();
+        let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+        let style_library = crate::app::aec::engine::library::StyleLibrary::default();
         let handle = cmd.commit_plan_view(
             &mut scene,
             Point2::new(10.0, 10.0),

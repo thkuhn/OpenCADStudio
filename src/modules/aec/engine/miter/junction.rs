@@ -309,7 +309,7 @@ pub fn mitered_junction_layer_footprints_with_overrides(
         let prev = &rays[(ri + n_rays - 1) % n_rays];
         let ov_self = overrides.get(wi).and_then(|o| o.as_ref());
         let ov_partner = overrides.get(prev.wall_index).and_then(|o| o.as_ref());
-        let ov_merged = crate::modules::aec::engine::join::merge_partner_junction_override(
+        let ov_merged = crate::app::aec::engine::join::merge_partner_junction_override(
             ov_self, ov_partner,
         );
         let Some(ov) = ov_merged.as_ref() else {

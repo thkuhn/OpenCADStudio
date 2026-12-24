@@ -1,8 +1,8 @@
 //! AEC Wall Style definitions.
 
-use crate::modules::aec::engine::expr::eval_formula;
-use crate::modules::aec::engine::material::MaterialId;
-use crate::modules::aec::engine::style::{resolve_chain, Style, StyleError, StyleId};
+use crate::app::aec::engine::expr::eval_formula;
+use crate::app::aec::engine::material::MaterialId;
+use crate::app::aec::engine::style::{resolve_chain, Style, StyleError, StyleId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use std::collections::HashMap;
@@ -200,7 +200,7 @@ pub struct WallStyle {
     /// for `Contour2D`/`Solid3D`). A plan kind overrides it through
     /// `DisplayConfig::style_overrides`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_profile: Option<crate::modules::aec::engine::display_component::ComponentRuleSet>,
+    pub default_profile: Option<crate::app::aec::engine::display_component::ComponentRuleSet>,
 }
 
 /// Intermediate layer shape used only during library/XDATA-adjacent serde.
@@ -452,7 +452,7 @@ mod tests {
             style: Style {
                 id: id.to_string(),
                 name: format!("Wall Style {id}"),
-                category: crate::modules::aec::engine::style_common::CATEGORY_WALL.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_WALL.to_string(),
                 origin: Default::default(),
                 parent: parent.map(|s| s.to_string()),
             },
@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn wall_style_default_profile_defaults_to_none_and_roundtrips() {
-        use crate::modules::aec::engine::display_component::ComponentRuleSet;
+        use crate::app::aec::engine::display_component::ComponentRuleSet;
 
         let style = create_wall_style("s", None, vec![create_layer("a", 0.24)]);
         assert!(style.default_profile.is_none());

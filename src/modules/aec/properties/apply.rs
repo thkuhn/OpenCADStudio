@@ -15,7 +15,7 @@ pub(super) fn choice_matches(val: &str, id: &str, localized: &str) -> bool {
 /// Parses a viewing-depth field. `0` and negative values mean unlimited (`None`).
 /// Returns `None` when the input cannot be parsed as a finite number.
 pub(super) fn parse_view_depth(val: &str) -> Option<Option<f64>> {
-    let v = crate::entities::common::parse_f64(val)?;
+    let v = crate::entities::common::parse_shown_number(val)?;
     if !v.is_finite() {
         return None;
     }
@@ -27,7 +27,7 @@ pub(super) fn parse_view_depth(val: &str) -> Option<Option<f64>> {
 }
 
 pub(super) fn parse_finite_metres(val: &str) -> Option<f64> {
-    let v = crate::entities::common::parse_f64(val)?;
+    let v = crate::entities::common::parse_shown_number(val)?;
     v.is_finite().then_some(v)
 }
 
@@ -53,8 +53,8 @@ pub fn apply_marker_property(
     field: &str,
     val: &str,
 ) -> bool {
-    let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     apply_marker_property_with_libraries(
         doc,
         marker_handle,
@@ -71,11 +71,11 @@ pub fn apply_marker_property_with_libraries(
     marker_handle: Handle,
     field: &str,
     val: &str,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> bool {
-    use crate::modules::aec::views::din1356::{
+    use crate::app::aec::views::din1356::{
         read_section_marker, sync_marker_to_carrier_with_libraries,
         sync_section_marker_cad_entities,
     };
@@ -151,8 +151,8 @@ pub fn apply_carrier_property(
     field: &str,
     val: &str,
 ) -> bool {
-    let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     apply_carrier_property_with_libraries(
         doc,
         carrier_handle,
@@ -169,19 +169,19 @@ pub fn apply_carrier_property_with_libraries(
     carrier_handle: Handle,
     field: &str,
     val: &str,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> bool {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         find_view_carrier_by_handle, read_view_carrier_definitions, write_view_carrier,
         write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::update_ops::regenerate_or_mark_outdated_with_libraries;
-    use crate::modules::aec::engine::views::viewpoint::VerticalRange;
-    use crate::modules::aec::engine::views::{Metres, PositiveMetres, ScaleDenominator};
-    use crate::modules::aec::views::din1356::{
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::update_ops::regenerate_or_mark_outdated_with_libraries;
+    use crate::app::aec::engine::views::viewpoint::VerticalRange;
+    use crate::app::aec::engine::views::{Metres, PositiveMetres, ScaleDenominator};
+    use crate::app::aec::views::din1356::{
         find_section_marker_by_carrier, sync_section_marker_cad_entities,
     };
 
@@ -204,10 +204,10 @@ pub fn apply_carrier_property_with_libraries(
             };
             vp.name = name.to_string();
             mv.name = match &vp.kind {
-                crate::modules::aec::engine::views::viewpoint::ViewKind::Section { .. } => {
+                crate::app::aec::engine::views::viewpoint::ViewKind::Section { .. } => {
                     format!("Section {}", name)
                 }
-                crate::modules::aec::engine::views::viewpoint::ViewKind::Elevation { .. } => {
+                crate::app::aec::engine::views::viewpoint::ViewKind::Elevation { .. } => {
                     format!("Elevation {}", name)
                 }
                 _ => name.to_string(),
@@ -217,7 +217,7 @@ pub fn apply_carrier_property_with_libraries(
             }
         }
         "carrier_scale" => {
-            let Some(v) = crate::entities::common::parse_f64(val) else {
+            let Some(v) = crate::entities::common::parse_shown_number(val) else {
                 return false;
             };
             let Ok(scale_denom) = ScaleDenominator::new(v) else {
@@ -240,7 +240,7 @@ pub fn apply_carrier_property_with_libraries(
             let Some((_, ref mut mv)) = defs else {
                 return false;
             };
-            mv.profile_id = crate::modules::aec::engine::views::ViewProfileId::from_uuid(matched_config.id);
+            mv.profile_id = crate::app::aec::engine::views::ViewProfileId::from_uuid(matched_config.id);
             if carrier.update_policy == UpdatePolicy::Automatic {
                 needs_regen = true;
             } else {
@@ -267,10 +267,10 @@ pub fn apply_carrier_property_with_libraries(
                 return false;
             };
             match &mut vp.kind {
-                crate::modules::aec::engine::views::viewpoint::ViewKind::Section { far_depth, .. } => {
+                crate::app::aec::engine::views::viewpoint::ViewKind::Section { far_depth, .. } => {
                     *far_depth = depth.and_then(|d| PositiveMetres::new(d).ok());
                 }
-                crate::modules::aec::engine::views::viewpoint::ViewKind::Elevation { depth: d } => {
+                crate::app::aec::engine::views::viewpoint::ViewKind::Elevation { depth: d } => {
                     d.far = depth.and_then(|d| PositiveMetres::new(d).ok());
                 }
                 _ => return false,
@@ -297,21 +297,21 @@ pub fn apply_carrier_property_with_libraries(
                 return false;
             }
             match &mut vp.kind {
-                crate::modules::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
+                crate::app::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
                     let offset = (new_cut_h - z_min).max(0.0);
-                    if let Ok(m) = crate::modules::aec::engine::views::NonNegativeMetres::new(offset) {
+                    if let Ok(m) = crate::app::aec::engine::views::NonNegativeMetres::new(offset) {
                         range.below_cut = m;
                     }
-                    if let crate::modules::aec::engine::views::viewpoint::ViewOrigin::World(ref mut p) = vp.origin {
+                    if let crate::app::aec::engine::views::viewpoint::ViewOrigin::World(ref mut p) = vp.origin {
                         p.z_m = new_cut_h;
                     }
                 }
-                crate::modules::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
+                crate::app::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
                     let offset = (z_max - new_cut_h).max(0.0);
-                    if let Ok(m) = crate::modules::aec::engine::views::NonNegativeMetres::new(offset) {
+                    if let Ok(m) = crate::app::aec::engine::views::NonNegativeMetres::new(offset) {
                         range.above_cut = m;
                     }
-                    if let crate::modules::aec::engine::views::viewpoint::ViewOrigin::World(ref mut p) = vp.origin {
+                    if let crate::app::aec::engine::views::viewpoint::ViewOrigin::World(ref mut p) = vp.origin {
                         p.z_m = new_cut_h;
                     }
                 }
@@ -415,7 +415,7 @@ pub fn eval_aec_property_expression(
     if trimmed.is_empty() {
         return Err("Empty expression".to_string());
     }
-    if let Some(val) = crate::entities::common::parse_f64(trimmed) {
+    if let Some(val) = crate::entities::common::parse_shown_number(trimmed) {
         return Ok(val);
     }
     scene
@@ -428,7 +428,7 @@ pub(crate) fn formula_edit_prop(
     label: &str,
     field: &'static str,
     value: f64,
-    formulas: &crate::modules::aec::engine::formulas::AecFormulas,
+    formulas: &crate::app::aec::engine::formulas::AecFormulas,
 ) -> crate::scene::model::object::Property {
     formula_edit_prop_with_aliases(label, field, &[field], value, formulas)
 }
@@ -438,7 +438,7 @@ pub(crate) fn formula_edit_prop_with_aliases(
     field: &'static str,
     aliases: &[&str],
     value: f64,
-    formulas: &crate::modules::aec::engine::formulas::AecFormulas,
+    formulas: &crate::app::aec::engine::formulas::AecFormulas,
 ) -> crate::scene::model::object::Property {
     let (full_label, display_val) = if let Some((_, formula)) = formulas.get_any(aliases) {
         (

@@ -75,7 +75,7 @@ impl ControlPlaneFacet {
         if poly.len() < 3 {
             return false;
         }
-        crate::modules::aec::engine::elevation_cut::point_in_polygon(&poly, (x, y))
+        crate::app::aec::engine::elevation_cut::point_in_polygon(&poly, (x, y))
     }
 
     /// Evaluates Z on this facet at (x, y).

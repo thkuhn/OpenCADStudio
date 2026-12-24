@@ -15,13 +15,13 @@ impl OpenCADStudio {
     /// project) keep working exactly as before.
     pub(crate) fn aec_save_style_library_preferring_project(
         &mut self,
-        lib: &crate::modules::aec::engine::library::StyleLibrary,
+        lib: &crate::app::aec::engine::library::StyleLibrary,
     ) -> Result<(), String> {
         if let (Some(project), Some(path)) = (
             self.aec.aec_project_explorer_file.as_mut(),
             self.aec.aec_project_explorer_path.clone(),
         ) {
-            crate::modules::aec::engine::project::save_style_library_to_project(
+            crate::app::aec::engine::project::save_style_library_to_project(
                 project,
                 &path,
                 lib.clone(),
@@ -37,7 +37,7 @@ impl OpenCADStudio {
         let session = self.aec_session_style_library(self.active_tab).cloned();
         self.aec.aec_session_style_library = session;
         self.aec.aec_style_library = Some(
-            crate::modules::aec::engine::library::combined_style_library_with_session(
+            crate::app::aec::engine::library::combined_style_library_with_session(
                 self.aec.aec_project_explorer_file.as_ref(),
                 self.aec.aec_session_style_library.as_ref(),
             ),
@@ -45,7 +45,7 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_install_session_styles_for_tab(&mut self, tab_index: usize) {
-        let session = crate::modules::aec::properties::session_styles_for_scene(
+        let session = crate::app::aec::properties::session_styles_for_scene(
             &self.tabs[tab_index].scene,
             self.aec.aec_project_explorer_file.as_ref(),
         );
@@ -57,11 +57,11 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_upsert_material_into_session(
         &mut self,
-        material: crate::modules::aec::engine::material::Material,
+        material: crate::app::aec::engine::material::Material,
     ) {
         self.aec_edit_session_style_library(self.active_tab, |library| {
             library
-                .get_or_insert_with(crate::modules::aec::engine::library::StyleLibrary::empty)
+                .get_or_insert_with(crate::app::aec::engine::library::StyleLibrary::empty)
                 .upsert_material(material);
         });
         self.aec_refresh_combined_style_library();
@@ -75,11 +75,11 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_upsert_wall_style_into_session(
         &mut self,
-        wall_style: crate::modules::aec::engine::wall_style::WallStyle,
+        wall_style: crate::app::aec::engine::wall_style::WallStyle,
     ) {
         self.aec_edit_session_style_library(self.active_tab, |library| {
             library
-                .get_or_insert_with(crate::modules::aec::engine::library::StyleLibrary::empty)
+                .get_or_insert_with(crate::app::aec::engine::library::StyleLibrary::empty)
                 .upsert_wall_style(wall_style);
         });
         self.aec_refresh_combined_style_library();
@@ -93,11 +93,11 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_upsert_opening_style_into_session(
         &mut self,
-        opening_style: crate::modules::aec::engine::opening_style::OpeningStyle,
+        opening_style: crate::app::aec::engine::opening_style::OpeningStyle,
     ) {
         self.aec_edit_session_style_library(self.active_tab, |library| {
             library
-                .get_or_insert_with(crate::modules::aec::engine::library::StyleLibrary::empty)
+                .get_or_insert_with(crate::app::aec::engine::library::StyleLibrary::empty)
                 .upsert_opening_style(opening_style);
         });
         self.aec_refresh_combined_style_library();
@@ -111,11 +111,11 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_upsert_slab_style_into_session(
         &mut self,
-        slab_style: crate::modules::aec::engine::slab_style::SlabStyle,
+        slab_style: crate::app::aec::engine::slab_style::SlabStyle,
     ) {
         self.aec_edit_session_style_library(self.active_tab, |library| {
             library
-                .get_or_insert_with(crate::modules::aec::engine::library::StyleLibrary::empty)
+                .get_or_insert_with(crate::app::aec::engine::library::StyleLibrary::empty)
                 .upsert_slab_style(slab_style);
         });
         self.aec_refresh_combined_style_library();
@@ -129,11 +129,11 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_upsert_slab_structural_style_into_session(
         &mut self,
-        slab_structural_style: crate::modules::aec::engine::slab_style::SlabStructuralStyle,
+        slab_structural_style: crate::app::aec::engine::slab_style::SlabStructuralStyle,
     ) {
         self.aec_edit_session_style_library(self.active_tab, |library| {
             library
-                .get_or_insert_with(crate::modules::aec::engine::library::StyleLibrary::empty)
+                .get_or_insert_with(crate::app::aec::engine::library::StyleLibrary::empty)
                 .upsert_slab_structural_style(slab_structural_style);
         });
         self.aec_refresh_combined_style_library();
@@ -147,11 +147,11 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_upsert_floor_finish_style_into_session(
         &mut self,
-        floor_finish_style: crate::modules::aec::engine::slab_style::FloorFinishStyle,
+        floor_finish_style: crate::app::aec::engine::slab_style::FloorFinishStyle,
     ) {
         self.aec_edit_session_style_library(self.active_tab, |library| {
             library
-                .get_or_insert_with(crate::modules::aec::engine::library::StyleLibrary::empty)
+                .get_or_insert_with(crate::app::aec::engine::library::StyleLibrary::empty)
                 .upsert_floor_finish_style(floor_finish_style);
         });
         self.aec_refresh_combined_style_library();
@@ -168,7 +168,7 @@ impl OpenCADStudio {
     /// saves of Standard entries. Refreshes the combined in-memory view.
     pub(crate) fn aec_upsert_material_into_project(
         &mut self,
-        material: crate::modules::aec::engine::material::Material,
+        material: crate::app::aec::engine::material::Material,
     ) -> Result<(), String> {
         let path = self.aec.aec_project_explorer_path.clone();
         let Some(project) = self.aec.aec_project_explorer_file.as_mut() else {
@@ -179,7 +179,7 @@ impl OpenCADStudio {
             .upsert_material(material);
         let lib = project.material_wall_style_library.clone();
         if let Some(path) = path {
-            crate::modules::aec::engine::project::save_style_library_to_project(
+            crate::app::aec::engine::project::save_style_library_to_project(
                 project, &path, lib,
             )
             .map_err(|e| e.to_string())?;
@@ -192,7 +192,7 @@ impl OpenCADStudio {
     /// the Standard library). See [`Self::aec_upsert_material_into_project`].
     pub(crate) fn aec_upsert_wall_style_into_project(
         &mut self,
-        wall_style: crate::modules::aec::engine::wall_style::WallStyle,
+        wall_style: crate::app::aec::engine::wall_style::WallStyle,
     ) -> Result<(), String> {
         let path = self.aec.aec_project_explorer_path.clone();
         let Some(project) = self.aec.aec_project_explorer_file.as_mut() else {
@@ -203,7 +203,7 @@ impl OpenCADStudio {
             .upsert_wall_style(wall_style);
         let lib = project.material_wall_style_library.clone();
         if let Some(path) = path {
-            crate::modules::aec::engine::project::save_style_library_to_project(
+            crate::app::aec::engine::project::save_style_library_to_project(
                 project, &path, lib,
             )
             .map_err(|e| e.to_string())?;
@@ -215,7 +215,7 @@ impl OpenCADStudio {
     /// Upserts a single opening style into the active project's library.
     pub(crate) fn aec_upsert_opening_style_into_project(
         &mut self,
-        opening_style: crate::modules::aec::engine::opening_style::OpeningStyle,
+        opening_style: crate::app::aec::engine::opening_style::OpeningStyle,
     ) -> Result<(), String> {
         let path = self.aec.aec_project_explorer_path.clone();
         let Some(project) = self.aec.aec_project_explorer_file.as_mut() else {
@@ -226,7 +226,7 @@ impl OpenCADStudio {
             .upsert_opening_style(opening_style);
         let lib = project.material_wall_style_library.clone();
         if let Some(path) = path {
-            crate::modules::aec::engine::project::save_style_library_to_project(
+            crate::app::aec::engine::project::save_style_library_to_project(
                 project, &path, lib,
             )
             .map_err(|e| e.to_string())?;
@@ -238,7 +238,7 @@ impl OpenCADStudio {
     /// Upserts a single slab style into the active project's library.
     pub(crate) fn aec_upsert_slab_style_into_project(
         &mut self,
-        slab_style: crate::modules::aec::engine::slab_style::SlabStyle,
+        slab_style: crate::app::aec::engine::slab_style::SlabStyle,
     ) -> Result<(), String> {
         let path = self.aec.aec_project_explorer_path.clone();
         let Some(project) = self.aec.aec_project_explorer_file.as_mut() else {
@@ -249,7 +249,7 @@ impl OpenCADStudio {
             .upsert_slab_style(slab_style);
         let lib = project.material_wall_style_library.clone();
         if let Some(path) = path {
-            crate::modules::aec::engine::project::save_style_library_to_project(
+            crate::app::aec::engine::project::save_style_library_to_project(
                 project, &path, lib,
             )
             .map_err(|e| e.to_string())?;
@@ -261,7 +261,7 @@ impl OpenCADStudio {
     /// Upserts a single structural slab style into the active project's library.
     pub(crate) fn aec_upsert_slab_structural_style_into_project(
         &mut self,
-        slab_structural_style: crate::modules::aec::engine::slab_style::SlabStructuralStyle,
+        slab_structural_style: crate::app::aec::engine::slab_style::SlabStructuralStyle,
     ) -> Result<(), String> {
         let path = self.aec.aec_project_explorer_path.clone();
         let Some(project) = self.aec.aec_project_explorer_file.as_mut() else {
@@ -272,7 +272,7 @@ impl OpenCADStudio {
             .upsert_slab_structural_style(slab_structural_style);
         let lib = project.material_wall_style_library.clone();
         if let Some(path) = path {
-            crate::modules::aec::engine::project::save_style_library_to_project(
+            crate::app::aec::engine::project::save_style_library_to_project(
                 project, &path, lib,
             )
             .map_err(|e| e.to_string())?;
@@ -284,7 +284,7 @@ impl OpenCADStudio {
     /// Upserts a single floor finish style into the active project's library.
     pub(crate) fn aec_upsert_floor_finish_style_into_project(
         &mut self,
-        floor_finish_style: crate::modules::aec::engine::slab_style::FloorFinishStyle,
+        floor_finish_style: crate::app::aec::engine::slab_style::FloorFinishStyle,
     ) -> Result<(), String> {
         let path = self.aec.aec_project_explorer_path.clone();
         let Some(project) = self.aec.aec_project_explorer_file.as_mut() else {
@@ -295,7 +295,7 @@ impl OpenCADStudio {
             .upsert_floor_finish_style(floor_finish_style);
         let lib = project.material_wall_style_library.clone();
         if let Some(path) = path {
-            crate::modules::aec::engine::project::save_style_library_to_project(
+            crate::app::aec::engine::project::save_style_library_to_project(
                 project, &path, lib,
             )
             .map_err(|e| e.to_string())?;
@@ -316,8 +316,8 @@ impl OpenCADStudio {
         let Some(id) = self.aec.styles.selected_material.clone() else {
             return Task::none();
         };
-        let global_lib = crate::modules::aec::engine::library::load_or_seed();
-        let project_lib = crate::modules::aec::engine::project::resolve_style_library(
+        let global_lib = crate::app::aec::engine::library::load_or_seed();
+        let project_lib = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (source_lib, target_lib) = if to_project {
@@ -329,15 +329,15 @@ impl OpenCADStudio {
             return Task::none();
         };
         let conflict =
-            crate::modules::aec::engine::library::material_copy_conflict(target_lib, &material);
+            crate::app::aec::engine::library::material_copy_conflict(target_lib, &material);
         match conflict {
-            crate::modules::aec::engine::library::CopyConflict::DifferentContentCollision => {
+            crate::app::aec::engine::library::CopyConflict::DifferentContentCollision => {
                 self.aec.styles.pending_copy = Some(AecPendingCopy::Material {
                     material,
                     to_project,
                 });
                 self.aec.styles.copy_conflict_open = true;
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StyleCopyConflict));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::StyleCopyConflict));
             }
             _ => {
                 self.aec_execute_copy(AecPendingCopy::Material {
@@ -359,8 +359,8 @@ impl OpenCADStudio {
         let Some(id) = self.aec.styles.selected_wall_style.clone() else {
             return Task::none();
         };
-        let global_lib = crate::modules::aec::engine::library::load_or_seed();
-        let project_lib = crate::modules::aec::engine::project::resolve_style_library(
+        let global_lib = crate::app::aec::engine::library::load_or_seed();
+        let project_lib = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (source_lib, target_lib) = if to_project {
@@ -376,18 +376,18 @@ impl OpenCADStudio {
         else {
             return Task::none();
         };
-        let conflict = crate::modules::aec::engine::library::wall_style_copy_conflict(
+        let conflict = crate::app::aec::engine::library::wall_style_copy_conflict(
             target_lib,
             &wall_style,
         );
         match conflict {
-            crate::modules::aec::engine::library::CopyConflict::DifferentContentCollision => {
+            crate::app::aec::engine::library::CopyConflict::DifferentContentCollision => {
                 self.aec.styles.pending_copy = Some(AecPendingCopy::WallStyle {
                     wall_style,
                     to_project,
                 });
                 self.aec.styles.copy_conflict_open = true;
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StyleCopyConflict));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::StyleCopyConflict));
             }
             _ => {
                 self.aec_execute_copy(AecPendingCopy::WallStyle {
@@ -411,8 +411,8 @@ impl OpenCADStudio {
         let Some(id) = self.aec.styles.slab_selected.clone() else {
             return Task::none();
         };
-        let global_lib = crate::modules::aec::engine::library::load_or_seed();
-        let project_lib = crate::modules::aec::engine::project::resolve_style_library(
+        let global_lib = crate::app::aec::engine::library::load_or_seed();
+        let project_lib = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (source_lib, target_lib) = if to_project {
@@ -428,19 +428,19 @@ impl OpenCADStudio {
         else {
             return Task::none();
         };
-        let conflict = crate::modules::aec::engine::library::slab_style_copy_conflict(
+        let conflict = crate::app::aec::engine::library::slab_style_copy_conflict(
             target_lib,
             &slab_style,
         );
         match conflict {
-            crate::modules::aec::engine::library::CopyConflict::DifferentContentCollision => {
+            crate::app::aec::engine::library::CopyConflict::DifferentContentCollision => {
                 self.aec.styles.pending_copy = Some(AecPendingCopy::SlabStyle {
                     slab_style,
                     to_project,
                 });
                 self.aec.styles.copy_conflict_open = true;
                 self.active_modal =
-                    Some(crate::app::ModalKind::Aec(AecModalKind::StyleCopyConflict));
+                    Some(crate::app::aec::ui::modal(AecModalKind::StyleCopyConflict));
             }
             _ => {
                 self.aec_execute_copy(AecPendingCopy::SlabStyle {
@@ -456,8 +456,8 @@ impl OpenCADStudio {
         let Some(id) = self.aec.styles.slab_structural_selected.clone() else {
             return Task::none();
         };
-        let global_lib = crate::modules::aec::engine::library::load_or_seed();
-        let project_lib = crate::modules::aec::engine::project::resolve_style_library(
+        let global_lib = crate::app::aec::engine::library::load_or_seed();
+        let project_lib = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (source_lib, target_lib) = if to_project {
@@ -473,19 +473,19 @@ impl OpenCADStudio {
         else {
             return Task::none();
         };
-        let conflict = crate::modules::aec::engine::library::slab_structural_style_copy_conflict(
+        let conflict = crate::app::aec::engine::library::slab_structural_style_copy_conflict(
             target_lib,
             &slab_structural_style,
         );
         match conflict {
-            crate::modules::aec::engine::library::CopyConflict::DifferentContentCollision => {
+            crate::app::aec::engine::library::CopyConflict::DifferentContentCollision => {
                 self.aec.styles.pending_copy = Some(AecPendingCopy::SlabStructuralStyle {
                     slab_structural_style,
                     to_project,
                 });
                 self.aec.styles.copy_conflict_open = true;
                 self.active_modal =
-                    Some(crate::app::ModalKind::Aec(AecModalKind::StyleCopyConflict));
+                    Some(crate::app::aec::ui::modal(AecModalKind::StyleCopyConflict));
             }
             _ => {
                 self.aec_execute_copy(AecPendingCopy::SlabStructuralStyle {
@@ -501,8 +501,8 @@ impl OpenCADStudio {
         let Some(id) = self.aec.styles.floor_finish_selected.clone() else {
             return Task::none();
         };
-        let global_lib = crate::modules::aec::engine::library::load_or_seed();
-        let project_lib = crate::modules::aec::engine::project::resolve_style_library(
+        let global_lib = crate::app::aec::engine::library::load_or_seed();
+        let project_lib = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (source_lib, target_lib) = if to_project {
@@ -518,19 +518,19 @@ impl OpenCADStudio {
         else {
             return Task::none();
         };
-        let conflict = crate::modules::aec::engine::library::floor_finish_style_copy_conflict(
+        let conflict = crate::app::aec::engine::library::floor_finish_style_copy_conflict(
             target_lib,
             &floor_finish_style,
         );
         match conflict {
-            crate::modules::aec::engine::library::CopyConflict::DifferentContentCollision => {
+            crate::app::aec::engine::library::CopyConflict::DifferentContentCollision => {
                 self.aec.styles.pending_copy = Some(AecPendingCopy::FloorFinishStyle {
                     floor_finish_style,
                     to_project,
                 });
                 self.aec.styles.copy_conflict_open = true;
                 self.active_modal =
-                    Some(crate::app::ModalKind::Aec(AecModalKind::StyleCopyConflict));
+                    Some(crate::app::aec::ui::modal(AecModalKind::StyleCopyConflict));
             }
             _ => {
                 self.aec_execute_copy(AecPendingCopy::FloorFinishStyle {
@@ -543,8 +543,8 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_execute_copy(&mut self, pending: AecPendingCopy) {
-        let global_lib_before = crate::modules::aec::engine::library::load_or_seed();
-        let project_lib_before = crate::modules::aec::engine::project::resolve_style_library(
+        let global_lib_before = crate::app::aec::engine::library::load_or_seed();
+        let project_lib_before = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (mut target_lib, to_project, label) = match &pending {
@@ -622,7 +622,7 @@ impl OpenCADStudio {
                 self.aec.aec_project_explorer_file.as_mut(),
                 self.aec.aec_project_explorer_path.clone(),
             ) {
-                crate::modules::aec::engine::project::save_style_library_to_project(
+                crate::app::aec::engine::project::save_style_library_to_project(
                     project,
                     &path,
                     target_lib.clone(),
@@ -632,7 +632,7 @@ impl OpenCADStudio {
                 Err(crate::t!("no project loaded").into_owned())
             }
         } else {
-            crate::modules::aec::engine::library::save_to_default_path(&target_lib)
+            crate::app::aec::engine::library::save_to_default_path(&target_lib)
         };
         match save_result {
             Ok(()) => {
@@ -653,7 +653,7 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_style_manager_material_save_internal(
         &mut self,
-    ) -> Option<(String, crate::modules::aec::engine::library::StyleLibrary)> {
+    ) -> Option<(String, crate::app::aec::engine::library::StyleLibrary)> {
         let name = self.aec.styles.material_name.trim().to_string();
         if name.is_empty() {
             self.command_line.push_error(
@@ -709,14 +709,14 @@ impl OpenCADStudio {
         let id = self
             .aec.styles.material_editing_id
             .clone()
-            .unwrap_or_else(|| crate::modules::aec::engine::xdata::unique_id("mat", &name));
+            .unwrap_or_else(|| crate::app::aec::engine::xdata::unique_id("mat", &name));
 
-        let material = crate::modules::aec::engine::material::Material {
-            style: crate::modules::aec::engine::style_common::StyleCommon::new(
+        let material = crate::app::aec::engine::material::Material {
+            style: crate::app::aec::engine::style_common::StyleCommon::new(
                 id.clone(),
                 name,
                 None,
-                crate::modules::aec::engine::style_common::CATEGORY_MATERIAL,
+                crate::app::aec::engine::style_common::CATEGORY_MATERIAL,
                 Default::default(),
             ),
             hatch_pattern: hatch,
@@ -734,13 +734,13 @@ impl OpenCADStudio {
             hatch_angle_relative,
         };
 
-        let source = crate::modules::aec::engine::library::material_library_source_with_session(
+        let source = crate::app::aec::engine::library::material_library_source_with_session(
             self.aec.aec_project_explorer_file.as_ref(),
             self.aec.aec_session_style_library.as_ref(),
             &id,
         );
         let cow_from_standard = source
-            == Some(crate::modules::aec::engine::library::LibrarySource::Standard);
+            == Some(crate::app::aec::engine::library::LibrarySource::Standard);
 
         if self.aec.aec_project_explorer_file.is_some() {
             match self.aec_upsert_material_into_project(material) {
@@ -763,7 +763,7 @@ impl OpenCADStudio {
                         .aec
                         .aec_style_library
                         .clone()
-                        .unwrap_or_else(crate::modules::aec::engine::library::StyleLibrary::empty);
+                        .unwrap_or_else(crate::app::aec::engine::library::StyleLibrary::empty);
                     Some((id, lib_snapshot))
                 }
                 Err(e) => {
@@ -781,15 +781,15 @@ impl OpenCADStudio {
                 .aec
                 .aec_style_library
                 .clone()
-                .unwrap_or_else(crate::modules::aec::engine::library::StyleLibrary::empty);
+                .unwrap_or_else(crate::app::aec::engine::library::StyleLibrary::empty);
             Some((id, lib_snapshot))
         }
     }
 
     pub(crate) fn aec_style_manager_wall_style_save_internal(
         &mut self,
-    ) -> Option<(String, crate::modules::aec::engine::library::StyleLibrary)> {
-        use crate::modules::aec::engine::wall_style::LayerValue;
+    ) -> Option<(String, crate::app::aec::engine::library::StyleLibrary)> {
+        use crate::app::aec::engine::wall_style::LayerValue;
         // Wall style layer fields are shown/edited in the Style Manager in
         // centimeters, while the underlying data model (and all geometry
         // formulas, e.g. `BB`) stay in meters; `LayerValue::parse_cm_str`
@@ -814,7 +814,7 @@ impl OpenCADStudio {
         let id = self
             .aec.styles.wall_style_editing_id
             .clone()
-            .unwrap_or_else(|| crate::modules::aec::engine::xdata::unique_id("style", &name));
+            .unwrap_or_else(|| crate::app::aec::engine::xdata::unique_id("style", &name));
 
         // Cycle detection before saving
         if let Some(parent_id) = &self.aec.styles.wall_style_parent {
@@ -837,7 +837,7 @@ impl OpenCADStudio {
                 // Insert the proposed state
                 styles.insert(
                     id.clone(),
-                    crate::modules::aec::engine::style::Style {
+                    crate::app::aec::engine::style::Style {
                         id: id.clone(),
                         name: name.clone(),
                         category: "Wall".to_string(),
@@ -846,8 +846,8 @@ impl OpenCADStudio {
                     },
                 );
 
-                if let Err(crate::modules::aec::engine::style::StyleError::CycleDetected) =
-                    crate::modules::aec::engine::style::resolve_chain(&styles, &id)
+                if let Err(crate::app::aec::engine::style::StyleError::CycleDetected) =
+                    crate::app::aec::engine::style::resolve_chain(&styles, &id)
                 {
                     self.command_line.push_error(
                         crate::t!("AEC Style Manager: cycle detected in wall style inheritance.")
@@ -862,27 +862,27 @@ impl OpenCADStudio {
         let mut formula_warnings = Vec::new();
         for (idx, lb) in self.aec.styles.wall_style_layers.iter().enumerate() {
             let thickness = LayerValue::parse_cm_str(&lb.thickness);
-            if let crate::modules::aec::engine::wall_style::LayerValue::Formula(ref formula) =
+            if let crate::app::aec::engine::wall_style::LayerValue::Formula(ref formula) =
                 thickness
             {
                 // Validate with a dummy BB so the user gets feedback without
                 // blocking save (runtime still falls back safely).
-                let vars = crate::modules::aec::engine::wall_style::wall_vars(1.0);
+                let vars = crate::app::aec::engine::wall_style::wall_vars(1.0);
                 if let Err(e) =
-                    crate::modules::aec::engine::expr::eval_formula(formula, &vars)
+                    crate::app::aec::engine::expr::eval_formula(formula, &vars)
                 {
                     formula_warnings.push(format!("layer {}: {e}", idx + 1));
                 }
             }
             let function = match lb.function.as_str() {
-                "Structural" => crate::modules::aec::engine::wall_style::LayerFunction::Structural,
-                "Insulation" => crate::modules::aec::engine::wall_style::LayerFunction::Insulation,
-                "Finish" => crate::modules::aec::engine::wall_style::LayerFunction::Finish,
+                "Structural" => crate::app::aec::engine::wall_style::LayerFunction::Structural,
+                "Insulation" => crate::app::aec::engine::wall_style::LayerFunction::Insulation,
+                "Finish" => crate::app::aec::engine::wall_style::LayerFunction::Finish,
                 other => {
-                    crate::modules::aec::engine::wall_style::LayerFunction::Other(other.to_string())
+                    crate::app::aec::engine::wall_style::LayerFunction::Other(other.to_string())
                 }
             };
-            layers.push(crate::modules::aec::engine::wall_style::Layer {
+            layers.push(crate::app::aec::engine::wall_style::Layer {
                 material_id: lb.material_id.clone(),
                 thickness,
                 function,
@@ -922,11 +922,11 @@ impl OpenCADStudio {
             .and_then(|ws| ws.default_profile.clone())
             .or_else(|| self.aec.styles.wall_duplicate_default_profile.clone());
 
-        let wall_style = crate::modules::aec::engine::wall_style::WallStyle {
-            style: crate::modules::aec::engine::style::Style {
+        let wall_style = crate::app::aec::engine::wall_style::WallStyle {
+            style: crate::app::aec::engine::style::Style {
                 id: id.clone(),
                 name,
-                category: crate::modules::aec::engine::style_common::CATEGORY_WALL.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_WALL.to_string(),
                 origin: Default::default(),
                 parent: self.aec.styles.wall_style_parent.clone(),
             },
@@ -935,13 +935,13 @@ impl OpenCADStudio {
         };
 
         // Copy-on-write: editing a Standard wall style lands in the project.
-        let source = crate::modules::aec::engine::library::wall_style_library_source_with_session(
+        let source = crate::app::aec::engine::library::wall_style_library_source_with_session(
             self.aec.aec_project_explorer_file.as_ref(),
             self.aec.aec_session_style_library.as_ref(),
             &id,
         );
         let cow_from_standard = source
-            == Some(crate::modules::aec::engine::library::LibrarySource::Standard);
+            == Some(crate::app::aec::engine::library::LibrarySource::Standard);
 
         if self.aec.aec_project_explorer_file.is_some() {
             match self.aec_upsert_wall_style_into_project(wall_style) {
@@ -964,7 +964,7 @@ impl OpenCADStudio {
                     let lib_snapshot = self
                         .aec.aec_style_library
                         .clone()
-                        .unwrap_or_else(crate::modules::aec::engine::library::StyleLibrary::empty);
+                        .unwrap_or_else(crate::app::aec::engine::library::StyleLibrary::empty);
                     Some((id, lib_snapshot))
                 }
                 Err(e) => {
@@ -982,7 +982,7 @@ impl OpenCADStudio {
             let lib_snapshot = self
                 .aec.aec_style_library
                 .clone()
-                .unwrap_or_else(crate::modules::aec::engine::library::StyleLibrary::empty);
+                .unwrap_or_else(crate::app::aec::engine::library::StyleLibrary::empty);
             Some((id, lib_snapshot))
         }
     }

@@ -3,15 +3,16 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_style_picker_confirm(&mut self, msg: AecMessage) -> Task<Message> {
         match msg {
             AecMessage::AecStylePickerConfirm => {
-                if let (Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker { target })), Some(selection)) =
-                    (self.active_modal, self.aec.aec_style_picker_selection.clone())
-                {
+                if let (Some(AecModalKind::StylePicker { target }), Some(selection)) = (
+                    crate::app::aec::ui::open_modal(self.active_modal),
+                    self.aec.aec_style_picker_selection.clone(),
+                ) {
                     match target {
                         crate::app::StylePickerTarget::WallStyleParent => {
                             let id = if selection.is_empty() {
@@ -19,18 +20,18 @@ impl OpenCADStudio {
                             } else {
                                 Some(selection)
                             };
-                            self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(AecMessage::AecStyleManagerWallStyleParentChanged(id)));
+                            self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleParentChanged(id)));
                         }
                         crate::app::StylePickerTarget::LayerMaterial(index) => {
-                            self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(AecMessage::AecStyleManagerWallStyleLayerMaterialChanged(
+                            self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerMaterialChanged(
                                 index, selection,
                             )));
                         }
                         crate::app::StylePickerTarget::LayerOverride(index) => {
-                            self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(AecMessage::AecStyleManagerWallStyleLayerOverrideChanged(
+                            self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerOverrideChanged(
                                 index, selection,
                             )));
                         }
@@ -45,15 +46,15 @@ impl OpenCADStudio {
 
                             let handles = self.aec.aec_style_picker_wall_handles.clone();
                             for handle in handles {
-                                let wall_owner = crate::modules::aec::engine::wall_package::resolve_wall_package(
+                                let wall_owner = crate::app::aec::engine::wall_package::resolve_wall_package(
                                     &self.tabs[i].scene,
                                     handle,
                                 );
                                 let bb = self.tabs[i]
                                     .scene
-                                    .document
+                                    .session.document
                                     .get_entity(wall_owner)
-                                    .and_then(crate::modules::aec::engine::xdata::wall_from_entity)
+                                    .and_then(crate::app::aec::engine::xdata::wall_from_entity)
                                     .and_then(|w| {
                                         let t = w.total_thickness();
                                         if t > 0.0 {
@@ -62,14 +63,14 @@ impl OpenCADStudio {
                                             None
                                         }
                                     });
-                                let wall_layers = crate::modules::aec::engine::xdata::resolve_wall_style_layers_ids(
+                                let wall_layers = crate::app::aec::engine::xdata::resolve_wall_style_layers_ids(
                                     &lib,
                                     &selection,
                                     bb,
                                 )
                                 .unwrap_or_default();
 
-                                if crate::modules::aec::engine::xdata::write_wall_style(
+                                if crate::app::aec::engine::xdata::write_wall_style(
                                     &mut self.tabs[i].scene,
                                     wall_owner,
                                     &selection,
@@ -88,13 +89,13 @@ impl OpenCADStudio {
                                 Some(selection)
                             };
                             self.active_modal =
-                                Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                                Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecOpeningStyleManagerParentChanged(id),
                             ));
                         }
                         crate::app::StylePickerTarget::OpeningComponentMaterial(role) => {
-                            self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+                            self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
                             self.aec_opening_style_manager_look_material_changed(role, selection);
                             return Task::none();
                         }
@@ -132,8 +133,8 @@ impl OpenCADStudio {
                                 Some(selection)
                             };
                             self.active_modal =
-                                Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                                Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecSlabStyleManagerParentChanged(id),
                             ));
                         }
@@ -143,14 +144,14 @@ impl OpenCADStudio {
                             } else {
                                 Some(selection)
                             };
-                            self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                            self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecFloorFinishStyleManagerParentChanged(id),
                             ));
                         }
                         crate::app::StylePickerTarget::FloorFinishLayerMaterial(index) => {
-                            self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                            self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecFloorFinishStyleManagerLayerMaterialChanged(
                                     index, selection,
                                 ),
@@ -163,15 +164,15 @@ impl OpenCADStudio {
                                 Some(selection)
                             };
                             self.active_modal =
-                                Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                                Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecSlabStructuralStyleManagerParentChanged(id),
                             ));
                         }
                         crate::app::StylePickerTarget::SlabLayerMaterial(index) => {
                             self.active_modal =
-                                Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                                Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecSlabStyleManagerLayerMaterialChanged(
                                     index, selection,
                                 ),
@@ -179,8 +180,8 @@ impl OpenCADStudio {
                         }
                         crate::app::StylePickerTarget::SlabStructuralLayerMaterial(index) => {
                             self.active_modal =
-                                Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                                Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecSlabStructuralStyleManagerLayerMaterialChanged(
                                     index, selection,
                                 ),
@@ -188,8 +189,8 @@ impl OpenCADStudio {
                         }
                         crate::app::StylePickerTarget::SlabStructuralLayerOverride(index) => {
                             self.active_modal =
-                                Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                                Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecSlabStructuralStyleManagerLayerOverrideChanged(
                                     index, selection,
                                 ),
@@ -197,8 +198,8 @@ impl OpenCADStudio {
                         }
                         crate::app::StylePickerTarget::FloorFinishLayerOverride(index) => {
                             self.active_modal =
-                                Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                                Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecFloorFinishStyleManagerLayerOverrideChanged(
                                     index, selection,
                                 ),
@@ -206,8 +207,8 @@ impl OpenCADStudio {
                         }
                         crate::app::StylePickerTarget::SlabLayerOverride(index) => {
                             self.active_modal =
-                                Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
-                            return self.update(Message::Aec(
+                                Some(crate::app::aec::ui::modal(AecModalKind::Styles));
+                            return self.update(crate::app::aec::msg(
                                 AecMessage::AecSlabStyleManagerLayerOverrideChanged(
                                     index, selection,
                                 ),
@@ -251,15 +252,15 @@ impl OpenCADStudio {
                             }
                             for handle in handles {
                                 let slab_owner =
-                                    crate::modules::aec::engine::slab_package::resolve_slab_package(
+                                    crate::app::aec::engine::slab_package::resolve_slab_package(
                                         &self.tabs[i].scene,
                                         handle,
                                     );
                                 let thickness = self.tabs[i]
                                     .scene
-                                    .document
+                                    .session.document
                                     .get_entity(slab_owner)
-                                    .and_then(crate::modules::aec::engine::slab_xdata::slab_from_entity)
+                                    .and_then(crate::app::aec::engine::slab_xdata::slab_from_entity)
                                     .and_then(|s| {
                                         let t = s.total_thickness();
                                         if t > 0.0 {
@@ -268,13 +269,13 @@ impl OpenCADStudio {
                                             None
                                         }
                                     });
-                                let slab_layers = crate::modules::aec::engine::slab_xdata::resolve_slab_style_layers_ids(
+                                let slab_layers = crate::app::aec::engine::slab_xdata::resolve_slab_style_layers_ids(
                                     &lib,
                                     &selection,
                                     thickness,
                                 )
                                 .unwrap_or_default();
-                                if crate::modules::aec::engine::slab_xdata::write_slab_style(
+                                if crate::app::aec::engine::slab_xdata::write_slab_style(
                                     &mut self.tabs[i].scene,
                                     slab_owner,
                                     &selection,

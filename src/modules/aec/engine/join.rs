@@ -7,7 +7,7 @@ use std::fmt;
 /// (unlike a raw layer index, which shifts when layers are inserted/removed).
 ///
 /// Identity is `material_id` plus an optional `role_tag` (see
-/// [`crate::modules::aec::engine::wall_style::Layer`]) — the same fields the
+/// [`crate::app::aec::engine::wall_style::Layer`]) — the same fields the
 /// miter matcher (`MiterLayer`) already uses to pair layers across a join.
 ///
 /// `index` additionally records the layer's position within its owning
@@ -29,7 +29,7 @@ pub struct LayerRef {
     #[serde(default)]
     pub index: usize,
     /// Stable identity for the layer, mirroring
-    /// [`crate::modules::aec::engine::wall_style::Layer::layer_id`]. When set
+    /// [`crate::app::aec::engine::wall_style::Layer::layer_id`]. When set
     /// on both sides of a comparison it takes precedence over the
     /// `material_id`/`role_tag`/`index` triple, so overrides stay attached
     /// to the correct layer across reorders/insertions/deletions. Additive

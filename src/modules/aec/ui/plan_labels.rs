@@ -2,8 +2,8 @@
 //! Pure state/conversion helpers, kept apart from the widget code in
 //! `aec_plan_manager.rs`.
 
-use crate::modules::aec::engine::display_component::{RepresentationMode, WallComponentKind};
-use crate::modules::aec::engine::plan_view::{PlanningStage, ViewType};
+use crate::app::aec::engine::display_component::{RepresentationMode, WallComponentKind};
+use crate::app::aec::engine::plan_view::{PlanningStage, ViewType};
 use crate::tr;
 
 pub(super) fn planning_stage_label(stage: PlanningStage) -> String {

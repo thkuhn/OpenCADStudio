@@ -95,7 +95,7 @@ pub(super) fn dim_row<'a>(label_key: &'static str, field: &'static str, value: &
     row![
         text(opening_label(label_key)).size(10).style(muted).width(140),
         text_input("", value)
-            .on_input(move |v| Message::Aec(AecMessage::AecOpeningStyleManagerDimChanged(field.into(), v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerDimChanged(field.into(), v)))
             .size(11)
             .padding([2, 6]),
     ]
@@ -115,13 +115,13 @@ pub(super) fn family_row<'a>(
         text(opening_label(label_key)).size(10).style(muted).width(90),
         text_input(opening_label("opening-block-name").as_str(), name)
             .on_input(move |v| {
-                Message::Aec(AecMessage::AecOpeningStyleManagerFamilyBlockChanged(family.into(), v))
+                crate::app::aec::msg(AecMessage::AecOpeningStyleManagerFamilyBlockChanged(family.into(), v))
             })
             .size(11)
             .padding([2, 6]),
         pick_list(Some(placement.as_str().to_string()), placements, |v: &String| v.clone())
             .on_select(move |v| {
-                Message::Aec(AecMessage::AecOpeningStyleManagerFamilyPlacementChanged(family.into(), v))
+                crate::app::aec::msg(AecMessage::AecOpeningStyleManagerFamilyPlacementChanged(family.into(), v))
             })
             .text_size(11)
             .width(110),

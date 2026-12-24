@@ -1,25 +1,25 @@
 //! AEC Style Library for persisting materials and wall styles.
 
-use crate::modules::aec::engine::display_component::{
+use crate::app::aec::engine::display_component::{
     ComponentRuleSet, ComponentStyleOverride, LayerSelection, LayerStyleOverride,
     RepresentationMode, SlabComponentSlot, StyleDisplayOverlay, WallComponentKind,
     WallComponentSlot,
 };
-use crate::modules::aec::engine::join::LayerRef;
-use crate::modules::aec::engine::material::Material;
-use crate::modules::aec::engine::opening_style::OpeningStyle;
-use crate::modules::aec::engine::plan_view::{
+use crate::app::aec::engine::join::LayerRef;
+use crate::app::aec::engine::material::Material;
+use crate::app::aec::engine::opening_style::OpeningStyle;
+use crate::app::aec::engine::plan_view::{
     DetailProfile, DisplayConfig, LayerDetail, ScaleDisplayConfigMapping,
 };
-use crate::modules::aec::engine::section_profile::{SectionProfile, SectionShape};
-use crate::modules::aec::engine::slab::Slab;
-use crate::modules::aec::engine::slab_style::{
+use crate::app::aec::engine::section_profile::{SectionProfile, SectionShape};
+use crate::app::aec::engine::slab::Slab;
+use crate::app::aec::engine::slab_style::{
     FloorFinishStyle, SlabStructuralStyle, SlabStyle, SlabStyleLayer,
 };
-use crate::modules::aec::engine::style::Style;
-use crate::modules::aec::engine::style_common::{StyleKindOps, StyleOrigin};
-use crate::modules::aec::engine::wall::{Wall, WallLayer};
-use crate::modules::aec::engine::wall_style::{LayerValue, Layer, LayerFunction, WallStyle};
+use crate::app::aec::engine::style::Style;
+use crate::app::aec::engine::style_common::{StyleKindOps, StyleOrigin};
+use crate::app::aec::engine::wall::{Wall, WallLayer};
+use crate::app::aec::engine::wall_style::{LayerValue, Layer, LayerFunction, WallStyle};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use std::path::PathBuf;
@@ -52,7 +52,7 @@ impl StyleLibrary {
     /// Stamps `origin` on every style / material of this library (the origin
     /// is derived from where a library lives, never stored).
     pub fn stamp_origin(&mut self, origin: StyleOrigin) {
-        use crate::modules::aec::engine::style_common::StyleKindOps;
+        use crate::app::aec::engine::style_common::StyleKindOps;
         for m in &mut self.materials {
             m.style.origin = origin;
         }

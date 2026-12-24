@@ -14,7 +14,7 @@ impl OpenCADStudio {
         }
         let is_dxf = ext.eq_ignore_ascii_case("dxf");
         let n = crate::io::dropped_on_save_count(
-            &self.tabs[self.active_tab].scene.document,
+            &self.tabs[self.active_tab].scene.session.document,
             version,
             is_dxf,
         );
@@ -22,7 +22,7 @@ impl OpenCADStudio {
             return false;
         }
         self.aec.aec_drop_count = n;
-        self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::DropWarning));
+        self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::DropWarning));
         true
     }
 }

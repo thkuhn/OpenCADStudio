@@ -7,18 +7,18 @@ use iced::widget::{
 use iced::{Alignment, Border, Element, Fill, Length, Theme};
 
 use crate::app::{AecMessage, Message, StylePickerTarget};
-use crate::modules::aec::engine::library::{LibrarySource, StyleLibrary};
-use crate::modules::aec::engine::project::ProjectFile;
-use crate::modules::aec::engine::slab_style::SlabStyleLayer;
-use crate::modules::aec::state::{AecSlabLayerBuffer, AecSlabPreviewMode};
-use crate::modules::aec::styles::slab_style_manager::{
+use crate::app::aec::engine::library::{LibrarySource, StyleLibrary};
+use crate::app::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::slab_style::SlabStyleLayer;
+use crate::app::aec::state::{AecSlabLayerBuffer, AecSlabPreviewMode};
+use crate::app::aec::styles::slab_style_manager::{
     preview_paths_for_mode,
 };
-use crate::modules::aec::ui::aec_ui_util::muted;
-use crate::modules::aec::engine::style_common::StyleOrigin;
-use crate::modules::aec::ui::style_manager::actions::{self, ActionMessages};
-use crate::modules::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
-use crate::modules::aec::ui::style_manager::StyleParts;
+use crate::app::aec::ui::aec_ui_util::muted;
+use crate::app::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::ui::style_manager::actions::{self, ActionMessages};
+use crate::app::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
+use crate::app::aec::ui::style_manager::StyleParts;
 use crate::t;
 
 const LAYER_COL_REORDER_W: f32 = 74.0;
@@ -53,7 +53,7 @@ pub fn parts<'a>(
     selected_id: Option<&'a str>,
     form: Option<FloorFinishStyleFormState<'a>>,
 ) -> StyleParts<'a> {
-    let entries = crate::modules::aec::engine::library::combined_floor_finish_style_entries_with_session(
+    let entries = crate::app::aec::engine::library::combined_floor_finish_style_entries_with_session(
         project,
         session_library,
     );
@@ -93,9 +93,9 @@ pub fn parts<'a>(
             new_label: t!("+ Neuer Ausbaustil").into_owned(),
             filter,
             selected: selected_id,
-            on_filter: |s| Message::Aec(AecMessage::AecFloorFinishStyleManagerFilter(s)),
-            on_select: |id| Message::Aec(AecMessage::AecFloorFinishStyleManagerSelect(id)),
-            on_new: Message::Aec(AecMessage::AecFloorFinishStyleManagerNew),
+            on_filter: |s| crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerFilter(s)),
+            on_select: |id| crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerSelect(id)),
+            on_new: crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerNew),
         },
         &rows,
     );
@@ -106,7 +106,7 @@ pub fn parts<'a>(
         source_by_id.get(id).copied()
     });
     let has_standard = selected_id.is_some_and(|id| {
-        crate::modules::aec::engine::library::load_or_seed()
+        crate::app::aec::engine::library::load_or_seed()
             .floor_finish_styles
             .iter()
             .any(|s| s.style.id == id)
@@ -125,12 +125,12 @@ pub fn parts<'a>(
     let actions = open.then(|| {
         actions::view(
             ActionMessages {
-                save_apply: Message::Aec(AecMessage::AecFloorFinishStyleManagerSaveAndApply),
-                save: Message::Aec(AecMessage::AecFloorFinishStyleManagerSave),
-                duplicate: Message::Aec(AecMessage::AecFloorFinishStyleManagerDuplicate),
-                delete: Message::Aec(AecMessage::AecFloorFinishStyleManagerDelete),
-                to_standard: Message::Aec(AecMessage::AecStyleManagerCopyFloorFinishStyleToGlobal),
-                to_project: Message::Aec(AecMessage::AecStyleManagerCopyFloorFinishStyleToProject),
+                save_apply: crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerSaveAndApply),
+                save: crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerSave),
+                duplicate: crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerDuplicate),
+                delete: crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerDelete),
+                to_standard: crate::app::aec::msg(AecMessage::AecStyleManagerCopyFloorFinishStyleToGlobal),
+                to_project: crate::app::aec::msg(AecMessage::AecStyleManagerCopyFloorFinishStyleToProject),
             },
             is_new,
             selected_source.map(StyleOrigin::from),
@@ -144,7 +144,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
     let name_input = text_input(t!("Style name").as_ref(), form.name)
         .size(11)
         .padding([4, 8])
-        .on_input(|s| Message::Aec(AecMessage::AecFloorFinishStyleManagerNameChanged(s)));
+        .on_input(|s| crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerNameChanged(s)));
 
     let parent_label = form
         .parent_name
@@ -155,7 +155,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
     let parent_btn = button(text(format!("{}: {}", t!("Basisstil"), parent_label)).size(11))
         .padding([4, 8])
         .style(button::secondary)
-        .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
+        .on_press(crate::app::aec::msg(AecMessage::AecStylePickerOpen(
             StylePickerTarget::FloorFinishStyleParent,
         )));
 
@@ -182,7 +182,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
                 button::secondary
             })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecFloorFinishStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerSetPreviewMode(
                 AecSlabPreviewMode::CrossSection,
             ))),
         button(text(t!("Deckenspiegel (2D)")).size(10))
@@ -192,7 +192,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
                 button::secondary
             })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecFloorFinishStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerSetPreviewMode(
                 AecSlabPreviewMode::ReflectedCeilingPlan,
             ))),
         button(text(t!("Isometrie (3D)")).size(10))
@@ -202,7 +202,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
                 button::secondary
             })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecFloorFinishStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerSetPreviewMode(
                 AecSlabPreviewMode::Model3D,
             ))),
     ]
@@ -216,7 +216,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
             mode: form.preview_mode,
             layers: form.effective_layers.clone(),
             selected: form.selected_layer,
-            on_select: |i| Message::Aec(AecMessage::AecFloorFinishStyleManagerPreviewLayerSelect(i)),
+            on_select: |i| crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerPreviewLayerSelect(i)),
         })
         .width(Fill)
         .height(180),
@@ -267,10 +267,10 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
 
         let drag_up_btn = button(text("▲").size(10))
             .padding([2, 5])
-            .on_press(Message::Aec(AecMessage::AecFloorFinishStyleManagerLayerMoveUp(i)));
+            .on_press(crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerLayerMoveUp(i)));
         let drag_down_btn = button(text("▼").size(10))
             .padding([2, 5])
-            .on_press(Message::Aec(AecMessage::AecFloorFinishStyleManagerLayerMoveDown(i)));
+            .on_press(crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerLayerMoveDown(i)));
 
         let reorder_cell = row![
             drag_up_btn,
@@ -283,7 +283,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
             .width(Fill)
             .padding([3, 6])
             .style(button::secondary)
-            .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
+            .on_press(crate::app::aec::msg(AecMessage::AecStylePickerOpen(
                 StylePickerTarget::FloorFinishLayerMaterial(i),
             )));
 
@@ -291,14 +291,14 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
             .size(11)
             .padding([3, 6])
             .on_input(move |s| {
-                Message::Aec(AecMessage::AecFloorFinishStyleManagerLayerThicknessChanged(i, s))
+                crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerLayerThicknessChanged(i, s))
             });
 
         let fn_pick = pick_list(Some(layer_buf.function.clone()), functions.clone(), |func: &String| {
             func.clone()
         })
         .on_select(move |sel| {
-            Message::Aec(AecMessage::AecFloorFinishStyleManagerLayerFunctionChanged(i, sel))
+            crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerLayerFunctionChanged(i, sel))
         })
         .text_size(11)
         .padding([3, 6]);
@@ -307,7 +307,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
             .size(11)
             .padding([3, 6])
             .on_input(move |s| {
-                Message::Aec(AecMessage::AecFloorFinishStyleManagerLayerVerticalOffsetChanged(i, s))
+                crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerLayerVerticalOffsetChanged(i, s))
             });
 
         let layer_override_input = button(
@@ -321,7 +321,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
         .width(Fill)
         .padding([3, 6])
         .style(button::secondary)
-        .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
+        .on_press(crate::app::aec::msg(AecMessage::AecStylePickerOpen(
             StylePickerTarget::FloorFinishLayerOverride(i),
         )));
 
@@ -329,13 +329,13 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
             .size(11)
             .padding([3, 6])
             .on_input(move |s| {
-                Message::Aec(AecMessage::AecFloorFinishStyleManagerLayerHatchOverrideChanged(i, s))
+                crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerLayerHatchOverrideChanged(i, s))
             });
 
         let del_btn = button(text("✕").size(10))
             .padding([2, 6])
             .style(button::danger)
-            .on_press(Message::Aec(AecMessage::AecFloorFinishStyleManagerLayerRemove(i)));
+            .on_press(crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerLayerRemove(i)));
 
         let row_item = row![
             container(reorder_cell).width(LAYER_COL_REORDER_W),
@@ -354,7 +354,7 @@ fn form_view<'a>(form: FloorFinishStyleFormState<'a>) -> Element<'a, Message> {
 
     let add_layer_btn = button(text(t!("Add Layer")).size(10))
         .padding([2, 8])
-        .on_press(Message::Aec(AecMessage::AecFloorFinishStyleManagerLayerAdd));
+        .on_press(crate::app::aec::msg(AecMessage::AecFloorFinishStyleManagerLayerAdd));
 
     let summary_label = text(crate::tf!(
         "Gesamtdicke: {:.1} cm ({} Schichten)",

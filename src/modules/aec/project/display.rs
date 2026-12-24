@@ -4,26 +4,26 @@
 //! does not grow AEC display-config logic.
 
 use crate::app::OpenCADStudio;
-use crate::modules::aec::engine::wall_package;
-use crate::modules::aec::engine::xdata;
+use crate::app::aec::engine::wall_package;
+use crate::app::aec::engine::xdata;
 
 impl OpenCADStudio {
     pub(crate) fn regenerate_derived_view_carrier(
         &mut self,
         tab_index: usize,
         carrier_handle: acadrust::Handle,
-        viewpoint: &crate::modules::aec::engine::views::Viewpoint,
-        model_view: &crate::modules::aec::engine::views::ModelView,
+        viewpoint: &crate::app::aec::engine::views::Viewpoint,
+        model_view: &crate::app::aec::engine::views::ModelView,
     ) -> bool {
-        let display_config_library = crate::modules::aec::engine::project::resolve_display_config_library(
+        let display_config_library = crate::app::aec::engine::project::resolve_display_config_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (active_name, _) = self.aec_tab_display_state(tab_index);
-        crate::modules::aec::engine::views::update_ops::regenerate_or_mark_outdated_with_libraries(
-            &mut self.tabs[tab_index].scene.document,
+        crate::app::aec::engine::views::update_ops::regenerate_or_mark_outdated_with_libraries(
+            &mut self.tabs[tab_index].scene.session.document,
             carrier_handle,
             viewpoint,
             model_view,
@@ -36,20 +36,20 @@ impl OpenCADStudio {
     /// to [`Self::aec_save_style_library_preferring_project`].
     pub(crate) fn aec_save_display_config_library_preferring_project(
         &mut self,
-        lib: &crate::modules::aec::engine::library::DisplayConfigLibrary,
+        lib: &crate::app::aec::engine::library::DisplayConfigLibrary,
     ) -> Result<(), String> {
         if let (Some(project), Some(path)) = (
             self.aec.aec_project_explorer_file.as_mut(),
             self.aec.aec_project_explorer_path.clone(),
         ) {
-            crate::modules::aec::engine::project::save_display_config_library_to_project(
+            crate::app::aec::engine::project::save_display_config_library_to_project(
                 project,
                 &path,
                 lib.clone(),
             )
             .map_err(|e| e.to_string())
         } else {
-            crate::modules::aec::engine::library::save_display_config_library_to_default_path(lib)
+            crate::app::aec::engine::library::save_display_config_library_to_default_path(lib)
         }
     }
 
@@ -66,10 +66,10 @@ impl OpenCADStudio {
         tab_index: usize,
         wall_handle: Option<acadrust::Handle>,
     ) -> (
-        Option<crate::modules::aec::engine::display_component::ComponentRuleSet>,
+        Option<crate::app::aec::engine::display_component::ComponentRuleSet>,
         Option<std::collections::HashMap<
-            crate::modules::aec::engine::plan_view::WallStyleRef,
-            crate::modules::aec::engine::plan_view::WallStyleRef,
+            crate::app::aec::engine::plan_view::WallStyleRef,
+            crate::app::aec::engine::plan_view::WallStyleRef,
         >>,
     ) {
         // `DisplayConfig::component_rules`/`style_substitutions` were
@@ -83,13 +83,13 @@ impl OpenCADStudio {
         let Some(wall_handle) = wall_handle else {
             return (None, None);
         };
-        let Some(entity) = self.tabs[tab_index].scene.document.get_entity(wall_handle) else {
+        let Some(entity) = self.tabs[tab_index].scene.session.document.get_entity(wall_handle) else {
             return (None, None);
         };
-        let Some(wall) = crate::modules::aec::engine::xdata::wall_from_entity(entity) else {
+        let Some(wall) = crate::app::aec::engine::xdata::wall_from_entity(entity) else {
             return (None, None);
         };
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let style = style_library
@@ -102,7 +102,7 @@ impl OpenCADStudio {
                 .and_then(|lib| lib.find(name))
                 .cloned()
                 .or_else(|| {
-                    crate::modules::aec::engine::project::resolve_display_config_library(
+                    crate::app::aec::engine::project::resolve_display_config_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     )
                     .find(name)
@@ -115,44 +115,44 @@ impl OpenCADStudio {
         let config = match config {
             Some(config) => config,
             None if session.is_some() => {
-                crate::modules::aec::engine::plan_view::DisplayConfig::new(
+                crate::app::aec::engine::plan_view::DisplayConfig::new(
                     String::new(),
                     String::new(),
-                    crate::modules::aec::engine::plan_view::PlanningStage::Design,
-                    crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+                    crate::app::aec::engine::plan_view::PlanningStage::Design,
+                    crate::app::aec::engine::plan_view::ViewType::FloorPlan,
                 )
             }
             None if config_name.is_none() => {
-                crate::modules::aec::engine::plan_view::DisplayConfig::new(
+                crate::app::aec::engine::plan_view::DisplayConfig::new(
                     String::new(),
                     String::new(),
-                    crate::modules::aec::engine::plan_view::PlanningStage::Design,
-                    crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+                    crate::app::aec::engine::plan_view::PlanningStage::Design,
+                    crate::app::aec::engine::plan_view::ViewType::FloorPlan,
                 )
             }
             None => return (None, None),
         };
-        let mut rules = crate::modules::aec::engine::library::build_effective_rule_set(
+        let mut rules = crate::app::aec::engine::library::build_effective_rule_set(
             &config,
             style,
             session,
         );
-        let filter_result = crate::modules::aec::engine::display_apply::apply_phase_filter(
+        let filter_result = crate::app::aec::engine::display_apply::apply_phase_filter(
             wall.phase,
             config.phase_filter.as_ref(),
         );
         if !filter_result.visible {
             for slot in [
-                crate::modules::aec::engine::display_component::WallComponentSlot::Contour2D,
-                crate::modules::aec::engine::display_component::WallComponentSlot::Layers2D,
-                crate::modules::aec::engine::display_component::WallComponentSlot::ContourHatch2D,
-                crate::modules::aec::engine::display_component::WallComponentSlot::LayerHatch2D,
-                crate::modules::aec::engine::display_component::WallComponentSlot::Solid3D,
+                crate::app::aec::engine::display_component::WallComponentSlot::Contour2D,
+                crate::app::aec::engine::display_component::WallComponentSlot::Layers2D,
+                crate::app::aec::engine::display_component::WallComponentSlot::ContourHatch2D,
+                crate::app::aec::engine::display_component::WallComponentSlot::LayerHatch2D,
+                crate::app::aec::engine::display_component::WallComponentSlot::Solid3D,
             ] {
                 rules.visibility.insert(slot.key().to_string(), false);
             }
         } else if let Some(ov) = filter_result.extra_style {
-            let slot = crate::modules::aec::engine::display_component::WallComponentSlot::Contour2D
+            let slot = crate::app::aec::engine::display_component::WallComponentSlot::Contour2D
                 .key()
                 .to_string();
             rules
@@ -170,14 +170,14 @@ impl OpenCADStudio {
     pub(crate) fn resolve_active_display_config_room_display(
         &mut self,
         tab_index: usize,
-    ) -> crate::modules::aec::engine::room_regen::RoomDisplay {
-        use crate::modules::aec::engine::room_regen::RoomDisplay;
+    ) -> crate::app::aec::engine::room_regen::RoomDisplay {
+        use crate::app::aec::engine::room_regen::RoomDisplay;
         let (active_name, session) = self.aec_tab_display_state(tab_index);
         let config = active_name.and_then(|name| {
                 self.aec
                     .aec_plan_library
                     .get_or_insert_with(|| {
-                        crate::modules::aec::engine::project::resolve_display_config_library(
+                        crate::app::aec::engine::project::resolve_display_config_library(
                             self.aec.aec_project_explorer_file.as_ref(),
                         )
                     })
@@ -197,7 +197,7 @@ impl OpenCADStudio {
         room_handle: acadrust::Handle,
     ) -> Option<()> {
         let display = self.resolve_active_display_config_room_display(tab_index);
-        crate::modules::aec::engine::room_regen::regenerate_room_representation_with_display(
+        crate::app::aec::engine::room_regen::regenerate_room_representation_with_display(
             &mut self.tabs[tab_index].scene,
             room_handle,
             None,
@@ -210,13 +210,13 @@ impl OpenCADStudio {
             return;
         }
         let (name, session) = self.aec_tab_display_state(tab_index);
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let config = name.as_deref().and_then(|n| {
             self.aec.aec_plan_library
                 .get_or_insert_with(|| {
-                    crate::modules::aec::engine::project::resolve_display_config_library(
+                    crate::app::aec::engine::project::resolve_display_config_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     )
                 })
@@ -225,31 +225,35 @@ impl OpenCADStudio {
         });
         let Some(config) = config.or_else(|| {
             session.map(|_| {
-                crate::modules::aec::engine::plan_view::DisplayConfig::new(
+                crate::app::aec::engine::plan_view::DisplayConfig::new(
                     String::new(),
                     String::new(),
-                    crate::modules::aec::engine::plan_view::PlanningStage::Design,
-                    crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+                    crate::app::aec::engine::plan_view::PlanningStage::Design,
+                    crate::app::aec::engine::plan_view::ViewType::FloorPlan,
                 )
             })
         }) else {
             return;
         };
-        crate::modules::aec::engine::display_apply::apply_display_config_to_scene_with_representation(
+        crate::app::aec::engine::display_apply::apply_display_config_to_scene_with_representation(
             &mut self.tabs[tab_index].scene,
             &config,
             Some(&style_library),
             session,
         );
         self.tabs[tab_index].scene.bump_geometry();
-        self.post_display_switch(tab_index);
+        self.refresh_layer_panel();
+        self.tabs[tab_index].dirty = true;
+        if tab_index == self.active_tab {
+            self.refresh_properties();
+        }
     }
 
     /// Regenerates a single wall's representation the same way
-    /// [`crate::modules::aec::engine::wall_regen::regenerate_wall_representation`]
+    /// [`crate::app::aec::engine::wall_regen::regenerate_wall_representation`]
     /// does, but additionally honors `tabs[tab_index]`'s active
     /// `DisplayConfig` (`active_display_config` + `aec_plan_library`), if
-    /// any — mirroring what [`crate::modules::aec::engine::display_apply::apply_display_config_to_scene`]
+    /// any — mirroring what [`crate::app::aec::engine::display_apply::apply_display_config_to_scene`]
     /// does when a `DisplayConfig` is (re-)applied to the whole document.
     /// Without this, per-wall regenerations triggered from the AEC Style
     /// Manager (assigning/saving a wall style) would silently ignore the
@@ -259,13 +263,13 @@ impl OpenCADStudio {
         &mut self,
         tab_index: usize,
         wall_handle: acadrust::Handle,
-    ) -> Result<Vec<acadrust::Handle>, crate::modules::aec::engine::wall_regen::WallRegenError> {
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+    ) -> Result<Vec<acadrust::Handle>, crate::app::aec::engine::wall_regen::WallRegenError> {
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (rules, substitutions) =
             self.resolve_active_display_config_wall_rules(tab_index, Some(wall_handle));
-        crate::modules::aec::engine::wall_regen::regenerate_wall_representation_with_rules_and_substitutions(
+        crate::app::aec::engine::wall_regen::regenerate_wall_representation_with_rules_and_substitutions(
             &mut self.tabs[tab_index].scene,
             wall_handle,
             rules.as_ref(),
@@ -279,18 +283,18 @@ impl OpenCADStudio {
         &self,
         tab_index: usize,
         slab_handle: Option<acadrust::Handle>,
-    ) -> Option<crate::modules::aec::engine::display_component::ComponentRuleSet> {
+    ) -> Option<crate::app::aec::engine::display_component::ComponentRuleSet> {
         let (config_name, session) = self.aec_tab_display_state(tab_index);
         let Some(slab_handle) = slab_handle else {
             return None;
         };
-        let Some(entity) = self.tabs[tab_index].scene.document.get_entity(slab_handle) else {
+        let Some(entity) = self.tabs[tab_index].scene.session.document.get_entity(slab_handle) else {
             return None;
         };
-        let Some(slab) = crate::modules::aec::engine::slab_xdata::slab_from_entity(entity) else {
+        let Some(slab) = crate::app::aec::engine::slab_xdata::slab_from_entity(entity) else {
             return None;
         };
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let style = style_library
@@ -304,7 +308,7 @@ impl OpenCADStudio {
                 .and_then(|lib| lib.find(name))
                 .cloned()
                 .or_else(|| {
-                    crate::modules::aec::engine::project::resolve_display_config_library(
+                    crate::app::aec::engine::project::resolve_display_config_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     )
                     .find(name)
@@ -314,29 +318,29 @@ impl OpenCADStudio {
         let config = match config {
             Some(config) => config,
             None if session.is_some() || config_name.is_none() => {
-                crate::modules::aec::engine::plan_view::DisplayConfig::new(
+                crate::app::aec::engine::plan_view::DisplayConfig::new(
                     String::new(),
                     String::new(),
-                    crate::modules::aec::engine::plan_view::PlanningStage::Design,
-                    crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+                    crate::app::aec::engine::plan_view::PlanningStage::Design,
+                    crate::app::aec::engine::plan_view::ViewType::FloorPlan,
                 )
             }
             None => return None,
         };
 
-        let mut rules = crate::modules::aec::engine::library::build_effective_slab_rule_set(
+        let mut rules = crate::app::aec::engine::library::build_effective_slab_rule_set(
             &config,
             style,
             session,
         );
-        let filter_result = crate::modules::aec::engine::display_apply::apply_phase_filter(
+        let filter_result = crate::app::aec::engine::display_apply::apply_phase_filter(
             slab.phase,
             config.phase_filter.as_ref(),
         );
         if !filter_result.visible {
-            crate::modules::aec::engine::display_apply::hide_all_slab_display_slots(&mut rules);
+            crate::app::aec::engine::display_apply::hide_all_slab_display_slots(&mut rules);
         } else if let Some(ov) = filter_result.extra_style {
-            crate::modules::aec::engine::display_apply::merge_phase_extra_into_slab_rules(
+            crate::app::aec::engine::display_apply::merge_phase_extra_into_slab_rules(
                 &mut rules, ov,
             );
         }
@@ -349,15 +353,15 @@ impl OpenCADStudio {
         tab_index: usize,
         slab_handle: acadrust::Handle,
     ) -> bool {
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
-        let slab_owner = crate::modules::aec::engine::slab_package::resolve_slab_package(
+        let slab_owner = crate::app::aec::engine::slab_package::resolve_slab_package(
             &self.tabs[tab_index].scene,
             slab_handle,
         );
         let rules = self.resolve_active_display_config_slab_rules(tab_index, Some(slab_owner));
-        let ok = crate::modules::aec::engine::slab_regen::regenerate_slab_representation(
+        let ok = crate::app::aec::engine::slab_regen::regenerate_slab_representation(
             &mut self.tabs[tab_index].scene,
             slab_owner,
             Some(&style_library),
@@ -372,7 +376,7 @@ impl OpenCADStudio {
     /// Tells the scene that every entity of a regenerated slab package changed, so the
     /// 3D bodies and hatches follow the new geometry.
     pub(crate) fn bump_slab_package(&mut self, tab_index: usize, slab_owner: acadrust::Handle) {
-        let package = crate::modules::aec::engine::slab_package::slab_package_handles(
+        let package = crate::app::aec::engine::slab_package::slab_package_handles(
             &self.tabs[tab_index].scene,
             slab_owner,
         );
@@ -381,7 +385,7 @@ impl OpenCADStudio {
             .filter(|h| {
                 self.tabs[tab_index]
                     .scene
-                    .document
+                    .session.document
                     .get_entity(*h)
                     .is_some()
             })
@@ -401,37 +405,37 @@ impl OpenCADStudio {
         let mut reselected = Vec::new();
         let mut marker_regenerated = false;
         for &handle in handles {
-            let slab_owner = crate::modules::aec::engine::slab_package::resolve_slab_package(
+            let slab_owner = crate::app::aec::engine::slab_package::resolve_slab_package(
                 &self.tabs[tab_index].scene,
                 handle,
             );
             if self.tabs[tab_index]
                 .scene
-                .document
+                .session.document
                 .get_entity(slab_owner)
-                .and_then(crate::modules::aec::engine::slab_xdata::slab_from_entity)
+                .and_then(crate::app::aec::engine::slab_xdata::slab_from_entity)
                 .is_some()
             {
                 let _ = self.regenerate_slab_respecting_active_display_config(tab_index, slab_owner);
                 reselected.push(slab_owner);
             }
 
-            if let Some(op_owner) = crate::modules::aec::engine::slab_package::slab_opening_owner_if_any(
+            if let Some(op_owner) = crate::app::aec::engine::slab_package::slab_opening_owner_if_any(
                 &self.tabs[tab_index].scene,
                 handle,
             ) {
                 if self.tabs[tab_index]
                     .scene
-                    .document
+                    .session.document
                     .get_entity(op_owner)
-                    .and_then(crate::modules::aec::engine::slab_xdata::slab_opening_from_entity)
+                    .and_then(crate::app::aec::engine::slab_xdata::slab_opening_from_entity)
                     .is_some()
                 {
-                    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+                    let style_library = crate::app::aec::engine::project::resolve_style_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     );
                     let rules = self.resolve_active_display_config_slab_rules(tab_index, None);
-                    crate::modules::aec::slabs::slab_grip::sync_slab_opening_after_grip_edit(
+                    crate::app::aec::slabs::slab_grip::sync_slab_opening_after_grip_edit(
                         &mut self.tabs[tab_index].scene,
                         op_owner,
                         Some(&style_library),
@@ -439,9 +443,9 @@ impl OpenCADStudio {
                     );
                     let host = self.tabs[tab_index]
                         .scene
-                        .document
+                        .session.document
                         .get_entity(op_owner)
-                        .and_then(crate::modules::aec::engine::slab_xdata::slab_opening_from_entity)
+                        .and_then(crate::app::aec::engine::slab_xdata::slab_opening_from_entity)
                         .map(|op| op.host_slab);
                     if let Some(host) = host {
                         self.bump_slab_package(tab_index, host);
@@ -450,46 +454,46 @@ impl OpenCADStudio {
                 }
             }
 
-            let room_owner = crate::modules::aec::engine::room_package::resolve_room_package_handle(
+            let room_owner = crate::app::aec::engine::room_package::resolve_room_package_handle(
                 &self.tabs[tab_index].scene,
                 handle,
             );
             if self.tabs[tab_index]
                 .scene
-                .document
+                .session.document
                 .get_entity(room_owner)
-                .and_then(crate::modules::aec::engine::room_xdata::room_from_entity)
+                .and_then(crate::app::aec::engine::room_xdata::room_from_entity)
                 .is_some()
             {
                 self.regenerate_room_respecting_active_display_config(tab_index, room_owner);
                 reselected.push(room_owner);
             }
 
-            let marker_owner = crate::modules::aec::properties::resolve_section_marker_package(
+            let marker_owner = crate::app::aec::properties::resolve_section_marker_package(
                 &self.tabs[tab_index].scene,
                 handle,
             );
             if let Some(marker_h) = marker_owner {
                 if !reselected.contains(&marker_h) {
-                    if let Some(entity) = self.tabs[tab_index].scene.document.get_entity(marker_h) {
-                        if let Some(marker) = crate::modules::aec::views::din1356::read_section_marker(
-                            &self.tabs[tab_index].scene.document,
+                    if let Some(entity) = self.tabs[tab_index].scene.session.document.get_entity(marker_h) {
+                        if let Some(marker) = crate::app::aec::views::din1356::read_section_marker(
+                            &self.tabs[tab_index].scene.session.document,
                             entity,
                         ) {
-                            crate::modules::aec::views::din1356::sync_section_marker_cad_entities(
-                                &mut self.tabs[tab_index].scene.document,
+                            crate::app::aec::views::din1356::sync_section_marker_cad_entities(
+                                &mut self.tabs[tab_index].scene.session.document,
                                 marker_h,
                                 &marker,
                             );
-                            let display_config_library = crate::modules::aec::engine::project::resolve_display_config_library(
+                            let display_config_library = crate::app::aec::engine::project::resolve_display_config_library(
                                 self.aec.aec_project_explorer_file.as_ref(),
                             );
-                            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+                            let style_library = crate::app::aec::engine::project::resolve_style_library(
                                 self.aec.aec_project_explorer_file.as_ref(),
                             );
                             let (active_name, _) = self.aec_tab_display_state(tab_index);
-                            crate::modules::aec::views::din1356::sync_marker_to_carrier_with_libraries(
-                                &mut self.tabs[tab_index].scene.document,
+                            crate::app::aec::views::din1356::sync_marker_to_carrier_with_libraries(
+                                &mut self.tabs[tab_index].scene.session.document,
                                 &marker,
                                 &display_config_library,
                                 &style_library,
@@ -508,12 +512,12 @@ impl OpenCADStudio {
         }
 
         if let Some((carrier_handle, mutation)) = self.aec.aec_pending_derived_view_grip.take() {
-            if let Ok(_) = crate::modules::aec::engine::views::apply_semantic_mutation(
-                &mut self.tabs[tab_index].scene.document,
+            if let Ok(_) = crate::app::aec::engine::views::apply_semantic_mutation(
+                &mut self.tabs[tab_index].scene.session.document,
                 &mutation,
             ) {
-                if let Some((vp, mv)) = crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(
-                    &self.tabs[tab_index].scene.document,
+                if let Some((vp, mv)) = crate::app::aec::engine::views::carrier::read_view_carrier_definitions(
+                    &self.tabs[tab_index].scene.session.document,
                     carrier_handle,
                 ) {
                     self.regenerate_derived_view_carrier(tab_index, carrier_handle, &vp, &mv);
@@ -521,27 +525,27 @@ impl OpenCADStudio {
                 let mutated_handle = mutation.handle();
                 let is_wall = self.tabs[tab_index]
                     .scene
-                    .document
+                    .session.document
                     .get_entity(mutated_handle)
-                    .and_then(crate::modules::aec::engine::xdata::wall_from_entity)
+                    .and_then(crate::app::aec::engine::xdata::wall_from_entity)
                     .is_some();
                 if is_wall {
                     let _ = self.regenerate_wall_respecting_active_display_config(tab_index, mutated_handle);
                 }
                 let host_wall = self.tabs[tab_index]
                     .scene
-                    .document
+                    .session.document
                     .get_entity(mutated_handle)
-                    .and_then(|e| crate::modules::aec::engine::opening_xdata::opening_from_entity(e, mutated_handle))
+                    .and_then(|e| crate::app::aec::engine::opening_xdata::opening_from_entity(e, mutated_handle))
                     .map(|o| o.host_wall);
                 if let Some(wall_h) = host_wall {
                     let _ = self.regenerate_wall_respecting_active_display_config(tab_index, wall_h);
                 }
                 let is_slab = self.tabs[tab_index]
                     .scene
-                    .document
+                    .session.document
                     .get_entity(mutated_handle)
-                    .and_then(crate::modules::aec::engine::slab_xdata::slab_from_entity)
+                    .and_then(crate::app::aec::engine::slab_xdata::slab_from_entity)
                     .is_some();
                 if is_slab {
                     let _ = self.regenerate_slab_respecting_active_display_config(tab_index, mutated_handle);
@@ -552,36 +556,36 @@ impl OpenCADStudio {
         }
 
         if let Some((carrier_handle, new_cut_h)) = self.aec.aec_pending_carrier_cut_height.take() {
-            if let Some((mut vp, mv)) = crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(
-                &self.tabs[tab_index].scene.document,
+            if let Some((mut vp, mv)) = crate::app::aec::engine::views::carrier::read_view_carrier_definitions(
+                &self.tabs[tab_index].scene.session.document,
                 carrier_handle,
             ) {
                 let z_min = vp.z_range.z_min.get();
                 let z_max = vp.z_range.z_max.get();
                 let clamped_h = new_cut_h.clamp(z_min, z_max);
                 match &mut vp.kind {
-                    crate::modules::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
+                    crate::app::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
                         let offset = (clamped_h - z_min).max(0.0);
-                        if let Ok(m) = crate::modules::aec::engine::views::NonNegativeMetres::new(offset) {
+                        if let Ok(m) = crate::app::aec::engine::views::NonNegativeMetres::new(offset) {
                             range.below_cut = m;
                         }
-                        if let crate::modules::aec::engine::views::viewpoint::ViewOrigin::World(ref mut p) = vp.origin {
+                        if let crate::app::aec::engine::views::viewpoint::ViewOrigin::World(ref mut p) = vp.origin {
                             p.z_m = clamped_h;
                         }
                     }
-                    crate::modules::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
+                    crate::app::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
                         let offset = (z_max - clamped_h).max(0.0);
-                        if let Ok(m) = crate::modules::aec::engine::views::NonNegativeMetres::new(offset) {
+                        if let Ok(m) = crate::app::aec::engine::views::NonNegativeMetres::new(offset) {
                             range.above_cut = m;
                         }
-                        if let crate::modules::aec::engine::views::viewpoint::ViewOrigin::World(ref mut p) = vp.origin {
+                        if let crate::app::aec::engine::views::viewpoint::ViewOrigin::World(ref mut p) = vp.origin {
                             p.z_m = clamped_h;
                         }
                     }
                     _ => {}
                 }
-                crate::modules::aec::engine::views::carrier::write_view_carrier_definitions(
-                    &mut self.tabs[tab_index].scene.document,
+                crate::app::aec::engine::views::carrier::write_view_carrier_definitions(
+                    &mut self.tabs[tab_index].scene.session.document,
                     carrier_handle,
                     &vp,
                     &mv,
@@ -593,17 +597,17 @@ impl OpenCADStudio {
         }
 
         if let Some((carrier_handle, new_ins_pt)) = self.aec.aec_pending_carrier_insertion.take() {
-            if let Some(mut carrier) = crate::modules::aec::engine::views::carrier::find_view_carrier_by_handle(
-                &self.tabs[tab_index].scene.document,
+            if let Some(mut carrier) = crate::app::aec::engine::views::carrier::find_view_carrier_by_handle(
+                &self.tabs[tab_index].scene.session.document,
                 carrier_handle,
             ) {
                 carrier.insertion_point = new_ins_pt;
-                crate::modules::aec::engine::views::carrier::write_view_carrier(
-                    &mut self.tabs[tab_index].scene.document,
+                crate::app::aec::engine::views::carrier::write_view_carrier(
+                    &mut self.tabs[tab_index].scene.session.document,
                     &carrier,
                 );
-                if let Some((vp, mv)) = crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(
-                    &self.tabs[tab_index].scene.document,
+                if let Some((vp, mv)) = crate::app::aec::engine::views::carrier::read_view_carrier_definitions(
+                    &self.tabs[tab_index].scene.session.document,
                     carrier_handle,
                 ) {
                     self.regenerate_derived_view_carrier(tab_index, carrier_handle, &vp, &mv);
@@ -625,20 +629,20 @@ impl OpenCADStudio {
         tab_index: usize,
         opening_handle: acadrust::Handle,
     ) -> Result<Vec<acadrust::Handle>, String> {
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let host_wall = self.tabs[tab_index]
             .scene
-            .document
+            .session.document
             .get_entity(opening_handle)
             .and_then(|entity| {
-                crate::modules::aec::engine::opening_xdata::opening_from_entity(entity, opening_handle)
+                crate::app::aec::engine::opening_xdata::opening_from_entity(entity, opening_handle)
             })
             .map(|op| wall_package::resolve_wall_package(&self.tabs[tab_index].scene, op.host_wall));
         let (rules, substitutions) =
             self.resolve_active_display_config_wall_rules(tab_index, host_wall);
-        crate::modules::aec::engine::opening_xdata::remove_wall_opening_with_rules_and_substitutions(
+        crate::app::aec::engine::opening_xdata::remove_wall_opening_with_rules_and_substitutions(
             &mut self.tabs[tab_index].scene,
             opening_handle,
             Some(&style_library),
@@ -659,18 +663,18 @@ impl OpenCADStudio {
         let scene = &self.tabs[tab_index].scene;
         for &h in handles {
             let Some(opening_owner) =
-                crate::modules::aec::engine::opening_display::opening_owner_if_any(scene, h)
+                crate::app::aec::engine::opening_display::opening_owner_if_any(scene, h)
             else {
                 continue;
             };
             if openings_to_remove.contains(&opening_owner) {
                 continue;
             }
-            let Some(entity) = scene.document.get_entity(opening_owner) else {
+            let Some(entity) = scene.session.document.get_entity(opening_owner) else {
                 continue;
             };
             let Some(opening) =
-                crate::modules::aec::engine::opening_xdata::opening_from_entity(entity, opening_owner)
+                crate::app::aec::engine::opening_xdata::opening_from_entity(entity, opening_owner)
             else {
                 continue;
             };
@@ -690,18 +694,18 @@ impl OpenCADStudio {
         let scene = &self.tabs[tab_index].scene;
         for &h in handles {
             let Some(op_owner) =
-                crate::modules::aec::engine::slab_package::slab_opening_owner_if_any(scene, h)
+                crate::app::aec::engine::slab_package::slab_opening_owner_if_any(scene, h)
             else {
                 continue;
             };
             if slab_openings_to_remove.iter().any(|&(_, o)| o == op_owner) {
                 continue;
             }
-            let Some(entity) = scene.document.get_entity(op_owner) else {
+            let Some(entity) = scene.session.document.get_entity(op_owner) else {
                 continue;
             };
             let Some(opening) =
-                crate::modules::aec::engine::slab_xdata::slab_opening_from_entity(entity)
+                crate::app::aec::engine::slab_xdata::slab_opening_from_entity(entity)
             else {
                 continue;
             };
@@ -711,12 +715,12 @@ impl OpenCADStudio {
             }
         }
         for (host_slab, op_h) in slab_openings_to_remove {
-            crate::modules::aec::engine::slab_xdata::remove_slab_opening_handle(
-                &mut self.tabs[tab_index].scene.document,
+            crate::app::aec::engine::slab_xdata::remove_slab_opening_handle(
+                &mut self.tabs[tab_index].scene.session.document,
                 host_slab,
                 op_h,
             );
-            let _ = crate::modules::aec::engine::slab_regen::regenerate_slab_representation(
+            let _ = crate::app::aec::engine::slab_regen::regenerate_slab_representation(
                 &mut self.tabs[tab_index].scene,
                 host_slab,
                 None,
@@ -739,7 +743,7 @@ impl OpenCADStudio {
             let mut modified = false;
             for building in &mut project.buildings {
                 for storey in &mut building.storeys {
-                    if crate::modules::aec::project::preview::erase_control_plane_facets_for_storey(
+                    if crate::app::aec::project::preview::erase_control_plane_facets_for_storey(
                         scene,
                         storey,
                         handles,
@@ -755,7 +759,7 @@ impl OpenCADStudio {
     }
 
     /// AEC cleanup when a nested AEC modal is dismissed.
-    pub(crate) fn aec_on_modal_closed(&mut self, kind: crate::modules::aec::ui::modal_kind::AecModalKind) {
+    pub(crate) fn aec_on_modal_closed(&mut self, kind: crate::app::aec::ui::modal_kind::AecModalKind) {
         if kind.clears_project_resume_on_close() {
             self.aec.aec_project_required_resume = None;
         }
@@ -773,7 +777,7 @@ impl OpenCADStudio {
         if let Some(project) = self.aec.aec_project_explorer_file.as_ref() {
             for b in &project.buildings {
                 for s in &b.storeys {
-                    let touched = crate::modules::aec::project::preview::reset_control_plane_preview_colors(
+                    let touched = crate::app::aec::project::preview::reset_control_plane_preview_colors(
                         &mut self.tabs[tab].scene,
                         s,
                     );
@@ -807,7 +811,7 @@ impl OpenCADStudio {
             }
             if self.tabs[tab_index]
                 .scene
-                .document
+                .session.document
                 .get_entity(axis)
                 .and_then(xdata::wall_from_entity)
                 .is_none()
@@ -817,8 +821,8 @@ impl OpenCADStudio {
             if !walls.contains(&axis) {
                 walls.push(axis);
             }
-            for peer in crate::modules::aec::engine::owner_index::peers_of(
-                &self.tabs[tab_index].scene.document,
+            for peer in crate::app::aec::engine::owner_index::peers_of(
+                &self.tabs[tab_index].scene.session.document,
                 axis,
             ) {
                 if !walls.contains(&peer) {
@@ -841,7 +845,7 @@ impl OpenCADStudio {
         touched.dedup();
         let changes: Vec<_> = touched
             .into_iter()
-            .filter(|h| self.tabs[tab_index].scene.document.get_entity(*h).is_some())
+            .filter(|h| self.tabs[tab_index].scene.session.document.get_entity(*h).is_some())
             .map(|handle| (handle, crate::scene::ChangeKind::Modified))
             .collect();
         if !changes.is_empty() {

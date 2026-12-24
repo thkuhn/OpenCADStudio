@@ -4,9 +4,9 @@ use glam::DVec3;
 use uuid::Uuid;
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-use crate::modules::aec::engine::project::StoreyRef;
-use crate::modules::aec::project::preview::regenerate_control_plane_previews;
+use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+use crate::app::aec::engine::project::StoreyRef;
+use crate::app::aec::project::preview::regenerate_control_plane_previews;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::Scene;
 use crate::ui::command_line::CommandLine;

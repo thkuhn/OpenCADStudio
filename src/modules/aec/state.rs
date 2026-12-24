@@ -41,27 +41,27 @@ pub enum AecWallStyleSort {
 #[derive(Clone, Debug)]
 pub enum AecPendingCopy {
     Material {
-        material: crate::modules::aec::engine::material::Material,
+        material: crate::app::aec::engine::material::Material,
         to_project: bool,
     },
     WallStyle {
-        wall_style: crate::modules::aec::engine::wall_style::WallStyle,
+        wall_style: crate::app::aec::engine::wall_style::WallStyle,
         to_project: bool,
     },
     OpeningStyle {
-        opening_style: crate::modules::aec::engine::opening_style::OpeningStyle,
+        opening_style: crate::app::aec::engine::opening_style::OpeningStyle,
         to_project: bool,
     },
     SlabStyle {
-        slab_style: crate::modules::aec::engine::slab_style::SlabStyle,
+        slab_style: crate::app::aec::engine::slab_style::SlabStyle,
         to_project: bool,
     },
     SlabStructuralStyle {
-        slab_structural_style: crate::modules::aec::engine::slab_style::SlabStructuralStyle,
+        slab_structural_style: crate::app::aec::engine::slab_style::SlabStructuralStyle,
         to_project: bool,
     },
     FloorFinishStyle {
-        floor_finish_style: crate::modules::aec::engine::slab_style::FloorFinishStyle,
+        floor_finish_style: crate::app::aec::engine::slab_style::FloorFinishStyle,
         to_project: bool,
     },
 }
@@ -138,8 +138,8 @@ impl AecOpeningIsometric {
 /// One grid cell in the opening style dialog.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AecOpeningCellBuffer {
-    pub kind: crate::modules::aec::engine::opening_style::OpeningCellKind,
-    pub hinge: Option<crate::modules::aec::engine::opening_style::LeafOperation>,
+    pub kind: crate::app::aec::engine::opening_style::OpeningCellKind,
+    pub hinge: Option<crate::app::aec::engine::opening_style::LeafOperation>,
     pub sill: String,
 }
 
@@ -162,11 +162,11 @@ pub struct AecOpeningLookBuffer {
 /// Edit-buffer row for an opening-style display slot.
 #[derive(Clone, Debug)]
 pub struct AecOpeningSlotBuffer {
-    pub slot: crate::modules::aec::engine::display_component::OpeningComponentSlot,
+    pub slot: crate::app::aec::engine::display_component::OpeningComponentSlot,
     pub source: AecOpeningSlotSource,
-    pub generator: crate::modules::aec::engine::opening_style::OpeningGenerator,
+    pub generator: crate::app::aec::engine::opening_style::OpeningGenerator,
     pub block_name: String,
-    pub block_placement: crate::modules::aec::engine::opening_style::BlockPlacementMode,
+    pub block_placement: crate::app::aec::engine::opening_style::BlockPlacementMode,
     pub visible: bool,
 }
 
@@ -210,7 +210,7 @@ pub enum StylePickerTarget {
     /// Selecting a parent style for an opening style being edited.
     OpeningStyleParent,
     /// Selecting a material for one opening component role.
-    OpeningComponentMaterial(crate::modules::aec::engine::opening_style::OpeningLookRole),
+    OpeningComponentMaterial(crate::app::aec::engine::opening_style::OpeningLookRole),
     /// Selecting a new style for one or more opening entities in the
     /// properties panel. Handles live in `aec_style_picker_wall_handles`.
     OpeningPropertiesStyle,
@@ -275,8 +275,8 @@ pub struct AecLayerGapDrawPick {
 pub struct AecTabSession {
     pub(crate) active_display_config: Option<String>,
     pub(crate) representation_override:
-        Option<crate::modules::aec::engine::display_component::RepresentationMode>,
-    pub(crate) session_style_library: Option<crate::modules::aec::engine::library::StyleLibrary>,
+        Option<crate::app::aec::engine::display_component::RepresentationMode>,
+    pub(crate) session_style_library: Option<crate::app::aec::engine::library::StyleLibrary>,
 }
 
 /// All AEC-specific CadApp fields, grouped so core `OpenCADStudio` stays merge-stable.
@@ -290,10 +290,10 @@ pub struct AecState {
     // ── AEC Style Manager ─────────────────────────────────────────────────
     /// Loaded (or seeded) on `AEC_STYLEMANAGER`; holds the materials + wall
     /// styles the manager shell will browse/edit in a later step.
-    pub aec_style_library: Option<crate::modules::aec::engine::library::StyleLibrary>,
+    pub aec_style_library: Option<crate::app::aec::engine::library::StyleLibrary>,
     /// Session overlay reconstructed from the active drawing (not written to
     /// `aec_styles.toml` or `.ocsproj` unless the user saves explicitly).
-    pub aec_session_style_library: Option<crate::modules::aec::engine::library::StyleLibrary>,
+    pub aec_session_style_library: Option<crate::app::aec::engine::library::StyleLibrary>,
     /// Drawing-specific AEC display and style session state, keyed by stable tab id.
     pub(crate) tab_sessions: std::collections::HashMap<u64, AecTabSession>,
     /// Style id of the last wall finished via `AEC_WALL` this session, used
@@ -303,7 +303,7 @@ pub struct AecState {
     /// pre-fill the live Properties-panel height field on the next call.
     pub aec_last_wall_height: Option<f64>,
     /// All `AEC_STYLES` window state (selection, filters, form buffers).
-    pub styles: crate::modules::aec::ui::style_manager::AecStylesUiState,
+    pub styles: crate::app::aec::ui::style_manager::AecStylesUiState,
     /// Filter text for the AEC Style Picker modal.
     pub aec_style_picker_filter: String,
     /// Currently highlighted ID in the AEC Style Picker (material ID, style ID, or layer name).
@@ -318,27 +318,27 @@ pub struct AecState {
     pub aec_last_slab_structural_style_id: Option<String>,
     pub aec_last_floor_finish_style_id: Option<String>,
     /// Pending semantic mutation from an active derived view grip drag (handle, mutation).
-    pub aec_pending_derived_view_grip: Option<(acadrust::Handle, crate::modules::aec::engine::views::SemanticMutation)>,
+    pub aec_pending_derived_view_grip: Option<(acadrust::Handle, crate::app::aec::engine::views::SemanticMutation)>,
     /// Pending cut height mutation from an active carrier grip drag (handle, new_cut_h).
     pub aec_pending_carrier_cut_height: Option<(acadrust::Handle, f64)>,
     /// Pending carrier insertion mutation from an active carrier grip drag (handle, new_insertion_pt).
-    pub aec_pending_carrier_insertion: Option<(acadrust::Handle, crate::modules::aec::engine::views::Point2)>,
+    pub aec_pending_carrier_insertion: Option<(acadrust::Handle, crate::app::aec::engine::views::Point2)>,
     /// Currently open context menu for an AEC grip (Opening, WallBase, SlabBottom).
-    pub aec_active_grip_menu: Option<crate::modules::aec::ui::context_menu::AecMenuExclusive>,
+    pub aec_active_grip_menu: Option<crate::app::aec::ui::context_menu::AecMenuExclusive>,
 
     // ── AEC DisplayConfig Manager (Step 5) ─────────────────────────────────
     /// Loaded (or seeded) on `AEC_PLANMANAGER`; holds the `DisplayConfig`
     /// entries the manager browses/edits.
-    pub aec_plan_library: Option<crate::modules::aec::engine::library::DisplayConfigLibrary>,
+    pub aec_plan_library: Option<crate::app::aec::engine::library::DisplayConfigLibrary>,
 
     // ── AEC Junction Editor Panel (Step 5) ──────────────────────────────────
     /// `(axis_handle, end_index)` of the junction currently open in the
     /// editor panel — the same identity Step 4's context menu uses.
     pub aec_junction_editor_target: Option<(acadrust::Handle, usize)>,
     /// Edit buffer: pending node-level default style for the open junction.
-    pub aec_junction_editor_default_style: Option<crate::modules::aec::engine::join::JoinOverrideStyle>,
+    pub aec_junction_editor_default_style: Option<crate::app::aec::engine::join::JoinOverrideStyle>,
     /// Edit buffer: pending layer-pair overrides for the open junction.
-    pub aec_junction_editor_pairs: Vec<crate::modules::aec::engine::join::LayerPairOverride>,
+    pub aec_junction_editor_pairs: Vec<crate::app::aec::engine::join::LayerPairOverride>,
     /// "Add pair" form: `(layer index, material id)` of `layer_a` (always on
     /// the target wall). The index disambiguates layers that reuse the same
     /// material (e.g. two plaster layers) — matching on material id alone
@@ -351,9 +351,9 @@ pub struct AecState {
     /// chosen other wall (see `aec_junction_editor_pair_layer_a`).
     pub aec_junction_editor_pair_layer_b: Option<(usize, String)>,
     /// "Add pair" form: style to apply to the pair being composed.
-    pub aec_junction_editor_pair_style: crate::modules::aec::engine::join::JoinOverrideStyle,
+    pub aec_junction_editor_pair_style: crate::app::aec::engine::join::JoinOverrideStyle,
     /// Edit buffer: pending layer-gap (interruption) overrides.
-    pub aec_junction_editor_gaps: Vec<crate::modules::aec::engine::join::LayerGapOverride>,
+    pub aec_junction_editor_gaps: Vec<crate::app::aec::engine::join::LayerGapOverride>,
     pub aec_junction_editor_gap_layer: Option<(usize, String)>,
     pub aec_junction_editor_gap_from_wall: Option<acadrust::Handle>,
     pub aec_junction_editor_gap_from: Option<(usize, String)>,
@@ -366,7 +366,7 @@ pub struct AecState {
 
     // ── AEC Project Explorer ──────────────────────────────────────────────
     /// Loaded `.ocsproj` contents (if any).
-    pub aec_project_explorer_file: Option<crate::modules::aec::engine::project::ProjectFile>,
+    pub aec_project_explorer_file: Option<crate::app::aec::engine::project::ProjectFile>,
     /// Path of the loaded/saved `.ocsproj` (used for relative drawing paths).
     pub aec_project_explorer_path: Option<std::path::PathBuf>,
     /// Message to replay after the project-required modal creates or loads a project.
@@ -438,7 +438,7 @@ impl Default for AecState {
             aec_junction_editor_pair_layer_a: None,
             aec_junction_editor_pair_wall_b: None,
             aec_junction_editor_pair_layer_b: None,
-            aec_junction_editor_pair_style: crate::modules::aec::engine::join::JoinOverrideStyle::Miter,
+            aec_junction_editor_pair_style: crate::app::aec::engine::join::JoinOverrideStyle::Miter,
             aec_junction_editor_gaps: Vec::new(),
             aec_junction_editor_gap_layer: None,
             aec_junction_editor_gap_from_wall: None,

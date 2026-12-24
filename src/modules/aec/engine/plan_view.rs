@@ -1,19 +1,19 @@
 //! AEC Display Configuration ("Plan") definitions.
 //!
 //! A [`DisplayConfig`] is a named, reusable library entry (analogous to
-//! [`crate::modules::aec::engine::material::Material`] /
-//! [`crate::modules::aec::engine::wall_style::WallStyle`]) that determines
+//! [`crate::app::aec::engine::material::Material`] /
+//! [`crate::app::aec::engine::wall_style::WallStyle`]) that determines
 //! how the same underlying element data (wall axis, layers, material) is
 //! displayed in a given context — without ever mutating that element data.
 //!
 //! Fine-grained, per-slot display rules used to live directly on this
 //! envelope (`component_rules` / `style_substitutions`); since Step 2 they
 //! instead live style-centered on
-//! [`crate::modules::aec::engine::wall_style::WallStyle::display_profiles`],
+//! [`crate::app::aec::engine::wall_style::WallStyle::display_profiles`],
 //! keyed by this type's `name` — see
-//! [`crate::modules::aec::engine::library::resolve_effective_rule_set`].
+//! [`crate::app::aec::engine::library::resolve_effective_rule_set`].
 
-use crate::modules::aec::engine::display_component::{
+use crate::app::aec::engine::display_component::{
     ComponentStyleOverride, RepresentationMode, StyleDisplayOverlay, WallComponentKind,
 };
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ use uuid::Uuid;
 /// on the *other* side of that map (this module only re-exports the type
 /// alias for `style_substitutions`-shaped helper code elsewhere). Matches
 /// the plain `id: String` already used by
-/// [`crate::modules::aec::engine::style::Style`] / `WallStyle`.
+/// [`crate::app::aec::engine::style::Style`] / `WallStyle`.
 pub type WallStyleRef = String;
 
 /// The element-type identifier used for walls, matching the plain string
@@ -210,7 +210,7 @@ pub struct DisplayConfig {
     /// Explicit opening representation levels. Absent fields stay at the
     /// style suggestion and are not treated as hidden.
     #[serde(default)]
-    pub opening_levels: crate::modules::aec::engine::opening_style::OpeningLevelOverride,
+    pub opening_levels: crate::app::aec::engine::opening_style::OpeningLevelOverride,
     /// Sparse per-style overrides of this plan kind, keyed by `Style.id`.
     /// Precedence: session representation > these > style default profile.
     #[serde(default)]
@@ -248,7 +248,7 @@ pub struct PhaseFilter {
 /// [`DisplayConfig`] itself — per the plan wording this is a pure
 /// comfort mechanism layered above the core model, so it lives as a
 /// sibling collection on
-/// [`crate::modules::aec::engine::library::DisplayConfigLibrary`] instead.
+/// [`crate::app::aec::engine::library::DisplayConfigLibrary`] instead.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScaleDisplayConfigMapping {
     /// Drawing-scale name, e.g. `"1:50"`. Matches
@@ -278,7 +278,7 @@ impl DisplayConfig {
             preset: None,
             component_visibility: HashMap::new(),
             opening_levels:
-                crate::modules::aec::engine::opening_style::OpeningLevelOverride::default(),
+                crate::app::aec::engine::opening_style::OpeningLevelOverride::default(),
             style_overrides: HashMap::new(),
             contour_hatch: None,
         }
@@ -293,7 +293,7 @@ impl DisplayConfig {
         }
         if self.detail.layers == LayerDetail::Off && !self.detail.annotation {
             self.opening_levels =
-                crate::modules::aec::engine::opening_style::OpeningLevelOverride::coarse();
+                crate::app::aec::engine::opening_style::OpeningLevelOverride::coarse();
         }
     }
 
@@ -307,7 +307,7 @@ impl DisplayConfig {
         if let Some(levels) = self
             .preset
             .as_deref()
-            .and_then(crate::modules::aec::engine::opening_style::preset_opening_levels)
+            .and_then(crate::app::aec::engine::opening_style::preset_opening_levels)
         {
             self.opening_levels = levels;
         }
@@ -380,7 +380,7 @@ mod tests {
         config.apply_preset_defaults_if_unset();
         assert_eq!(
             config.opening_levels.plan_frame,
-            Some(crate::modules::aec::engine::opening_style::PlanFrameLevel::SingleLine)
+            Some(crate::app::aec::engine::opening_style::PlanFrameLevel::SingleLine)
         );
     }
 

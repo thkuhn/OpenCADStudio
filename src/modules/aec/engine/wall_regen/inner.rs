@@ -238,16 +238,16 @@ fn emit_layer_2d(
                     .unwrap_or("0");
                 let prefixed_layer = prefix_layer(layer_name, xref_layer_prefix.as_deref());
                 scene.ensure_layer(&prefixed_layer);
-                if let Some(e) = scene.document.get_entity_mut(contour_handle) {
+                if let Some(e) = scene.session.document.get_entity_mut(contour_handle) {
                     e.as_entity_mut().set_layer(prefixed_layer);
                 }
                 if let Some(color) = line_color {
-                    if let Some(e) = scene.document.get_entity_mut(contour_handle) {
+                    if let Some(e) = scene.session.document.get_entity_mut(contour_handle) {
                         e.as_entity_mut().set_color(color);
                     }
                 }
                 if let Some(lt) = contour_style_override.line_type.as_deref().filter(|s| !s.is_empty()) {
-                    if let Some(e) = scene.document.get_entity_mut(contour_handle) {
+                    if let Some(e) = scene.session.document.get_entity_mut(contour_handle) {
                         e.common_mut().linetype = lt.to_string();
                     }
                 }
@@ -259,7 +259,7 @@ fn emit_layer_2d(
         if draw_hatch {
             let tessellated = tessellate_ring_with_bulges(footprint, footprint_bulges);
             let (rel, origin, wcs) = pack_wall_ring(&tessellated);
-            let phased = crate::modules::aec::project::hatch_origin::phase_families_wcs0(
+            let phased = crate::app::aec::project::hatch_origin::phase_families_wcs0(
                 &families,
                 origin,
             );
@@ -294,8 +294,8 @@ fn emit_layer_2d(
                 (c, acadrust::types::Transparency::from_percent(0.0))
             });
             let hatch_handle = scene.add_hatch(hatch_model, None, hatch_style);
-            if !wall_owner_handle.is_null() && wall_owner_handle != scene.document.header.model_space_block_handle {
-                if let Some(e) = scene.document.get_entity_mut(hatch_handle) {
+            if !wall_owner_handle.is_null() && wall_owner_handle != scene.session.document.header.model_space_block_handle {
+                if let Some(e) = scene.session.document.get_entity_mut(hatch_handle) {
                     e.common_mut().owner_handle = wall_owner_handle;
                 }
             }
@@ -306,11 +306,11 @@ fn emit_layer_2d(
                 .unwrap_or("0");
             let prefixed_layer = prefix_layer(layer_name, xref_layer_prefix.as_deref());
             scene.ensure_layer(&prefixed_layer);
-            if let Some(e) = scene.document.get_entity_mut(hatch_handle) {
+            if let Some(e) = scene.session.document.get_entity_mut(hatch_handle) {
                 e.as_entity_mut().set_layer(prefixed_layer);
             }
             if let Some(c) = hatch_acad_color {
-                if let Some(e) = scene.document.get_entity_mut(hatch_handle) {
+                if let Some(e) = scene.session.document.get_entity_mut(hatch_handle) {
                     e.as_entity_mut().set_color(c);
                 }
             }
@@ -474,12 +474,21 @@ fn emit_layer_3d(
             };
 
             if let Some(body) = body {
-                let s3d = crate::modules::aec::engine::geometry::create_solid3d_from_body(&body);
+                let s3d = crate::app::aec::engine::geometry::create_solid3d_from_body(&body);
                 let mut s3d_entity = EntityType::Solid3D(s3d);
-                if !wall_owner_handle.is_null() && wall_owner_handle != scene.document.header.model_space_block_handle {
+                if !wall_owner_handle.is_null() && wall_owner_handle != scene.session.document.header.model_space_block_handle {
                     s3d_entity.common_mut().owner_handle = wall_owner_handle;
                 }
-                let solid_handle = scene.add_entity_untessellated(s3d_entity);
+                // Solids in a block definition need the regular add so the
+                // block mesh cache is filled.
+                let solid_handle = if s3d_entity.common().owner_handle.is_null()
+                    || s3d_entity.common().owner_handle
+                        == scene.session.document.header.model_space_block_handle
+                {
+                    scene.add_entity_untessellated(s3d_entity)
+                } else {
+                    scene.add_entity(s3d_entity)
+                };
                 let layer_name = layer
                     .layer_override
                     .as_deref()
@@ -487,7 +496,7 @@ fn emit_layer_3d(
                     .unwrap_or("0");
                 let prefixed_layer = prefix_layer(layer_name, xref_layer_prefix.as_deref());
                 scene.ensure_layer(&prefixed_layer);
-                if let Some(e) = scene.document.get_entity_mut(solid_handle) {
+                if let Some(e) = scene.session.document.get_entity_mut(solid_handle) {
                     e.as_entity_mut().set_layer(prefixed_layer);
                 }
                 write_wall_display_tag(scene, solid_handle, wall_handle, WALL_REP_ROLE_SOLID);
@@ -542,7 +551,7 @@ fn emit_layer_3d(
                     scene.register_prepared_solid_model(solid_handle, body, display_geom);
                 }
                 if let Some(color) = fill_color {
-                    if let Some(e) = scene.document.get_entity_mut(solid_handle) {
+                    if let Some(e) = scene.session.document.get_entity_mut(solid_handle) {
                         e.as_entity_mut().set_color(color);
                     }
                 }
@@ -569,9 +578,9 @@ fn emit_layer_3d(
                     zone.direction,
                     0.0,
                 ) {
-                    let s3d = crate::modules::aec::engine::geometry::create_solid3d_from_body(&body);
+                    let s3d = crate::app::aec::engine::geometry::create_solid3d_from_body(&body);
                     let mut s3d_entity = EntityType::Solid3D(s3d);
-                    if !wall_owner_handle.is_null() && wall_owner_handle != scene.document.header.model_space_block_handle {
+                    if !wall_owner_handle.is_null() && wall_owner_handle != scene.session.document.header.model_space_block_handle {
                         s3d_entity.common_mut().owner_handle = wall_owner_handle;
                     }
                     let solid_handle = scene.add_entity(s3d_entity);
@@ -582,7 +591,7 @@ fn emit_layer_3d(
                         .unwrap_or("0");
                     let prefixed_layer = prefix_layer(layer_name, xref_layer_prefix.as_deref());
                     scene.ensure_layer(&prefixed_layer);
-                    if let Some(e) = scene.document.get_entity_mut(solid_handle) {
+                    if let Some(e) = scene.session.document.get_entity_mut(solid_handle) {
                         e.as_entity_mut().set_layer(prefixed_layer);
                     }
                     write_wall_display_tag(
@@ -604,7 +613,7 @@ fn emit_layer_3d(
                         scene.register_prepared_solid_model(solid_handle, body, display_geom);
                     }
                     if let Some(color) = fill_color {
-                        if let Some(e) = scene.document.get_entity_mut(solid_handle) {
+                        if let Some(e) = scene.session.document.get_entity_mut(solid_handle) {
                             e.as_entity_mut().set_color(color);
                         }
                     }
@@ -1237,7 +1246,7 @@ pub(crate) fn regenerate_wall_representation_inner(
     let contour_hatch_visible =
         rules.map_or(true, |r| r.is_visible(WallComponentSlot::ContourHatch2D));
     let solid_visible = rules.map_or(true, |r| r.is_visible(WallComponentSlot::Solid3D));
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return Err(WallRegenError::NotAWall);
     };
 
@@ -1267,7 +1276,7 @@ pub(crate) fn regenerate_wall_representation_inner(
     let mut erase_now: Vec<Handle> = Vec::new();
     let mut stale_solids: Vec<Handle> = Vec::new();
     for h in stale {
-        match scene.document.get_entity(h) {
+        match scene.session.document.get_entity(h) {
             Some(EntityType::LwPolyline(_)) => reusable_contours.push(h),
             Some(EntityType::Solid3D(_)) => stale_solids.push(h),
             _ => erase_now.push(h),
@@ -1278,7 +1287,7 @@ pub(crate) fn regenerate_wall_representation_inner(
     // Walls inside block definitions (xrefs) keep rebuilding: their solids
     // live in the block mesh cache, which does not honour the hidden flag.
     let reuse_token = SOLID_REUSE_TOKEN.with(|t| t.get()).filter(|_| {
-        wall_owner_handle.is_null() || wall_owner_handle == scene.document.header.model_space_block_handle
+        wall_owner_handle.is_null() || wall_owner_handle == scene.session.document.header.model_space_block_handle
     });
     let solids_match = reuse_token.is_some()
         && !stale_solids.is_empty()
@@ -1288,7 +1297,7 @@ pub(crate) fn regenerate_wall_representation_inner(
         let invisible = !solid_visible;
         let mut changed = Vec::new();
         for &h in &stale_solids {
-            if let Some(e) = scene.document.get_entity_mut(h) {
+            if let Some(e) = scene.session.document.get_entity_mut(h) {
                 if e.common().invisible != invisible {
                     e.common_mut().invisible = invisible;
                     changed.push((h, crate::scene::ChangeKind::Modified));
@@ -1314,7 +1323,7 @@ pub(crate) fn regenerate_wall_representation_inner(
     set_wall_axis_layer_visible(scene, axis_visible_from_rules(rules));
     let axis_layer = prefix_layer(AEC_WALL_AXIS_LAYER, xref_layer_prefix.as_deref());
     scene.ensure_layer(&axis_layer);
-    if let Some(e) = scene.document.get_entity_mut(wall_handle) {
+    if let Some(e) = scene.session.document.get_entity_mut(wall_handle) {
         e.as_entity_mut().set_layer(axis_layer);
         if let EntityType::LwPolyline(pl) = e {
             pl.elevation = wall_base_z;
@@ -1323,7 +1332,7 @@ pub(crate) fn regenerate_wall_representation_inner(
     scene.bump_entities(&[(wall_handle, crate::scene::ChangeKind::Modified)]);
 
     let axis_entity = scene
-        .document
+        .session.document
         .get_entity(wall_handle)
         .cloned()
         .ok_or(WallRegenError::NotAWall)?;
@@ -1503,7 +1512,7 @@ pub(crate) fn regenerate_wall_representation_inner(
                 let mut m = m.borrow_mut();
                 match reuse_token {
                     Some(t) if new_derived.iter().any(|h| {
-                        matches!(scene.document.get_entity(*h), Some(EntityType::Solid3D(_)))
+                        matches!(scene.session.document.get_entity(*h), Some(EntityType::Solid3D(_)))
                     }) => {
                         m.insert(wall_handle, t);
                     }

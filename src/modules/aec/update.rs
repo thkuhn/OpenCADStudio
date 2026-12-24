@@ -1,6 +1,6 @@
 //! AEC iced update hook — handler bodies for [`AecMessage`].
 //!
-//! Core `update_inner` delegates `Message::Aec(msg)` here so AEC work does
+//! Core `update_inner` delegates `crate::app::aec::msg(msg)` here so AEC work does
 //! not grow new match arms in `src/app/update/mod.rs`.
 
 mod style_managers;
@@ -19,7 +19,7 @@ mod wall_slab_ops;
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 /// Stable core hook: dispatch one AEC UI/update message.
 pub(crate) fn update(app: &mut OpenCADStudio, msg: AecMessage) -> Task<Message> {
@@ -29,11 +29,11 @@ pub(crate) fn update(app: &mut OpenCADStudio, msg: AecMessage) -> Task<Message> 
 impl OpenCADStudio {
     /// Open or re-target `AEC_STYLES`. Embedded nodes re-run their manager
     /// seeding and then keep the `Styles` modal; others only switch the node.
-    pub(crate) fn aec_styles_open(&mut self, node: crate::modules::aec::ui::style_manager::StylesNode) -> Task<Message> {
+    pub(crate) fn aec_styles_open(&mut self, node: crate::app::aec::ui::style_manager::StylesNode) -> Task<Message> {
         self.aec_refresh_combined_style_library();
         let task = self.update_aec(node.open_message());
         self.aec.styles.node = node;
-        self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+        self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
         task
     }
 

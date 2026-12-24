@@ -9,8 +9,7 @@
 //! group the panel folds ("Start X/Y/Z"), carrying a point. Linking two
 //! headers or two groups copies every value across.
 
-mod data;
-mod expr;
+pub(crate) use crate::modules::node_graph::data;
 pub(crate) mod files;
 pub(crate) mod ops;
 
@@ -37,14 +36,16 @@ fn components(field: &str) -> Option<std::str::Split<'_, char>> {
     field.contains('|').then(|| field.split('|'))
 }
 
-/// A point from a point value or from typed text such as `(1, 2, 3)`.
+/// A point from a point value or from typed text such as `(1, 2, 3)`. Each
+/// coordinate is a length, read as at a prompt (`2cm`, `=3/2`); the comma
+/// separates them.
 fn typed_point(value: &Value) -> Option<[f64; 3]> {
     graph::value::point(value).or_else(|| {
         let numbers: Option<Vec<f64>> = value
             .as_str()?
             .trim_matches(|c: char| c == '(' || c == ')' || c.is_whitespace())
             .split(',')
-            .map(|part| crate::app::expr_eval::eval_number(part.trim()))
+            .map(|part| crate::entities::common::parse_length(part.trim()))
             .collect();
         match numbers?.as_slice() {
             [x, y] => Some([*x, *y, 0.0]),
@@ -60,10 +61,14 @@ fn row_number(value: &Value) -> Option<f64> {
         .or_else(|| super::block_parameter_properties::parse_value(value.as_str()?))
 }
 
-/// Whether `text` is a number as the Properties panel reads one.
+/// Whether `text` is a number as some Properties row reads one: a length, an
+/// angle or a factor. The node does not know which its row is; the row's own
+/// reader decides when the text is written.
 fn is_measure(text: &str) -> bool {
-    crate::app::expr_eval::eval_number(text).is_some_and(f64::is_finite)
-        || row_number(&Value::String(text.to_owned())).is_some()
+    use crate::entities::entry::{parse_entry, EntryKind, LENGTH};
+    [LENGTH, EntryKind::Angle, EntryKind::Scalar]
+        .into_iter()
+        .any(|kind| parse_entry(text, kind).is_ok_and(f64::is_finite))
 }
 
 /// What typing `raw` into `row` sets its input to; `None` when `row` cannot
@@ -93,10 +98,15 @@ fn typed_value(row: &NodeRow, raw: &str) -> Option<Value> {
             .ok()
             .filter(|x: &f64| x.is_finite())
             .map(graph::value::number),
-        // Written as its value: a stored expression would not be evaluated.
-        RowWidget::Measure => match crate::app::expr_eval::eval_number(text) {
-            Some(x) if x.is_finite() => Some(graph::value::number(x)),
-            _ => is_measure(text).then(parsed),
+        // A plain number is stored as a number. Other text is kept as typed,
+        // so that the row reads it as its own kind: evaluated here, `100g`
+        // would be refused and `2'` would reach an angle row as a length.
+        RowWidget::Measure => match parsed() {
+            Value::Number(x) => x
+                .as_f64()
+                .filter(|x| x.is_finite())
+                .map(graph::value::number),
+            _ => is_measure(text).then(|| Value::String(text.to_owned())),
         },
         RowWidget::Coordinate if text.is_empty() => Some(Value::Null),
         RowWidget::Coordinate | RowWidget::Group => match parsed() {
@@ -178,16 +188,16 @@ impl OpenCADStudio {
     /// The Properties panel's single-object page for `handle`.
     fn graph_panel_sections(&self, i: usize, handle: Handle) -> Vec<PropSection> {
         let tab = &self.tabs[i];
-        let Some(entity) = tab.scene.document.get_entity(handle) else {
+        let Some(entity) = tab.scene.session.document.get_entity(handle) else {
             return Vec::new();
         };
         crate::entities::common::set_unit_context(
-            crate::entities::common::UnitContext::from_header(&tab.scene.document.header),
+            crate::entities::common::UnitContext::from_header(&tab.scene.session.document.header),
         );
-        crate::entities::common::set_fixed_text_heights(&tab.scene.document);
+        crate::entities::common::set_fixed_text_heights(&tab.scene.session.document);
         let text_style_names: Vec<String> = tab
             .scene
-            .document
+            .session.document
             .text_styles
             .iter()
             .map(|style| style.name.trim().to_string())
@@ -198,7 +208,7 @@ impl OpenCADStudio {
             handle,
             entity,
             &text_style_names,
-            tab.scene.displayed_annotation_scale_handle(),
+            tab.scene.drawn_annotation_scale_handle(handle),
             0,
         )
         .0
@@ -208,7 +218,7 @@ impl OpenCADStudio {
     /// and coordinate rows folded under a group row.
     fn graph_entity_sections(&self, i: usize, handle: Handle) -> Vec<NodeSection> {
         use crate::ui::properties::{coord_base, coord_component, coord_group_len};
-        let doc = &self.tabs[i].scene.document;
+        let doc = &self.tabs[i].scene.session.document;
         let named = |names: Vec<String>| names.into_iter().map(|n| (Value::String(n.clone()), n)).collect();
         // The Properties panel's widget for each kind of row.
         let widget = |json: &Value| match json["kind"].as_str() {
@@ -600,7 +610,7 @@ impl OpenCADStudio {
             .into_iter()
             .rev()
         {
-            tab.scene.document.objects.insert(handle, record);
+            tab.scene.session.document.objects.insert(handle, record);
         }
         if applied.is_empty() && created.is_empty() {
             return;
@@ -608,7 +618,7 @@ impl OpenCADStudio {
         let mut restored = Vec::new();
         for (handle, entity) in applied.into_iter().rev() {
             // An operation that consumed the object erased it: bring it back.
-            if tab.scene.document.get_entity(handle).is_some() {
+            if tab.scene.session.document.get_entity(handle).is_some() {
                 tab.scene.update_entity(entity);
             } else {
                 tab.scene
@@ -620,7 +630,7 @@ impl OpenCADStudio {
         tab.scene.refresh_meshes_for_handles(&restored);
         let live: Vec<Handle> = created
             .into_iter()
-            .filter(|handle| tab.scene.document.get_entity(*handle).is_some())
+            .filter(|handle| tab.scene.session.document.get_entity(*handle).is_some())
             .collect();
         if !live.is_empty() {
             tab.scene.erase_entities(&live);
@@ -685,8 +695,8 @@ impl OpenCADStudio {
         self.tabs[i].graph.update_ui(&message);
         match message {
             GraphMsg::Toggle => {
-                self.show_node_graph = !self.show_node_graph;
-                if self.show_node_graph {
+                self.panels_shown.show_node_graph = !self.panels_shown.show_node_graph;
+                if self.panels_shown.show_node_graph {
                     // The node library docks on the right on first use; after
                     // that it stays wherever the user moved it.
                     let id = crate::ui::dock::PanelId::NodeGraph;
@@ -746,7 +756,7 @@ impl OpenCADStudio {
                         .unwrap_or_default();
                     let live: Vec<Handle> = handles
                         .into_iter()
-                        .filter(|handle| app.tabs[i].scene.document.get_entity(*handle).is_some())
+                        .filter(|handle| app.tabs[i].scene.session.document.get_entity(*handle).is_some())
                         .collect();
                     if !live.is_empty() {
                         app.tabs[i].scene.erase_entities(&live);
@@ -782,7 +792,7 @@ impl OpenCADStudio {
             }
             GraphMsg::RenameCommit => self.graph_rename(i),
             GraphMsg::Links(links) => {
-                self.node_graph_links = links;
+                self.prefs.node_graph_links = links;
                 let graph = &mut self.tabs[i].graph;
                 graph.hovered_label = None;
                 graph.picker = None;
@@ -793,7 +803,7 @@ impl OpenCADStudio {
             // With labels, pressing an unlinked input's port picks its
             // source; a linked one is still dragged off to re-route it.
             GraphMsg::InPress(port)
-                if self.node_graph_links.labels()
+                if self.prefs.node_graph_links.labels()
                     && !matches!(self.tabs[i].graph.drag, Some(Drag::Link(_))) =>
             {
                 return self.on_graph(GraphMsg::Pick(port));
@@ -832,7 +842,7 @@ impl OpenCADStudio {
             // The last evaluation's edits stay in the drawing as they are.
             GraphMsg::New => self.tabs[i].graph = Default::default(),
             GraphMsg::Save => {
-                if self.read_only {
+                if self.lifecycle.read_only {
                     self.command_line.push_error(
                         crate::t!("Read-only session (--read-only): saving is disabled.").as_ref(),
                     );
@@ -931,7 +941,7 @@ impl OpenCADStudio {
         // against, and only while they are still the node's kind;
         // otherwise evaluation creates fresh ones. The same holds for
         // the last evaluation's edits, which the next one takes back.
-        let document = &self.tabs[i].scene.document;
+        let document = &self.tabs[i].scene.session.document;
         let same_drawing = !drawing.is_empty() && drawing == document.header.fingerprint_guid;
         for node in &graph.engine.nodes {
             let kind = match &node.kind {
@@ -1015,14 +1025,14 @@ impl OpenCADStudio {
     /// its next save.
     pub(super) fn graph_file_bytes(&mut self, i: usize) -> Vec<u8> {
         let tab = &mut self.tabs[i];
-        let header = &mut tab.scene.document.header;
+        let header = &mut tab.scene.session.document.header;
         if header.fingerprint_guid.is_empty() {
             header.fingerprint_guid =
                 format!("{{{}}}", crate::app::control::new_guid_v4().to_uppercase());
             tab.dirty = true;
         }
         tab.graph
-            .to_file(&tab.scene.document.header.fingerprint_guid)
+            .to_file(&tab.scene.session.document.header.fingerprint_guid)
     }
 
     /// Turns the drafts of `ports` into the values of their inputs, then runs
@@ -1109,15 +1119,15 @@ impl graph::Host for AppHost<'_> {
                 .get(&node)
                 .map(|ui| ui.handles.clone())
                 .unwrap_or_default();
-            handles.retain(|handle| app.tabs[i].scene.document.get_entity(*handle).is_some());
+            handles.retain(|handle| app.tabs[i].scene.session.document.get_entity(*handle).is_some());
             // New entities copy the node's first one, so edits made by hand
             // to unlinked rows carry over to every element.
             while handles.len() < instances.len() {
                 let Some(mut entity) = handles
                     .first()
-                    .and_then(|handle| app.tabs[i].scene.document.get_entity(*handle))
+                    .and_then(|handle| app.tabs[i].scene.session.document.get_entity(*handle))
                     .cloned()
-                    .or_else(|| kind.entity(&app.tabs[i].scene.document))
+                    .or_else(|| kind.entity(&app.tabs[i].scene.session.document))
                 else {
                     break;
                 };
@@ -1143,7 +1153,7 @@ impl graph::Host for AppHost<'_> {
                         .iter()
                         .find(|(field, _)| field == "object")
                         .and_then(|(_, value)| ops::handle(value))
-                        .filter(|handle| app.tabs[i].scene.document.get_entity(*handle).is_some())
+                        .filter(|handle| app.tabs[i].scene.session.document.get_entity(*handle).is_some())
                 })
                 .collect()
         };
@@ -1183,7 +1193,112 @@ impl graph::Host for AppHost<'_> {
         self.op(node, spec, args)
     }
 
+    // The Formula node's math, not a typed drawing value: its trigonometry
+    // stays in radians, which saved graphs count on.
     fn expression(&self, text: &str) -> Option<f64> {
         crate::app::expr_eval::eval_number(text)
+    }
+}
+
+#[cfg(test)]
+mod typed_unit_tests {
+    use super::*;
+    use crate::ui::node_graph::PaletteItem;
+
+    /// A metre drawing that shows grads, with one object node of `kind`.
+    fn node(kind: ObjectKind) -> (OpenCADStudio, usize, NodeId) {
+        let mut app = OpenCADStudio::new_for_test();
+        app.automation_op(r#"{"op":"new"}"#);
+        let i = app.active_tab;
+        app.tabs[i]
+            .scene
+            .session
+            .document
+            .header
+            .angular_unit_format = 2;
+        let id = app.tabs[i].graph.add_node(
+            PaletteItem::Object(kind),
+            vec![],
+            iced::Point::new(40.0, 40.0),
+        );
+        let _ = app.graph_run(i);
+        (app, i, id)
+    }
+
+    fn type_into(app: &mut OpenCADStudio, i: usize, id: NodeId, field: &str, text: &str) {
+        let port = Port {
+            node: id,
+            field: field.to_owned(),
+        };
+        app.tabs[i]
+            .graph
+            .drafts
+            .insert(port.clone(), text.to_owned());
+        let _ = app.on_graph(GraphMsg::Commit(port));
+    }
+
+    fn entity(app: &OpenCADStudio, i: usize, id: NodeId) -> document::EntityType {
+        let handle = app.tabs[i].graph.ui[&id].handles[0];
+        app.tabs[i]
+            .scene
+            .session
+            .document
+            .get_entity(handle)
+            .cloned()
+            .expect("the node's entity")
+    }
+
+    #[test]
+    fn an_object_row_reads_the_text_as_its_own_kind() {
+        let (mut app, i, arc) = node(ObjectKind::Arc);
+        type_into(&mut app, i, arc, "start_angle", "100g");
+        let document::EntityType::Arc(shape) = entity(&app, i, arc) else {
+            panic!("not an arc")
+        };
+        assert!(
+            (shape.start_angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9,
+            "an angle unit name reaches the angle row: {}",
+            shape.start_angle
+        );
+        assert_eq!(
+            app.tabs[i].graph.engine.node(arc).unwrap().params["start_angle"],
+            Value::String("100g".to_owned()),
+            "kept as typed, for the row to read"
+        );
+        // Not evaluated before the row reads it: the row reads trigonometry
+        // in the drawing's angle unit, as a prompt does (30 grads, not 30
+        // radians).
+        type_into(&mut app, i, arc, "start_angle", "sin(30)*100");
+        let document::EntityType::Arc(shape) = entity(&app, i, arc) else {
+            panic!("not an arc")
+        };
+        let grads = |g: f64| g * std::f64::consts::PI / 200.0;
+        assert!(
+            (shape.start_angle - grads(grads(30.0).sin() * 100.0)).abs() < 1e-9,
+            "{}",
+            shape.start_angle
+        );
+
+        let (mut app, i, point) = node(ObjectKind::Point);
+        type_into(&mut app, i, point, "loc_x|loc_y|loc_z", "(2cm, =3/2, 0)");
+        let document::EntityType::Point(shape) = entity(&app, i, point) else {
+            panic!("not a point")
+        };
+        assert!(
+            (shape.location.x - 0.02).abs() < 1e-12,
+            "{}",
+            shape.location.x
+        );
+        assert_eq!(shape.location.y, 1.5);
+    }
+
+    #[test]
+    fn a_number_row_takes_every_kind_a_row_reads_and_nothing_else() {
+        for text in ["2cm", "100g", "45d", "=3/2", "1e3"] {
+            assert!(is_measure(text), "{text}");
+        }
+        for text in ["abc", "2kg", ""] {
+            assert!(!is_measure(text), "{text}");
+        }
     }
 }

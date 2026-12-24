@@ -38,8 +38,8 @@ impl DisplayConfigLibrary {
 
     /// Seed default discipline configurations: Architektur 1:50, Statik 1:50, Entwurf 1:100, Ansicht Fassade.
     pub fn seed_default_configs() -> Self {
-        use crate::modules::aec::engine::opening_style::OpeningLevelOverride;
-        use crate::modules::aec::engine::plan_view::{PlanningStage, ViewType};
+        use crate::app::aec::engine::opening_style::OpeningLevelOverride;
+        use crate::app::aec::engine::plan_view::{PlanningStage, ViewType};
 
         let mut arch_50 = DisplayConfig::new(
             "Architektur 1:50".to_string(),

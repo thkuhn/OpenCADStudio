@@ -1,7 +1,7 @@
 //! Reusable cross-sections for AEC components.
 
-use crate::modules::aec::engine::style::Style;
-use crate::modules::aec::engine::style_common::{
+use crate::app::aec::engine::style::Style;
+use crate::app::aec::engine::style_common::{
     CATEGORY_SECTION_PROFILE, StyleCommon, StyleOrigin,
 };
 use serde::{Deserialize, Serialize};

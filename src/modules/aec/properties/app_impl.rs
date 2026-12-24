@@ -48,15 +48,15 @@ impl crate::app::OpenCADStudio {
             self.aec.aec_last_applied_property =
                 Some((marker_owner, field.to_string(), val.to_string()));
 
-            let display_config_library = crate::modules::aec::engine::project::resolve_display_config_library(
+            let display_config_library = crate::app::aec::engine::project::resolve_display_config_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             );
-            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+            let style_library = crate::app::aec::engine::project::resolve_style_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             );
             let (active_name, _) = self.aec_tab_display_state(tab);
             let ok = apply_marker_property_with_libraries(
-                &mut self.tabs[tab].scene.document,
+                &mut self.tabs[tab].scene.session.document,
                 marker_owner,
                 field,
                 val,
@@ -71,8 +71,8 @@ impl crate::app::OpenCADStudio {
             return true;
         }
         if field.starts_with("carrier_") || field == "view_cut_height" {
-            let carrier_handle = crate::modules::aec::engine::views::carrier::resolve_carrier_handle(
-                &self.tabs[tab].scene.document,
+            let carrier_handle = crate::app::aec::engine::views::carrier::resolve_carrier_handle(
+                &self.tabs[tab].scene.session.document,
                 handle,
             );
             // `carrier_action` is a one-shot command; skip dedup so "Update now"
@@ -91,15 +91,15 @@ impl crate::app::OpenCADStudio {
                     Some((carrier_handle, field.to_string(), val.to_string()));
             }
 
-            let display_config_library = crate::modules::aec::engine::project::resolve_display_config_library(
+            let display_config_library = crate::app::aec::engine::project::resolve_display_config_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             );
-            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+            let style_library = crate::app::aec::engine::project::resolve_style_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             );
             let (active_name, _) = self.aec_tab_display_state(tab);
             let ok = apply_carrier_property_with_libraries(
-                &mut self.tabs[tab].scene.document,
+                &mut self.tabs[tab].scene.session.document,
                 carrier_handle,
                 field,
                 val,
@@ -116,7 +116,7 @@ impl crate::app::OpenCADStudio {
         if field.starts_with("room_") {
             let room_owner = self.tabs[tab]
                 .scene
-                .document
+                .session.document
                 .get_entity(handle)
                 .and_then(room_package::resolve_room_package)
                 .unwrap_or(handle);
@@ -128,7 +128,7 @@ impl crate::app::OpenCADStudio {
             self.aec.aec_last_applied_property =
                 Some((room_owner, field.to_string(), val.to_string()));
 
-            let Some(entity) = self.tabs[tab].scene.document.get_entity(room_owner) else {
+            let Some(entity) = self.tabs[tab].scene.session.document.get_entity(room_owner) else {
                 return true;
             };
             let Some(mut room) = room_xdata::room_from_entity(entity) else {
@@ -146,7 +146,7 @@ impl crate::app::OpenCADStudio {
                     match eval_aec_property_expression(&self.tabs[tab].scene, val) {
                         Ok(v) => {
                             room.factor = v;
-                            if crate::modules::aec::engine::formulas::is_formula_expression(val) {
+                            if crate::app::aec::engine::formulas::is_formula_expression(val) {
                                 room.formulas.set("room_factor", val.to_string());
                             } else {
                                 room.formulas.remove("room_factor");
@@ -162,7 +162,7 @@ impl crate::app::OpenCADStudio {
                     match eval_aec_property_expression(&self.tabs[tab].scene, val) {
                         Ok(v) => {
                             room.clear_height = v;
-                            if crate::modules::aec::engine::formulas::is_formula_expression(val) {
+                            if crate::app::aec::engine::formulas::is_formula_expression(val) {
                                 room.formulas.set("room_clear_height", val.to_string());
                             } else {
                                 room.formulas.remove("room_clear_height");
@@ -180,7 +180,7 @@ impl crate::app::OpenCADStudio {
                         room.finish_style_id = None;
                         room.floor_finish = None;
                     } else {
-                        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+                        let style_library = crate::app::aec::engine::project::resolve_style_library(
                             self.aec.aec_project_explorer_file.as_ref(),
                         );
                         let fallback_lib = library::seed_floor_finish_styles();
@@ -248,7 +248,7 @@ impl crate::app::OpenCADStudio {
                             let (_, sy) = room.stamp_pos.unwrap_or_else(|| {
                                 let pts = room_boundary_points(entity);
                                 if pts.len() >= 3 {
-                                    crate::modules::aec::engine::geometry::centroid(&pts)
+                                    crate::app::aec::engine::geometry::centroid(&pts)
                                 } else {
                                     (0.0, 0.0)
                                 }
@@ -267,7 +267,7 @@ impl crate::app::OpenCADStudio {
                             let (sx, _) = room.stamp_pos.unwrap_or_else(|| {
                                 let pts = room_boundary_points(entity);
                                 if pts.len() >= 3 {
-                                    crate::modules::aec::engine::geometry::centroid(&pts)
+                                    crate::app::aec::engine::geometry::centroid(&pts)
                                 } else {
                                     (0.0, 0.0)
                                 }
@@ -283,9 +283,9 @@ impl crate::app::OpenCADStudio {
                 _ => return true,
             }
 
-            room_xdata::write_room_record(&mut self.tabs[tab].scene.document, room_owner, &room);
+            room_xdata::write_room_record(&mut self.tabs[tab].scene.session.document, room_owner, &room);
             let _ = self.regenerate_room_respecting_active_display_config(tab, room_owner);
-            let _ = crate::modules::aec::rooms::schedule::update_all_room_schedules(
+            let _ = crate::app::aec::rooms::schedule::update_all_room_schedules(
                 &mut self.tabs[tab].scene,
             );
             self.tabs[tab].dirty = true;
@@ -303,7 +303,7 @@ impl crate::app::OpenCADStudio {
             self.aec.aec_last_applied_property =
                 Some((owner, field.to_string(), val.to_string()));
 
-            let Some(entity) = self.tabs[tab].scene.document.get_entity(owner) else {
+            let Some(entity) = self.tabs[tab].scene.session.document.get_entity(owner) else {
                 return true;
             };
             let Some(mut opening) = slab_xdata::slab_opening_from_entity(entity) else {
@@ -349,11 +349,11 @@ impl crate::app::OpenCADStudio {
                 _ => return true,
             }
             let _ = self.regenerate_slab_respecting_active_display_config(tab, host);
-            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+            let style_library = crate::app::aec::engine::project::resolve_style_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             );
             let rules = self.resolve_active_display_config_slab_rules(tab, Some(host));
-            let _ = crate::modules::aec::engine::slab_regen::regenerate_slab_opening_representation(
+            let _ = crate::app::aec::engine::slab_regen::regenerate_slab_opening_representation(
                 &mut self.tabs[tab].scene,
                 owner,
                 Some(&style_library),
@@ -384,7 +384,7 @@ impl crate::app::OpenCADStudio {
                 }
                 "slab_phase" => {
                     let new_phase =
-                        crate::modules::aec::engine::plan_view::PlanPhase::from_str(val);
+                        crate::app::aec::engine::plan_view::PlanPhase::from_str(val);
                     if slab_xdata::write_slab_phase(
                         &mut self.tabs[tab].scene,
                         slab_owner,
@@ -418,13 +418,13 @@ impl crate::app::OpenCADStudio {
                                 base,
                                 top,
                             ) {
-                                if let Some(entity) = self.tabs[tab].scene.document.get_entity(slab_owner) {
+                                if let Some(entity) = self.tabs[tab].scene.session.document.get_entity(slab_owner) {
                                     if let Some(mut slab) = slab_xdata::slab_from_entity(entity) {
                                         slab.formulas.remove_all(alias_group);
-                                        if crate::modules::aec::engine::formulas::is_formula_expression(val) {
+                                        if crate::app::aec::engine::formulas::is_formula_expression(val) {
                                             slab.formulas.set(canonical_field, val.to_string());
                                         }
-                                        let _ = slab_xdata::write_slab_record(&mut self.tabs[tab].scene.document, slab_owner, &slab);
+                                        let _ = slab_xdata::write_slab_record(&mut self.tabs[tab].scene.session.document, slab_owner, &slab);
                                     }
                                 }
                                 let _ = self
@@ -438,12 +438,12 @@ impl crate::app::OpenCADStudio {
                 }
                 "slab_base_plane" | "slab_top_plane" | "slab_plane" => {
                     let style_library =
-                        crate::modules::aec::engine::project::resolve_style_library(
+                        crate::app::aec::engine::project::resolve_style_library(
                             self.aec.aec_project_explorer_file.as_ref(),
                         );
                     let rules =
                         self.resolve_active_display_config_slab_rules(tab, Some(slab_owner));
-                    let ok = crate::modules::aec::project::slab_planes::apply_slab_plane_choice(
+                    let ok = crate::app::aec::project::slab_planes::apply_slab_plane_choice(
                         &mut self.tabs[tab].scene,
                         self.aec.aec_project_explorer_file.as_ref(),
                         slab_owner,
@@ -458,10 +458,10 @@ impl crate::app::OpenCADStudio {
                 }
                 "slab_structural_style" => {
                     let trimmed = val.trim();
-                    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+                    let style_library = crate::app::aec::engine::project::resolve_style_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     );
-                    if let Some(entity) = self.tabs[tab].scene.document.get_entity(slab_owner) {
+                    if let Some(entity) = self.tabs[tab].scene.session.document.get_entity(slab_owner) {
                         if let Some(mut slab) = slab_xdata::slab_from_entity(entity) {
                             if trimmed.is_empty() || trimmed == "-" || trimmed == "- (Standard)" {
                                 slab.structural_style_id = None;
@@ -485,10 +485,10 @@ impl crate::app::OpenCADStudio {
                 }
                 "slab_finish_style" => {
                     let trimmed = val.trim();
-                    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+                    let style_library = crate::app::aec::engine::project::resolve_style_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     );
-                    if let Some(entity) = self.tabs[tab].scene.document.get_entity(slab_owner) {
+                    if let Some(entity) = self.tabs[tab].scene.session.document.get_entity(slab_owner) {
                         if let Some(mut slab) = slab_xdata::slab_from_entity(entity) {
                             if trimmed.is_empty() || trimmed == "-" || trimmed == "- (Standard)" {
                                 slab.finish_style_id = None;
@@ -527,10 +527,10 @@ impl crate::app::OpenCADStudio {
             self.aec.aec_last_applied_property =
                 Some((owner, field.to_string(), val.to_string()));
 
-            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+            let style_library = crate::app::aec::engine::project::resolve_style_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             );
-            let Some(entity) = self.tabs[tab].scene.document.get_entity(owner).cloned() else {
+            let Some(entity) = self.tabs[tab].scene.session.document.get_entity(owner).cloned() else {
                 return true;
             };
             let Some(mut opening) = opening_xdata::opening_from_entity(&entity, owner) else {
@@ -540,7 +540,7 @@ impl crate::app::OpenCADStudio {
                 self.resolve_active_display_config_wall_rules(tab, Some(opening.host_wall));
             match field {
                 "opening_sill_plane" | "opening_head_plane" => {
-                    crate::modules::aec::project::opening_planes::apply_opening_plane_choice(
+                    crate::app::aec::project::opening_planes::apply_opening_plane_choice(
                         &mut self.tabs[tab].scene,
                         self.aec.aec_project_explorer_file.as_ref(),
                         owner,
@@ -559,7 +559,7 @@ impl crate::app::OpenCADStudio {
                             } else {
                                 (None, Some(v))
                             };
-                            crate::modules::aec::project::opening_planes::apply_opening_plane_offsets(
+                            crate::app::aec::project::opening_planes::apply_opening_plane_offsets(
                                 &mut self.tabs[tab].scene,
                                 self.aec.aec_project_explorer_file.as_ref(),
                                 owner,
@@ -568,9 +568,9 @@ impl crate::app::OpenCADStudio {
                                 Some(&style_library),
                                 rules.as_ref(),
                             );
-                            if let Some(entity) = self.tabs[tab].scene.document.get_entity(owner) {
+                            if let Some(entity) = self.tabs[tab].scene.session.document.get_entity(owner) {
                                 if let Some(mut op) = opening_xdata::opening_from_entity(entity, owner) {
-                                    if crate::modules::aec::engine::formulas::is_formula_expression(val) {
+                                    if crate::app::aec::engine::formulas::is_formula_expression(val) {
                                         op.formulas.set(field, val.to_string());
                                     } else {
                                         op.formulas.remove(field);
@@ -597,7 +597,7 @@ impl crate::app::OpenCADStudio {
                 Err(_) => val.to_string(),
             };
             if apply_opening_property(&mut opening, field, &evaluated_val, Some(&style_library)) {
-                if crate::modules::aec::engine::formulas::is_formula_expression(val) {
+                if crate::app::aec::engine::formulas::is_formula_expression(val) {
                     opening.formulas.set(field, val.to_string());
                 } else {
                     opening.formulas.remove(field);
@@ -611,7 +611,7 @@ impl crate::app::OpenCADStudio {
             }
             return true;
         }
-        let wall_owner = crate::modules::aec::engine::wall_package::resolve_wall_package(
+        let wall_owner = crate::app::aec::engine::wall_package::resolve_wall_package(
             &self.tabs[tab].scene,
             handle,
         );
@@ -626,11 +626,11 @@ impl crate::app::OpenCADStudio {
         match field {
             "wall_justification" => {
                 let new_justification =
-                    crate::modules::aec::engine::WallJustification::from_str(val);
-                let style_library = crate::modules::aec::engine::project::resolve_style_library(
+                    crate::app::aec::engine::WallJustification::from_str(val);
+                let style_library = crate::app::aec::engine::project::resolve_style_library(
                     self.aec.aec_project_explorer_file.as_ref(),
                 );
-                crate::modules::aec::engine::wall_regen::change_wall_justification(
+                crate::app::aec::engine::wall_regen::change_wall_justification(
                     &mut self.tabs[tab].scene,
                     wall_owner,
                     new_justification,
@@ -638,10 +638,10 @@ impl crate::app::OpenCADStudio {
                 );
             }
             "wall_base_plane" | "wall_top_plane" => {
-                let style_library = crate::modules::aec::engine::project::resolve_style_library(
+                let style_library = crate::app::aec::engine::project::resolve_style_library(
                     self.aec.aec_project_explorer_file.as_ref(),
                 );
-                crate::modules::aec::project::wall_planes::apply_wall_plane_choice(
+                crate::app::aec::project::wall_planes::apply_wall_plane_choice(
                     &mut self.tabs[tab].scene,
                     self.aec.aec_project_explorer_file.as_ref(),
                     wall_owner,
@@ -651,8 +651,8 @@ impl crate::app::OpenCADStudio {
                 );
             }
             "wall_phase" => {
-                let new_phase = crate::modules::aec::engine::plan_view::PlanPhase::from_str(val);
-                crate::modules::aec::engine::xdata::write_wall_phase(
+                let new_phase = crate::app::aec::engine::plan_view::PlanPhase::from_str(val);
+                crate::app::aec::engine::xdata::write_wall_phase(
                     &mut self.tabs[tab].scene,
                     wall_owner,
                     new_phase,
@@ -672,19 +672,19 @@ impl crate::app::OpenCADStudio {
                 match eval_aec_property_expression(&self.tabs[tab].scene, val) {
                     Ok(v) => {
                         if v > 0.0 {
-                            if let Some(entity) = self.tabs[tab].scene.document.get_entity(wall_owner) {
-                                if let Some(mut wall) = crate::modules::aec::engine::xdata::wall_from_entity(entity) {
-                                    if crate::modules::aec::engine::formulas::is_formula_expression(val) {
+                            if let Some(entity) = self.tabs[tab].scene.session.document.get_entity(wall_owner) {
+                                if let Some(mut wall) = crate::app::aec::engine::xdata::wall_from_entity(entity) {
+                                    if crate::app::aec::engine::formulas::is_formula_expression(val) {
                                         wall.formulas.set("wall_height", val.to_string());
                                     } else {
                                         wall.formulas.remove("wall_height");
                                     }
                                     wall.height = v;
-                                    let mut record = acadrust::xdata::ExtendedDataRecord::new(crate::modules::aec::engine::xdata::AEC_APPID);
-                                    record.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
-                                    crate::modules::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.document, wall_owner, record);
+                                    let mut record = acadrust::xdata::ExtendedDataRecord::new(crate::app::aec::engine::xdata::AEC_APPID);
+                                    record.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
+                                    crate::app::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.session.document, wall_owner, record);
                                 } else {
-                                    crate::modules::aec::engine::xdata::write_wall_height(
+                                    crate::app::aec::engine::xdata::write_wall_height(
                                         &mut self.tabs[tab].scene,
                                         wall_owner,
                                         v,
@@ -703,21 +703,21 @@ impl crate::app::OpenCADStudio {
             "wall_base_z" => {
                 match eval_aec_property_expression(&self.tabs[tab].scene, val) {
                     Ok(v) => {
-                        crate::modules::aec::project::wall_planes::apply_wall_base_z(
+                        crate::app::aec::project::wall_planes::apply_wall_base_z(
                             &mut self.tabs[tab].scene,
                             wall_owner,
                             v,
                         );
-                        if let Some(entity) = self.tabs[tab].scene.document.get_entity(wall_owner) {
-                            if let Some(mut wall) = crate::modules::aec::engine::xdata::wall_from_entity(entity) {
-                                if crate::modules::aec::engine::formulas::is_formula_expression(val) {
+                        if let Some(entity) = self.tabs[tab].scene.session.document.get_entity(wall_owner) {
+                            if let Some(mut wall) = crate::app::aec::engine::xdata::wall_from_entity(entity) {
+                                if crate::app::aec::engine::formulas::is_formula_expression(val) {
                                     wall.formulas.set("wall_base_z", val.to_string());
                                 } else {
                                     wall.formulas.remove("wall_base_z");
                                 }
-                                let mut record = acadrust::xdata::ExtendedDataRecord::new(crate::modules::aec::engine::xdata::AEC_APPID);
-                                record.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
-                                crate::modules::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.document, wall_owner, record);
+                                let mut record = acadrust::xdata::ExtendedDataRecord::new(crate::app::aec::engine::xdata::AEC_APPID);
+                                record.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
+                                crate::app::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.session.document, wall_owner, record);
                             }
                         }
                     }
@@ -734,22 +734,22 @@ impl crate::app::OpenCADStudio {
                         } else {
                             (None, Some(v))
                         };
-                        crate::modules::aec::engine::xdata::write_wall_plane_offsets(
+                        crate::app::aec::engine::xdata::write_wall_plane_offsets(
                             &mut self.tabs[tab].scene,
                             wall_owner,
                             base,
                             top,
                         );
-                        if let Some(entity) = self.tabs[tab].scene.document.get_entity(wall_owner) {
-                            if let Some(mut wall) = crate::modules::aec::engine::xdata::wall_from_entity(entity) {
-                                if crate::modules::aec::engine::formulas::is_formula_expression(val) {
+                        if let Some(entity) = self.tabs[tab].scene.session.document.get_entity(wall_owner) {
+                            if let Some(mut wall) = crate::app::aec::engine::xdata::wall_from_entity(entity) {
+                                if crate::app::aec::engine::formulas::is_formula_expression(val) {
                                     wall.formulas.set(field, val.to_string());
                                 } else {
                                     wall.formulas.remove(field);
                                 }
-                                let mut record = acadrust::xdata::ExtendedDataRecord::new(crate::modules::aec::engine::xdata::AEC_APPID);
-                                record.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
-                                crate::modules::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.document, wall_owner, record);
+                                let mut record = acadrust::xdata::ExtendedDataRecord::new(crate::app::aec::engine::xdata::AEC_APPID);
+                                record.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
+                                crate::app::aec::engine::xdata::write_aec_record(&mut self.tabs[tab].scene.session.document, wall_owner, record);
                             }
                         }
                         let _ =
@@ -765,13 +765,13 @@ impl crate::app::OpenCADStudio {
                     Ok(v) => {
                         let existing_override = self.tabs[tab]
                             .scene
-                            .document
+                            .session.document
                             .get_entity(wall_owner)
-                            .and_then(crate::modules::aec::engine::xdata::wall_from_entity)
+                            .and_then(crate::app::aec::engine::xdata::wall_from_entity)
                             .and_then(|wall| wall.hatch_override);
                         if let Some(mut ov) = existing_override {
                             ov.hatch_angle = Some(v);
-                            crate::modules::aec::engine::xdata::write_wall_hatch_override(
+                            crate::app::aec::engine::xdata::write_wall_hatch_override(
                                 &mut self.tabs[tab].scene,
                                 wall_owner,
                                 Some(ov),
@@ -795,13 +795,13 @@ impl crate::app::OpenCADStudio {
         if tab >= self.tabs.len() {
             return;
         }
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
 
         let entities: Vec<Handle> = self.tabs[tab]
             .scene
-            .document
+            .session.document
             .entities()
             .map(|e| e.common().handle)
             .collect();
@@ -810,7 +810,7 @@ impl crate::app::OpenCADStudio {
         let mut modified_rooms = Vec::new();
 
         for handle in entities {
-            let Some(entity) = self.tabs[tab].scene.document.get_entity(handle).cloned() else {
+            let Some(entity) = self.tabs[tab].scene.session.document.get_entity(handle).cloned() else {
                 continue;
             };
 
@@ -852,7 +852,7 @@ impl crate::app::OpenCADStudio {
                     if changed {
                         let mut record = acadrust::xdata::ExtendedDataRecord::new(xdata::AEC_APPID);
                         record.values = xdata::wall_record_for_wall(&wall);
-                        xdata::write_aec_record(&mut self.tabs[tab].scene.document, handle, record);
+                        xdata::write_aec_record(&mut self.tabs[tab].scene.session.document, handle, record);
                         modified_walls.push(handle);
                     }
                 }
@@ -879,7 +879,7 @@ impl crate::app::OpenCADStudio {
                         }
                     }
                     if changed {
-                        slab_xdata::write_slab_record(&mut self.tabs[tab].scene.document, handle, &slab);
+                        slab_xdata::write_slab_record(&mut self.tabs[tab].scene.session.document, handle, &slab);
                         modified_slabs.push(handle);
                     }
                 }
@@ -974,7 +974,7 @@ impl crate::app::OpenCADStudio {
                         }
                     }
                     if changed {
-                        room_xdata::write_room_record(&mut self.tabs[tab].scene.document, handle, &room);
+                        room_xdata::write_room_record(&mut self.tabs[tab].scene.session.document, handle, &room);
                         modified_rooms.push(handle);
                     }
                 }

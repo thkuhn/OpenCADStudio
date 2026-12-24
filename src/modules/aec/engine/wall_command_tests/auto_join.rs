@@ -46,7 +46,7 @@ fn try_auto_join_nearby_walls_joins_axes_and_returns_touched_handles() {
 
     // Both walls should still have derived representation handles.
     for h in [new_wall, existing] {
-        let v2 = wall_from_entity(scene.document.get_entity(h).unwrap()).unwrap();
+        let v2 = wall_from_entity(scene.session.document.get_entity(h).unwrap()).unwrap();
         assert!(
             !v2.derived_handles.is_empty(),
             "wall {} should retain derived handles after auto-join",
@@ -61,8 +61,8 @@ fn try_auto_join_nearby_walls_joins_axes_and_returns_touched_handles() {
         }
     }
 
-    let peers_new = engine::owner_index::peers_of(&scene.document, new_wall);
-    let peers_ex = engine::owner_index::peers_of(&scene.document, existing);
+    let peers_new = engine::owner_index::peers_of(&scene.session.document, new_wall);
+    let peers_ex = engine::owner_index::peers_of(&scene.session.document, existing);
     assert!(
         peers_new.contains(&existing),
         "auto-join must record JOINED_PEERS on the new wall, got {peers_new:?}"
@@ -81,12 +81,12 @@ fn try_auto_join_t_records_joined_peers() {
     let stem = add_single_layer_wall(&mut scene, (5.0, 0.05), (5.0, 4.0));
     regenerate_wall_representation(&mut scene, stem, None).expect("regen stem");
     let _ = try_auto_join_nearby_walls(&mut scene, stem, None, None, None);
-    let peers = engine::owner_index::peers_of(&scene.document, stem);
+    let peers = engine::owner_index::peers_of(&scene.session.document, stem);
     assert!(
         peers.contains(&through),
         "T auto-join must list the through wall as JOINED_PEERS, got {peers:?}"
     );
-    let peers_t = engine::owner_index::peers_of(&scene.document, through);
+    let peers_t = engine::owner_index::peers_of(&scene.session.document, through);
     assert!(
         peers_t.contains(&stem),
         "T auto-join must list the stem on the through wall, got {peers_t:?}"
@@ -282,10 +282,10 @@ fn layer_gap_rebuild_notches_through_core() {
         .find(|p| p.axis_handle == stem)
         .map(|p| p.end_index)
         .unwrap_or(0);
-    let t_layers = wall_from_entity(scene.document.get_entity(through).unwrap())
+    let t_layers = wall_from_entity(scene.session.document.get_entity(through).unwrap())
         .unwrap()
         .layers;
-    let s_layers = wall_from_entity(scene.document.get_entity(stem).unwrap())
+    let s_layers = wall_from_entity(scene.session.document.get_entity(stem).unwrap())
         .unwrap()
         .layers;
     let layer_ref = |l: &WallLayer, index: usize| join::LayerRef {
@@ -363,10 +363,10 @@ fn layer_gap_on_second_t_junction_still_notches() {
         .find(|p| p.axis_handle == stem_b)
         .map(|p| p.end_index)
         .unwrap_or(0);
-    let t_layers = wall_from_entity(scene.document.get_entity(through).unwrap())
+    let t_layers = wall_from_entity(scene.session.document.get_entity(through).unwrap())
         .unwrap()
         .layers;
-    let s_layers = wall_from_entity(scene.document.get_entity(stem_b).unwrap())
+    let s_layers = wall_from_entity(scene.session.document.get_entity(stem_b).unwrap())
         .unwrap()
         .layers;
     let layer_ref = |l: &WallLayer, index: usize| join::LayerRef {
@@ -426,10 +426,10 @@ fn join_l_identical_insulated_miters_inner_plaster() {
     let wall_b = add_layered_wall(&mut scene, (10.0, 10.0), (10.0, 0.0), layers);
     join_l_pair(&mut scene, wall_a, wall_b);
 
-    let wall = wall_from_entity(scene.document.get_entity(wall_a).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_a).unwrap()).unwrap();
     let mut inner_pts = Vec::new();
     for h in &wall.derived_handles {
-        let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*h) else {
+        let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*h) else {
             continue;
         };
         let ys: Vec<f64> = pl.vertices.iter().map(|v| v.location.y).collect();
@@ -456,7 +456,7 @@ fn join_l_identical_insulated_miters_inner_plaster() {
 
     let mut room_pts = Vec::new();
     for h in &wall.derived_handles {
-        let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*h) else {
+        let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*h) else {
             continue;
         };
         let ys: Vec<f64> = pl.vertices.iter().map(|v| v.location.y).collect();
@@ -480,7 +480,7 @@ pub(super) fn join_l_pair(
     a: Handle,
     b: Handle,
 ) {
-    let lib = crate::modules::aec::engine::library::seed_default_library();
+    let lib = crate::app::aec::engine::library::seed_default_library();
     let _ = regenerate_wall_representation(scene, a, Some(&lib));
     let _ = regenerate_wall_representation(scene, b, Some(&lib));
     let _ = join_two_walls_in_document(scene, a, b, Some(&lib), None, None);
@@ -520,7 +520,7 @@ pub(super) fn add_wall_with_style(
     style_id: &str,
     lib: &StyleLibrary,
 ) -> Handle {
-    use crate::modules::aec::engine::xdata::resolve_wall_style_layers;
+    use crate::app::aec::engine::xdata::resolve_wall_style_layers;
     let resolved = resolve_wall_style_layers(lib, style_id, None)
         .unwrap_or_else(|| vec![wl("Concrete", 0.20, "Structural")]);
     let mut pl = LwPolyline::new();
@@ -568,7 +568,7 @@ pub(super) fn place_example_opening_styled(
         .into_iter()
         .find(|o| o.handle == handle)
         .expect("opening found");
-    crate::modules::aec::engine::opening_style::apply_style_defaults(&mut opening, opening_style);
+    crate::app::aec::engine::opening_style::apply_style_defaults(&mut opening, opening_style);
     write_opening_instance(scene, &opening);
     regenerate_wall_representation(scene, wall, Some(lib)).expect("regen wall representation");
     handle
@@ -576,7 +576,7 @@ pub(super) fn place_example_opening_styled(
 
 #[test]
 fn write_aec_wall_join_examples_dxf() {
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::opening_style::{
         SEED_BREAKTHROUGH_PIPE_STYLE_ID, SEED_BREAKTHROUGH_STYLE_ID, SEED_DOOR_DOUBLE_STYLE_ID,
         SEED_DOOR_RIGHT_STYLE_ID, SEED_DOOR_STYLE_ID, SEED_WINDOW_ARCH_STYLE_ID,
         SEED_WINDOW_CIRCLE_STYLE_ID, SEED_WINDOW_DOUBLE_STYLE_ID, SEED_WINDOW_FLOOR_STYLE_ID,
@@ -584,7 +584,7 @@ fn write_aec_wall_join_examples_dxf() {
     };
 
     let mut scene = Scene::new();
-    let lib = crate::modules::aec::engine::library::seed_default_library();
+    let lib = crate::app::aec::engine::library::seed_default_library();
 
     // Titel-Kopfzeile
     add_example_note(
@@ -706,7 +706,7 @@ fn write_aec_wall_join_examples_dxf() {
         plaster_masonry_insulation_plaster(),
     );
     join_l_pair(&mut scene, ov_a, ov_b);
-    let layers = wall_from_entity(scene.document.get_entity(ov_a).unwrap())
+    let layers = wall_from_entity(scene.session.document.get_entity(ov_a).unwrap())
         .unwrap()
         .layers;
     let refs = layer_refs_from_materials(
@@ -901,12 +901,12 @@ fn write_aec_wall_join_examples_dxf() {
         (wt5, ot5, engine::openings::OpeningKind::Breakthrough),
     ];
     for (wall, opening, kind) in all_placed {
-        let parsed = opening_from_entity(scene.document.get_entity(opening).unwrap(), opening)
+        let parsed = opening_from_entity(scene.session.document.get_entity(opening).unwrap(), opening)
             .expect("opening xdata");
         assert_eq!(parsed.kind, kind);
         assert_eq!(parsed.host_wall, wall);
         assert!(
-            engine::owner_index::children_of(&scene.document, wall).contains(&opening),
+            engine::owner_index::children_of(&scene.session.document, wall).contains(&opening),
             "opening {opening:?} must be a child of host wall {wall:?}"
         );
         let children = engine::opening_display::collect_opening_display_children(&scene, opening);
@@ -920,7 +920,7 @@ fn write_aec_wall_join_examples_dxf() {
     if let Some(parent) = out.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    acadrust::DxfWriter::new(&scene.document)
+    acadrust::DxfWriter::new(&scene.session.document)
         .write_to_file(out)
         .expect("write example drawing");
     assert!(out.exists());
@@ -940,10 +940,10 @@ fn try_auto_join_nearby_walls_is_noop_when_nothing_nearby() {
 
 /// Collect layer boundary polylines (XY vertices) for a wall's derived 2D representation.
 pub(super) fn wall_derived_layer_vertices(scene: &Scene, wall: Handle) -> Vec<Vec<(f64, f64)>> {
-    let v2 = wall_from_entity(scene.document.get_entity(wall).unwrap()).unwrap();
+    let v2 = wall_from_entity(scene.session.document.get_entity(wall).unwrap()).unwrap();
     let mut polylines = Vec::new();
     for h in &v2.derived_handles {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*h) {
             let pts: Vec<(f64, f64)> = pl.vertices.iter().map(|v| (v.location.x, v.location.y)).collect();
             if !pts.is_empty() {
                 polylines.push(pts);
@@ -1021,7 +1021,7 @@ fn scene_cascade_u_chain_joining_third_wall_preserves_first_corner_contour() {
     );
 
     // W2 must maintain peer links to both W1 and W3
-    let peers_w2 = engine::owner_index::peers_of(&scene.document, w2);
+    let peers_w2 = engine::owner_index::peers_of(&scene.session.document, w2);
     assert!(peers_w2.contains(&w1), "W2 must keep peer link to W1");
     assert!(peers_w2.contains(&w3), "W2 must have peer link to W3");
 
@@ -1088,7 +1088,7 @@ fn scene_cascade_z_chain_joining_walls_preserves_opposite_miters() {
         .collect();
     assert_points_match(&w2_corner_before, &w2_corner_after, 1e-4);
 
-    let peers_w2 = engine::owner_index::peers_of(&scene.document, w2);
+    let peers_w2 = engine::owner_index::peers_of(&scene.session.document, w2);
     assert!(peers_w2.contains(&w1));
     assert!(peers_w2.contains(&w3));
 }
@@ -1144,7 +1144,7 @@ fn scene_cascade_l_corner_then_t_junction_preserves_l_corner_contour() {
     assert_eq!(w2_polys_before, w2_polys_after, "W2 derived polylines at L corner must be identical");
 
     // Wall 1 must keep its peer links to both W2 and W3
-    let peers_w1 = engine::owner_index::peers_of(&scene.document, w1);
+    let peers_w1 = engine::owner_index::peers_of(&scene.session.document, w1);
     assert!(peers_w1.contains(&w2), "W1 must keep peer link to W2");
     assert!(peers_w1.contains(&w3), "W1 must have peer link to W3");
 

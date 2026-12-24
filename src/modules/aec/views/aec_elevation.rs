@@ -13,15 +13,15 @@ use crate::command::{
     CadCommand, CmdOption, CmdResult, LiveCommandField, LiveCommandProperties, LiveFieldValue,
     WorkingPlane,
 };
-use crate::modules::aec::engine::project::ProjectFile;
-use crate::modules::aec::engine::views::carrier::{
+use crate::app::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::views::carrier::{
     create_view_carrier, sync_carrier_primitives, write_view_carrier_definitions,
 };
-use crate::modules::aec::engine::views::elevation_engine::{
+use crate::app::aec::engine::views::elevation_engine::{
     derive_elevation_view, ElevationEngineOptions,
 };
-use crate::modules::aec::engine::views::*;
-use crate::modules::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
+use crate::app::aec::engine::views::*;
+use crate::app::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -157,8 +157,8 @@ impl ElevationCommand {
         &mut self,
         scene: &mut Scene,
         insertion_pt: Point2,
-        display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-        style_library: &crate::modules::aec::engine::library::StyleLibrary,
+        display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+        style_library: &crate::app::aec::engine::library::StyleLibrary,
         active_name: Option<&str>,
     ) -> Option<Handle> {
         let p1 = self.start_pt?;
@@ -207,15 +207,15 @@ impl ElevationCommand {
             revisions: Default::default(),
         };
 
-        let display_config = crate::modules::aec::engine::views::style_resolver::resolve_view_display_config(
+        let display_config = crate::app::aec::engine::views::style_resolver::resolve_view_display_config(
             display_config_library,
-            crate::modules::aec::engine::plan_view::ViewType::Elevation,
+            crate::app::aec::engine::plan_view::ViewType::Elevation,
             Some(model_view.profile_id.as_uuid()),
             active_name,
         );
         model_view.profile_id = ViewProfileId::from_uuid(display_config.id);
 
-        let collector = SceneGeometryCollector::collect_from_document(&scene.document, ModelId::new());
+        let collector = SceneGeometryCollector::collect_from_document(&scene.session.document, ModelId::new());
         let primitives = derive_elevation_view(
             &viewpoint,
             &model_view,
@@ -229,7 +229,7 @@ impl ElevationCommand {
         .unwrap_or_default();
 
         let mut carrier = create_view_carrier(
-            &mut scene.document,
+            &mut scene.session.document,
             viewpoint.id,
             model_view.id,
             insertion_pt,
@@ -239,8 +239,8 @@ impl ElevationCommand {
         )
         .ok()?;
 
-        let _ = sync_carrier_primitives(&mut scene.document, &mut carrier, &primitives);
-        write_view_carrier_definitions(&mut scene.document, carrier.handle, &viewpoint, &model_view);
+        let _ = sync_carrier_primitives(&mut scene.session.document, &mut carrier, &primitives);
+        write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &viewpoint, &model_view);
 
         let marker = Din1356SectionMarker::new_elevation(
             &self.name,
@@ -252,10 +252,10 @@ impl ElevationCommand {
         .with_depth(self.depth)
         .with_z_range(self.z_min, self.z_max)
         .with_flip(self.flip_direction);
-        let marker_h = create_section_marker(&mut scene.document, &marker);
-        crate::modules::aec::engine::owner_index::link_peers(&mut scene.document, marker_h, carrier.handle);
+        let marker_h = create_section_marker(&mut scene.session.document, &marker);
+        crate::app::aec::engine::owner_index::link_peers(&mut scene.session.document, marker_h, carrier.handle);
         carrier.marker_handle = Some(marker_h);
-        crate::modules::aec::engine::views::carrier::write_view_carrier(&mut scene.document, &carrier);
+        crate::app::aec::engine::views::carrier::write_view_carrier(&mut scene.session.document, &carrier);
 
         scene.bump_geometry();
 
@@ -425,8 +425,8 @@ pub fn aec_elevation_do(
     scene: &mut Scene,
     command_line: &mut CommandLine,
     args: &str,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> Option<Handle> {
     // Format: name|z_min|z_max|depth|flip_dir|ins_x,ins_y|start_x,start_y|end_x,end_y
@@ -489,8 +489,8 @@ mod tests {
         cmd.on_point(DVec3::new(5.0, 5.0, 0.0));
         assert_eq!(cmd.phase, ElevationPhase::PlacementPoint);
 
-        let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-        let style_library = crate::modules::aec::engine::library::StyleLibrary::default();
+        let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+        let style_library = crate::app::aec::engine::library::StyleLibrary::default();
         let handle = cmd.commit_elevation(
             &mut scene,
             Point2::new(0.0, 20.0),
@@ -502,8 +502,8 @@ mod tests {
         let carrier_handle = handle.unwrap();
 
         let (marker_handle, marker) =
-            crate::modules::aec::views::din1356::find_section_marker_by_carrier(
-                &scene.document,
+            crate::app::aec::views::din1356::find_section_marker_by_carrier(
+                &scene.session.document,
                 carrier_handle,
             )
             .expect("marker must be found by carrier handle");
@@ -512,9 +512,9 @@ mod tests {
         assert_eq!(marker.carrier_handle, Some(carrier_handle));
         assert_eq!(marker.label, "Elevation");
 
-        let carrier = crate::modules::aec::engine::views::carrier::read_view_carrier(
-            &scene.document,
-            scene.document.get_entity(carrier_handle).unwrap(),
+        let carrier = crate::app::aec::engine::views::carrier::read_view_carrier(
+            &scene.session.document,
+            scene.session.document.get_entity(carrier_handle).unwrap(),
         )
         .expect("carrier exists");
         assert_eq!(marker.viewpoint_id, carrier.viewpoint_id);

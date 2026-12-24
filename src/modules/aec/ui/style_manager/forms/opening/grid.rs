@@ -3,14 +3,14 @@ use iced::widget::{column, row};
 
 pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a, Message> {
     let style = form_preview_style(form);
-    let width = crate::modules::aec::styles::opening_style_manager::parse_dim(form.width)
+    let width = crate::app::aec::styles::opening_style_manager::parse_dim(form.width)
         .unwrap_or(style.default_width);
-    let height = crate::modules::aec::styles::opening_style_manager::parse_dim(form.height)
+    let height = crate::app::aec::styles::opening_style_manager::parse_dim(form.height)
         .unwrap_or(style.default_height);
     let selected_index = form.selected_cell.unwrap_or(0);
     let root = form.authored_grid.cloned().unwrap_or_else(|| style.grid.clone());
     let (level, level_width, level_height) =
-        crate::modules::aec::engine::construction_grid::grid_at_path(
+        crate::app::aec::engine::construction_grid::grid_at_path(
             &root,
             width,
             height,
@@ -18,7 +18,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
         )
         .unwrap_or((&root, width, height));
     let level = level.clone();
-    let resolved = crate::modules::aec::engine::construction_grid::resolve_grid(
+    let resolved = crate::app::aec::engine::construction_grid::resolve_grid(
         &level,
         level_width,
         level_height,
@@ -38,7 +38,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
         |value: &String| value.clone(),
     )
     .on_select(move |value| {
-        Message::Aec(AecMessage::AecOpeningStyleManagerCellKindChanged(
+        crate::app::aec::msg(AecMessage::AecOpeningStyleManagerCellKindChanged(
             selected_index,
             value,
         ))
@@ -46,7 +46,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
     .text_size(11)
     .width(130);
     let edge_properties: Element<'a, Message> = if let Some((vertical, index)) = form.selected_grid_edge {
-        use crate::modules::aec::engine::construction_grid::{
+        use crate::app::aec::engine::construction_grid::{
             format_track_measure, TrackEnd, TrackMeeting,
         };
         let axis = if vertical { "vertical" } else { "horizontal" };
@@ -86,7 +86,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                     text(tr!("aec", "opening-grid-edge-kind")).size(10).width(78),
                     pick_list(meeting_value, meeting_options, |item: &(String, String)| item.1.clone())
                         .on_select(move |(value, _)| {
-                            Message::Aec(AecMessage::AecOpeningStyleManagerGridMeeting(
+                            crate::app::aec::msg(AecMessage::AecOpeningStyleManagerGridMeeting(
                                 axis.to_string(), index, value,
                             ))
                         })
@@ -99,7 +99,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                     text(tr!("aec", "opening-grid-measure")).size(10).width(78),
                     text_input("", &measure)
                         .on_input(move |value| {
-                            Message::Aec(AecMessage::AecOpeningStyleManagerGridMeasure(
+                            crate::app::aec::msg(AecMessage::AecOpeningStyleManagerGridMeasure(
                                 axis.to_string(), index, value,
                             ))
                         })
@@ -109,7 +109,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                     text(tr!("aec", "opening-grid-measure-example")).size(9),
                     text(format!(
                         "{} m",
-                        crate::modules::aec::styles::opening_style_manager::format_dim(
+                        crate::app::aec::styles::opening_style_manager::format_dim(
                             resolved_track.end - resolved_track.start
                         )
                     ))
@@ -119,7 +119,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                 .align_y(iced::Center),
                 button(text("\u{00d7}").size(12))
                     .padding([2, 8])
-                    .on_press(Message::Aec(
+                    .on_press(crate::app::aec::msg(
                         AecMessage::AecOpeningStyleManagerDivisionRemove(axis.to_string(), index),
                     )),
             ]
@@ -152,7 +152,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
         let hinge_selector: Element<'a, Message> = if selected_kind.permits_hinge() {
             pick_list(hinge_value, hinge_options, |item: &(String, String)| item.1.clone())
                 .on_select(move |(value, _)| {
-                    Message::Aec(AecMessage::AecOpeningStyleManagerCellHingeChanged(
+                    crate::app::aec::msg(AecMessage::AecOpeningStyleManagerCellHingeChanged(
                         selected_index,
                         value,
                     ))
@@ -185,7 +185,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
             .cloned();
         let swing_selector = pick_list(swing_value, swing_options, |item: &(String, String)| item.1.clone())
             .on_select(move |(value, _)| {
-                Message::Aec(AecMessage::AecOpeningStyleManagerCellSwingChanged(
+                crate::app::aec::msg(AecMessage::AecOpeningStyleManagerCellSwingChanged(
                     selected_index,
                     value,
                 ))
@@ -209,7 +209,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                 text(tr!("aec", "opening-cell-angle")).size(10).width(100),
                 text_input(&angle_default, &angle_value)
                 .on_input(move |value| {
-                    Message::Aec(AecMessage::AecOpeningStyleManagerCellAngleChanged(
+                    crate::app::aec::msg(AecMessage::AecOpeningStyleManagerCellAngleChanged(
                         selected_index,
                         value,
                     ))
@@ -229,7 +229,7 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
                     };
                     let btn = button(text(label).size(12))
                         .padding([2, 8])
-                        .on_press(Message::Aec(message));
+                        .on_press(crate::app::aec::msg(message));
                     iced::widget::tooltip(
                         btn,
                         container(text(tip).size(11))
@@ -281,14 +281,14 @@ pub(super) fn divisions_tab<'a>(form: &OpeningStyleFormState<'a>) -> Element<'a,
         grid_heading = grid_heading.push(
             button(text(tr!("aec", "opening-grid-up")).size(10))
                 .padding([3, 8])
-                .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerGridBack)),
+                .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerGridBack)),
         );
     }
     let raster_content = column![
         grid_heading,
         row![
             container(
-                crate::modules::aec::ui::style_manager::forms::opening_division_sketch::view(
+                crate::app::aec::ui::style_manager::forms::opening_division_sketch::view(
                     &level,
                     level_width,
                     level_height,
@@ -348,7 +348,7 @@ pub(super) fn leaf_defaults_view<'a>(form: &OpeningStyleFormState<'a>) -> Elemen
         |value: &String| value.clone(),
     )
     .on_select(|value| {
-        Message::Aec(AecMessage::AecOpeningStyleManagerHingeChanged(value))
+        crate::app::aec::msg(AecMessage::AecOpeningStyleManagerHingeChanged(value))
     })
     .text_size(10)
     .width(100);
@@ -363,7 +363,7 @@ pub(super) fn leaf_defaults_view<'a>(form: &OpeningStyleFormState<'a>) -> Elemen
             _ => tr!("aec", "opening-swing-exterior"),
         },
     )
-    .on_select(|value| Message::Aec(AecMessage::AecOpeningStyleManagerSwingChanged(value)))
+    .on_select(|value| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSwingChanged(value)))
     .text_size(10)
     .width(120);
     column![
@@ -386,9 +386,9 @@ pub(super) fn leaf_defaults_view<'a>(form: &OpeningStyleFormState<'a>) -> Elemen
 }
 
 pub(super) fn fill_to_kind(
-    fill: &crate::modules::aec::engine::construction_grid::CellFill,
+    fill: &crate::app::aec::engine::construction_grid::CellFill,
 ) -> OpeningCellKind {
-    use crate::modules::aec::engine::construction_grid::CellFill;
+    use crate::app::aec::engine::construction_grid::CellFill;
     match fill {
         CellFill::Glass | CellFill::Nested(_) => OpeningCellKind::Glass,
         CellFill::Opaque => OpeningCellKind::Opaque,
@@ -411,7 +411,7 @@ pub(super) fn meter_list_editor<'a>(
             row![
                 text_input("", value)
                     .on_input(move |value| {
-                        Message::Aec(AecMessage::AecOpeningStyleManagerDimChanged(
+                        crate::app::aec::msg(AecMessage::AecOpeningStyleManagerDimChanged(
                             field.clone(),
                             value,
                         ))
@@ -422,7 +422,7 @@ pub(super) fn meter_list_editor<'a>(
                 iced::widget::tooltip(
                     button(text("×").size(11))
                         .padding([2, 5])
-                        .on_press(Message::Aec(
+                        .on_press(crate::app::aec::msg(
                             AecMessage::AecOpeningStyleManagerDivisionRemove(
                                 remove_axis.clone(),
                                 index,
@@ -450,7 +450,7 @@ pub(super) fn meter_list_editor<'a>(
     list.push(
         button(text("+").size(11))
             .padding([3, 7])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerDivisionAdd(
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerDivisionAdd(
                 axis.to_string(),
             ))),
     )

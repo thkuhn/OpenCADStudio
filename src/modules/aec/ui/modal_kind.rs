@@ -17,6 +17,35 @@ pub enum AecModalKind {
     ProjectRequired,
 }
 
+const MODULE_TAG: u64 = 0xAEC << 48;
+static KINDS: std::sync::Mutex<Vec<AecModalKind>> = std::sync::Mutex::new(Vec::new());
+
+/// The core modal kind that stands for `kind`.
+pub fn modal(kind: AecModalKind) -> crate::app::ModalKind {
+    let mut kinds = KINDS.lock().unwrap();
+    let idx = kinds.iter().position(|k| *k == kind).unwrap_or_else(|| {
+        kinds.push(kind);
+        kinds.len() - 1
+    });
+    crate::app::ModalKind::Module(MODULE_TAG | idx as u64)
+}
+
+/// The AEC dialog behind a core modal kind, if it is one of ours.
+pub fn from_modal(kind: crate::app::ModalKind) -> Option<AecModalKind> {
+    let crate::app::ModalKind::Module(code) = kind else {
+        return None;
+    };
+    if code & !0xFFFF_FFFF_FFFF != MODULE_TAG {
+        return None;
+    }
+    KINDS.lock().unwrap().get((code & 0xFFFF_FFFF_FFFF) as usize).copied()
+}
+
+/// The AEC dialog open in `active`, if any.
+pub fn open_modal(active: Option<crate::app::ModalKind>) -> Option<AecModalKind> {
+    active.and_then(from_modal)
+}
+
 impl AecModalKind {
     pub fn title(&self) -> String {
         match self {
@@ -58,7 +87,7 @@ impl AecModalKind {
     }
 }
 
-impl crate::modules::aec::state::AecState {
+impl crate::app::aec::state::AecState {
     /// Parent modal and its saved geometry to restore when `kind` closes.
     pub(crate) fn take_parent_modal_on_close(
         &mut self,

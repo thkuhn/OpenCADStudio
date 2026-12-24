@@ -1565,8 +1565,8 @@ pub use super::join::END_MID_TOLERANCE as SOLVER_END_MID_TOLERANCE;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::join::{JoinOverrideStyle, JunctionRole};
-    use crate::modules::aec::engine::miter;
+    use crate::app::aec::engine::join::{JoinOverrideStyle, JunctionRole};
+    use crate::app::aec::engine::miter;
 
     fn p(x: f64, y: f64) -> DVec3 {
         DVec3::new(x, y, 0.0)

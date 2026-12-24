@@ -21,6 +21,11 @@ pub mod views;
 pub mod walls;
 
 pub use message::AecMessage;
+
+/// Wraps an AEC message for the app's message type.
+pub fn msg(m: AecMessage) -> crate::app::Message {
+    crate::app::Message::Ext(ocs_ui::ui::message::ExtMsg::new(m))
+}
 pub(crate) use update::update;
 pub use spawn::spawn_command;
 pub(crate) use spawn::try_dispatch;

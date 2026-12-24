@@ -181,7 +181,7 @@ pub(crate) fn write_opening_display_tag(
     record.add_value(XDataValue::String(OPENING_REP_TAG.to_string()));
     record.add_value(XDataValue::Handle(owner));
     record.add_value(XDataValue::String(slot.key().to_string()));
-    write_aec_record(&mut scene.document, handle, record);
+    write_aec_record(&mut scene.session.document, handle, record);
 }
 
 pub fn opening_rep_owner_from_entity(entity: &EntityType) -> Option<Handle> {
@@ -220,8 +220,8 @@ pub fn opening_rep_slot_from_entity(entity: &EntityType) -> Option<OpeningCompon
 
 pub fn collect_opening_display_children(scene: &Scene, owner: Handle) -> Vec<Handle> {
     let mut out = Vec::new();
-    for h in engine::owner_index::children_of(&scene.document, owner) {
-        let Some(entity) = scene.document.get_entity(h) else {
+    for h in engine::owner_index::children_of(&scene.session.document, owner) {
+        let Some(entity) = scene.session.document.get_entity(h) else {
             continue;
         };
         if opening_from_entity(entity, h).is_some() {
@@ -231,7 +231,7 @@ pub fn collect_opening_display_children(scene: &Scene, owner: Handle) -> Vec<Han
             out.push(h);
         }
     }
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let handle = entity.common().handle;
         if handle == owner {
             continue;
@@ -245,23 +245,23 @@ pub fn collect_opening_display_children(scene: &Scene, owner: Handle) -> Vec<Han
 
 /// Resolve an `OPENING_REP` child (or the opening POINT) to the opening owner.
 pub fn resolve_opening_package(scene: &Scene, clicked: Handle) -> Handle {
-    let Some(entity) = scene.document.get_entity(clicked) else {
+    let Some(entity) = scene.session.document.get_entity(clicked) else {
         return clicked;
     };
     if opening_from_entity(entity, clicked).is_some() {
         return clicked;
     }
     if let Some(owner) = opening_rep_owner_from_entity(entity) {
-        if scene.document.get_entity(owner).is_some() {
+        if scene.session.document.get_entity(owner).is_some() {
             return owner;
         }
     }
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let owner = entity.common().handle;
         if opening_from_entity(entity, owner).is_none() {
             continue;
         }
-        if engine::owner_index::children_of(&scene.document, owner)
+        if engine::owner_index::children_of(&scene.session.document, owner)
             .iter()
             .any(|h| *h == clicked)
         {
@@ -274,7 +274,7 @@ pub fn resolve_opening_package(scene: &Scene, clicked: Handle) -> Handle {
 pub fn opening_owner_if_any(scene: &Scene, handle: Handle) -> Option<Handle> {
     let owner = resolve_opening_package(scene, handle);
     scene
-        .document
+        .session.document
         .get_entity(owner)
         .and_then(|e| opening_from_entity(e, owner))
         .map(|_| owner)
@@ -319,8 +319,8 @@ pub fn opening_axis_grips(
         SwingSide::Interior => -1.0,
     };
     let hinge_sign = match opening.hinge.bearing() {
-        crate::modules::aec::engine::construction_grid::TrackEnd::Start => -1.0,
-        crate::modules::aec::engine::construction_grid::TrackEnd::End => 1.0,
+        crate::app::aec::engine::construction_grid::TrackEnd::Start => -1.0,
+        crate::app::aec::engine::construction_grid::TrackEnd::End => 1.0,
     };
 
     // Handles sit just outside the wall faces so they never overlap the move grip.
@@ -432,7 +432,7 @@ pub fn apply_opening_axis_grip(
 
 pub fn host_thickness(scene: &Scene, wall_handle: Handle) -> f64 {
     scene
-        .document
+        .session.document
         .get_entity(wall_handle)
         .and_then(wall_from_entity)
         .map(|w| w.total_thickness())
@@ -441,7 +441,7 @@ pub fn host_thickness(scene: &Scene, wall_handle: Handle) -> f64 {
 
 pub fn host_base_z(scene: &Scene, wall_handle: Handle) -> f64 {
     scene
-        .document
+        .session.document
         .get_entity(wall_handle)
         .and_then(wall_from_entity)
         .map(|w| w.base_origin[2])
@@ -461,7 +461,7 @@ pub fn sync_opening_point_to_axis(
     let normal = (-ty, tx);
     let px = x + normal.0 * opening.cross_axis_offset;
     let py = y + normal.1 * opening.cross_axis_offset;
-    if let Some(EntityType::Point(pt)) = scene.document.get_entity_mut(opening.handle) {
+    if let Some(EntityType::Point(pt)) = scene.session.document.get_entity_mut(opening.handle) {
         pt.location.x = px;
         pt.location.y = py;
         pt.location.z = base_z;

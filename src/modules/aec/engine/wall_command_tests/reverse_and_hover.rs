@@ -1,4 +1,5 @@
 use super::*;
+use crate::command::{DynamicInput, EntityPickOptions, ModifierKeys};
 
 #[test]
 fn reverse_wall_preserves_footprint_and_flips_layer_side_assignment() {
@@ -8,14 +9,14 @@ fn reverse_wall_preserves_footprint_and_flips_layer_side_assignment() {
     regenerate_wall_representation(&mut scene, wall, None).expect("regen");
 
     let axis_before = get_wall_vertices(&scene, wall);
-    let layers_before = wall_from_entity(scene.document.get_entity(wall).unwrap())
+    let layers_before = wall_from_entity(scene.session.document.get_entity(wall).unwrap())
         .unwrap()
         .layers
         .clone();
     let (ymin_before, ymax_before) = wall_derived_y_bounds(&scene, wall);
 
     // Contour of first layer (Concrete) should sit on the more-negative side.
-    let entity = scene.document.get_entity(wall).unwrap().clone();
+    let entity = scene.session.document.get_entity(wall).unwrap().clone();
     let contours_before = wall_layer_contour_polylines(&entity, &layers_before);
     let concrete_y_before = contours_before[0]
         .0
@@ -33,7 +34,7 @@ fn reverse_wall_preserves_footprint_and_flips_layer_side_assignment() {
         "axis vertices must reverse order"
     );
 
-    let layers_after = wall_from_entity(scene.document.get_entity(wall).unwrap())
+    let layers_after = wall_from_entity(scene.session.document.get_entity(wall).unwrap())
         .unwrap()
         .layers
         .clone();
@@ -55,7 +56,7 @@ fn reverse_wall_preserves_footprint_and_flips_layer_side_assignment() {
     // Materials must visibly swap sides: Concrete (still layers[0]) now
     // sits on the more-positive side, since the axis direction flip
     // inverted the offset normal used to place it.
-    let entity_after = scene.document.get_entity(wall).unwrap().clone();
+    let entity_after = scene.session.document.get_entity(wall).unwrap().clone();
     let contours_after = wall_layer_contour_polylines(&entity_after, &layers_after);
     let concrete_y_after = contours_after[0]
         .0
@@ -119,10 +120,10 @@ fn reverse_wall_keeps_joined_corner_intersection() {
 
 /// Helper: LwPolyline layer footprints for a wall package.
 pub(super) fn wall_closed_footprints(scene: &Scene, h: Handle) -> Vec<Vec<(f64, f64)>> {
-    let wall = wall_from_entity(scene.document.get_entity(h).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(h).unwrap()).unwrap();
     wall.derived_handles
         .iter()
-        .filter_map(|dh| match scene.document.get_entity(*dh) {
+        .filter_map(|dh| match scene.session.document.get_entity(*dh) {
             Some(EntityType::LwPolyline(pl)) => Some(
                 pl.vertices
                     .iter()
@@ -209,7 +210,7 @@ fn reverse_already_joined_wall_rebuilds_mitered_geometry_on_both() {
         touched.contains(&wall_b),
         "touched must include neighbour B after re-join, got {touched:?}"
     );
-    let v2_b = wall_from_entity(scene.document.get_entity(wall_b).unwrap()).unwrap();
+    let v2_b = wall_from_entity(scene.session.document.get_entity(wall_b).unwrap()).unwrap();
     for d in &v2_b.derived_handles {
         assert!(
             touched.contains(d),
@@ -271,7 +272,7 @@ fn reverse_wall_preserves_three_layer_world_centers() {
 
     regenerate_wall_representation(&mut scene, wall, None).expect("regen");
 
-    let entity_before = scene.document.get_entity(wall).unwrap().clone();
+    let entity_before = scene.session.document.get_entity(wall).unwrap().clone();
     let layers_before = wall_from_entity(&entity_before).unwrap().layers.clone();
     let contours_before = wall_layer_contour_polylines(&entity_before, &layers_before);
 
@@ -289,7 +290,7 @@ fn reverse_wall_preserves_three_layer_world_centers() {
 
     reverse_wall_in_document(&mut scene,  wall,  None,  None,  None).expect("reverse");
 
-    let entity_after = scene.document.get_entity(wall).unwrap().clone();
+    let entity_after = scene.session.document.get_entity(wall).unwrap().clone();
     let layers_after = wall_from_entity(&entity_after).unwrap().layers.clone();
     let contours_after = wall_layer_contour_polylines(&entity_after, &layers_after);
     assert_eq!(layers_after.len(), 3);
@@ -522,21 +523,21 @@ fn join_and_delete_maintain_symmetric_peer_links() {
     let ha = add_wall(&mut scene, (0.0, 0.0), (5.0, 0.0));
     let hb = add_wall(&mut scene, (0.0, 0.0), (0.0, 5.0));
     join_two_walls_in_document(&mut scene,  ha,  hb,  None,  None,  None).expect("L join");
-    assert_eq!(engine::owner_index::peers_of(&scene.document, ha), vec![hb]);
-    assert_eq!(engine::owner_index::peers_of(&scene.document, hb), vec![ha]);
+    assert_eq!(engine::owner_index::peers_of(&scene.session.document, ha), vec![hb]);
+    assert_eq!(engine::owner_index::peers_of(&scene.session.document, hb), vec![ha]);
 
     // Snapshot peer XDATA then unlink (simulates undo of join / disconnect).
-    let peers_before = engine::owner_index::peers_of(&scene.document, ha);
+    let peers_before = engine::owner_index::peers_of(&scene.session.document, ha);
     assert_eq!(peers_before, vec![hb]);
-    engine::owner_index::unlink_peers(&mut scene.document, ha, hb);
-    assert!(engine::owner_index::peers_of(&scene.document, ha).is_empty());
-    assert!(engine::owner_index::peers_of(&scene.document, hb).is_empty());
+    engine::owner_index::unlink_peers(&mut scene.session.document, ha, hb);
+    assert!(engine::owner_index::peers_of(&scene.session.document, ha).is_empty());
+    assert!(engine::owner_index::peers_of(&scene.session.document, hb).is_empty());
     // re-join
     join_two_walls_in_document(&mut scene,  ha,  hb,  None,  None,  None).expect("rejoin");
 
     let hc = add_wall(&mut scene, (2.5, -3.0), (2.5, 0.0));
     join_two_walls_in_document(&mut scene,  ha,  hc,  None,  None,  None).expect("T join");
-    let mut peers_a = engine::owner_index::peers_of(&scene.document, ha);
+    let mut peers_a = engine::owner_index::peers_of(&scene.session.document, ha);
     peers_a.sort_by_key(|h| h.value());
     let mut expected = vec![hb, hc];
     expected.sort_by_key(|h| h.value());
@@ -544,9 +545,9 @@ fn join_and_delete_maintain_symmetric_peer_links() {
 
     // Deleting ha clears it from peers.
     unlink_all_wall_peers(&mut scene, ha);
-    assert!(engine::owner_index::peers_of(&scene.document, ha).is_empty());
-    assert!(!engine::owner_index::peers_of(&scene.document, hb).contains(&ha));
-    assert!(!engine::owner_index::peers_of(&scene.document, hc).contains(&ha));
+    assert!(engine::owner_index::peers_of(&scene.session.document, ha).is_empty());
+    assert!(!engine::owner_index::peers_of(&scene.session.document, hb).contains(&ha));
+    assert!(!engine::owner_index::peers_of(&scene.session.document, hc).contains(&ha));
 }
 
 #[test]
@@ -583,7 +584,7 @@ fn storey_membership_tracks_add_remove_and_reassign() {
     assert!(set_wall_storey(&mut scene, w1, 1));
     assert_eq!(walls_for_storey(&scene, s0), vec![w2]);
     assert_eq!(walls_for_storey(&scene, s1), vec![w1]);
-    let wall = wall_from_entity(scene.document.get_entity(w1).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(w1).unwrap()).unwrap();
     assert_eq!(wall.storey_id, 1);
 
     unregister_wall_from_storey(&mut scene, w2);
@@ -599,7 +600,7 @@ fn storey_membership_tracks_add_remove_and_reassign() {
 fn placing_and_removing_opening_keeps_host_child_handles() {
     let mut scene = Scene::new();
     let wall = add_multi_layer_wall(&mut scene);
-    assert!(engine::owner_index::children_of(&scene.document, wall).is_empty());
+    assert!(engine::owner_index::children_of(&scene.session.document, wall).is_empty());
     assert!(openings_for_host_wall(&scene, wall).is_empty());
 
     let (o1, _) = place_wall_opening(
@@ -617,7 +618,7 @@ fn placing_and_removing_opening_keeps_host_child_handles() {
     None,  None,  None)
     .expect("place door");
 
-    let children = engine::owner_index::children_of(&scene.document, wall);
+    let children = engine::owner_index::children_of(&scene.session.document, wall);
     assert_eq!(children, vec![o1, o2]);
 
     let openings = openings_for_host_wall(&scene, wall);
@@ -625,30 +626,30 @@ fn placing_and_removing_opening_keeps_host_child_handles() {
     assert!(openings.iter().any(|o| o.handle == o1 && o.kind == engine::openings::OpeningKind::Window));
     assert!(openings.iter().any(|o| o.handle == o2 && o.kind == engine::openings::OpeningKind::Door));
     // host_wall XDATA still written on the opening entity
-    let o1_ent = scene.document.get_entity(o1).unwrap();
+    let o1_ent = scene.session.document.get_entity(o1).unwrap();
     let parsed = opening_from_entity(o1_ent, o1).unwrap();
     assert_eq!(parsed.host_wall, wall);
 
     remove_wall_opening(&mut scene, o1, None).expect("remove window");
     assert_eq!(
-        engine::owner_index::children_of(&scene.document, wall),
+        engine::owner_index::children_of(&scene.session.document, wall),
         vec![o2]
     );
     let remaining = openings_for_host_wall(&scene, wall);
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].handle, o2);
-    assert!(scene.document.get_entity(o1).is_none());
+    assert!(scene.session.document.get_entity(o1).is_none());
 
     remove_wall_opening(&mut scene, o2, None).expect("remove door");
-    assert!(engine::owner_index::children_of(&scene.document, wall).is_empty());
+    assert!(engine::owner_index::children_of(&scene.session.document, wall).is_empty());
     assert!(openings_for_host_wall(&scene, wall).is_empty());
 }
 
 #[test]
 fn removing_opening_with_display_rules_preserves_plan_dependent_representation() {
-    use crate::modules::aec::engine::display_component::{RepresentationMode, WallComponentSlot};
-    use crate::modules::aec::engine::library::build_effective_rule_set;
-    use crate::modules::aec::engine::plan_view::DisplayConfig;
+    use crate::app::aec::engine::display_component::{RepresentationMode, WallComponentSlot};
+    use crate::app::aec::engine::library::build_effective_rule_set;
+    use crate::app::aec::engine::plan_view::DisplayConfig;
 
     let mut scene = Scene::new();
     let wall = add_multi_layer_wall(&mut scene);
@@ -668,8 +669,8 @@ fn removing_opening_with_display_rules_preserves_plan_dependent_representation()
     let cfg = DisplayConfig::new(
         "3D Model".to_string(),
         "Visualisierung".to_string(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     let rules_3d = build_effective_rule_set(&cfg, None, Some(RepresentationMode::ThreeD));
     assert!(!rules_3d.is_visible(WallComponentSlot::Layers2D));
@@ -679,14 +680,14 @@ fn removing_opening_with_display_rules_preserves_plan_dependent_representation()
     let touched = remove_wall_opening_with_rules(&mut scene, op, None, Some(&rules_3d))
         .expect("remove opening with rules");
     assert!(touched.contains(&wall));
-    assert!(scene.document.get_entity(op).is_none());
+    assert!(scene.session.document.get_entity(op).is_none());
 
     // Verify the regenerated wall only has 3D solid representation, no 2D layer hatch
-    let wall_data = wall_from_entity(scene.document.get_entity(wall).unwrap()).unwrap();
+    let wall_data = wall_from_entity(scene.session.document.get_entity(wall).unwrap()).unwrap();
     let hatches = wall_data
         .derived_handles
         .iter()
-        .filter_map(|h| scene.document.get_entity(*h))
+        .filter_map(|h| scene.session.document.get_entity(*h))
         .filter(|e| matches!(e, EntityType::Hatch(_)))
         .count();
     assert_eq!(hatches, 0, "3D display rules must not generate 2D layer hatches after opening removal");
@@ -727,7 +728,7 @@ fn interactive_delete_opening_respects_active_display_config() {
 
     let mut app = OpenCADStudio::new_for_test();
     let tab = app.active_tab;
-    app.aec.aec_plan_library = Some(crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs());
+    app.aec.aec_plan_library = Some(crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs());
     let wall = add_multi_layer_wall(&mut app.tabs[tab].scene);
     let (op, _) = place_wall_opening(
         &mut app.tabs[tab].scene,
@@ -745,25 +746,25 @@ fn interactive_delete_opening_respects_active_display_config() {
     app.apply_active_display_config_to_tab(tab);
 
     // Select the opening
-    app.tabs[tab].scene.selected.clear();
-    app.tabs[tab].scene.selected.insert(op);
+    app.tabs[tab].scene.session.selection_set.selected.clear();
+    app.tabs[tab].scene.session.selection_set.selected.insert(op);
 
     // Trigger interactive deletion
-    let _ = app.update(Message::DeleteSelected);
+    let _ = app.update(Message::SelectionEdit(ocs_ui::ui::messages::SelectionEditMsg::DeleteSelected));
 
     // Verify opening is erased and unlinked from wall
-    assert!(app.tabs[tab].scene.document.get_entity(op).is_none(), "opening should be deleted");
+    assert!(app.tabs[tab].scene.session.document.get_entity(op).is_none(), "opening should be deleted");
     assert!(
-        engine::owner_index::children_of(&app.tabs[tab].scene.document, wall).is_empty(),
+        engine::owner_index::children_of(&app.tabs[tab].scene.session.document, wall).is_empty(),
         "opening should be unlinked from host wall"
     );
 
     // Verify host wall regenerated under 3D display rules (no 2D layer hatch entities)
-    let wall_data = wall_from_entity(app.tabs[tab].scene.document.get_entity(wall).unwrap()).unwrap();
+    let wall_data = wall_from_entity(app.tabs[tab].scene.session.document.get_entity(wall).unwrap()).unwrap();
     let hatches = wall_data
         .derived_handles
         .iter()
-        .filter_map(|h| app.tabs[tab].scene.document.get_entity(*h))
+        .filter_map(|h| app.tabs[tab].scene.session.document.get_entity(*h))
         .filter(|e| matches!(e, EntityType::Hatch(_)))
         .count();
     assert_eq!(hatches, 0, "3D display rules must not generate 2D layer hatches after interactive deletion");
@@ -846,20 +847,20 @@ fn two_junctions_on_one_wall_are_handled_correctly() {
 
     // Assert both junctions' participants have mitered footprints.
     for h in &[w1, w2, w3, w4, w5] {
-        let wall = wall_from_entity(scene.document.get_entity(*h).unwrap()).unwrap();
+        let wall = wall_from_entity(scene.session.document.get_entity(*h).unwrap()).unwrap();
         // N-way junction should produce derived handles for mitered layers.
         assert!(!wall.derived_handles.is_empty(), "wall {} should have mitered footprints", h.value());
     }
 
     // Assert peers_of is correct.
-    let peers_w1 = engine::owner_index::peers_of(&scene.document, w1);
+    let peers_w1 = engine::owner_index::peers_of(&scene.session.document, w1);
     assert!(peers_w1.contains(&w2));
     assert!(peers_w1.contains(&w3));
     assert!(peers_w1.contains(&w4));
     assert!(peers_w1.contains(&w5));
     assert_eq!(peers_w1.len(), 4);
 
-    let peers_w2 = engine::owner_index::peers_of(&scene.document, w2);
+    let peers_w2 = engine::owner_index::peers_of(&scene.session.document, w2);
     assert_eq!(peers_w2.len(), 2);
     assert!(peers_w2.contains(&w1));
     assert!(peers_w2.contains(&w3));

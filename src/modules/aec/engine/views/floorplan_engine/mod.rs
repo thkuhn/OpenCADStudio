@@ -25,12 +25,12 @@ use super::viewpoint::{ViewKind, Viewpoint};
 use super::{
     DepthInterval, PaperMm, Point2, Point3, ValidationError,
 };
-use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::engine::opening_style::project_division_sized;
-use crate::modules::aec::engine::openings::OpeningKind;
-use crate::modules::aec::engine::opening_display::{bake_opening_plan_from_grid, OpeningBakeParams};
-use crate::modules::aec::engine::plan_view::DisplayConfig;
+use crate::app::aec::engine::display_component::OpeningComponentSlot;
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::engine::opening_style::project_division_sized;
+use crate::app::aec::engine::openings::OpeningKind;
+use crate::app::aec::engine::opening_display::{bake_opening_plan_from_grid, OpeningBakeParams};
+use crate::app::aec::engine::plan_view::DisplayConfig;
 
 const EPS: f64 = 1e-6;
 
@@ -94,7 +94,7 @@ pub fn derive_floorplan_view(
     let style_library = if let Some(lib) = options.style_library.as_ref() {
         lib
     } else {
-        default_style_lib = crate::modules::aec::engine::library::seed_default_library();
+        default_style_lib = crate::app::aec::engine::library::seed_default_library();
         &default_style_lib
     };
 
@@ -225,7 +225,7 @@ pub fn derive_floorplan_view(
         })
         .collect();
 
-    let wall_join_inputs: Vec<crate::modules::aec::engine::junction_solver::WallJoinInput> =
+    let wall_join_inputs: Vec<crate::app::aec::engine::junction_solver::WallJoinInput> =
         eligible_walls
             .iter()
             .map(|(scene_index, wall)| {
@@ -239,7 +239,7 @@ pub fn derive_floorplan_view(
             })
             .collect();
 
-    let solved_network = crate::modules::aec::engine::junction_solver::solve_network(&wall_join_inputs, 0.05);
+    let solved_network = crate::app::aec::engine::junction_solver::solve_network(&wall_join_inputs, 0.05);
 
     for (w_idx, (_, wall)) in eligible_walls.iter().enumerate() {
         let wall_footprints = solved_network.footprints.get(w_idx);
@@ -276,7 +276,7 @@ pub fn derive_floorplan_view(
 fn wall_join_input(
     wall: &CollectedWall,
     join_data: Option<&CollectedWallJoinData>,
-) -> crate::modules::aec::engine::junction_solver::WallJoinInput {
+) -> crate::app::aec::engine::junction_solver::WallJoinInput {
     let axis = wall
         .axis_points
         .iter()
@@ -285,7 +285,7 @@ fn wall_join_input(
     let layers = wall
         .layers
         .iter()
-        .map(|layer| crate::modules::aec::engine::miter::MiterLayer {
+        .map(|layer| crate::app::aec::engine::miter::MiterLayer {
             thickness: layer.thickness,
             axis_offset: layer.axis_offset,
             material: layer.material.clone(),
@@ -294,7 +294,7 @@ fn wall_join_input(
         })
         .collect();
 
-    crate::modules::aec::engine::junction_solver::WallJoinInput {
+    crate::app::aec::engine::junction_solver::WallJoinInput {
         axis,
         bulges: join_data.map(|data| data.bulges.clone()).unwrap_or_default(),
         layers,
@@ -321,7 +321,7 @@ pub(super) fn solve_wall_layer_footprints(
             )
         })
         .collect();
-    crate::modules::aec::engine::junction_solver::solve_network(&inputs, 0.05).footprints
+    crate::app::aec::engine::junction_solver::solve_network(&inputs, 0.05).footprints
 }
 
 /// Tests whether an overhead slab contains the opening head position along the wall axis,
@@ -475,10 +475,10 @@ fn emit_cut_layers(
             .and_then(|f| f.as_ref());
 
         let wall_axis_2d: Vec<(f64, f64)> = wall.axis_points.iter().map(|p| (p.x_m, p.y_m)).collect();
-        let opening_objs: Vec<crate::modules::aec::engine::openings::Opening> = cut_openings
+        let opening_objs: Vec<crate::app::aec::engine::openings::Opening> = cut_openings
             .iter()
             .map(|op| {
-                crate::modules::aec::engine::openings::Opening {
+                crate::app::aec::engine::openings::Opening {
                     handle: acadrust::Handle::new(0),
                     host_wall: acadrust::Handle::new(0),
                     distance_along_axis: op.distance_along_axis,
@@ -489,12 +489,12 @@ fn emit_cut_layers(
                     style_id: op.style_id.clone(),
                     division_override: None,
                     hinge: op.hinge,
-                    shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+                    shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
                     spring_height: 0.0,
-                    reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Center,
+                    reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Center,
                     cross_axis_offset: 0.0,
                     depth: None,
-                    niche_side: crate::modules::aec::engine::openings::NicheSide::Exterior,
+                    niche_side: crate::app::aec::engine::openings::NicheSide::Exterior,
                     swing_side: op.swing_side,
                     sill_plane_id: None,
                     head_plane_id: None,
@@ -506,14 +506,14 @@ fn emit_cut_layers(
                     sill_normal: [0.0, 0.0, 1.0],
                     head_origin: [0.0; 3],
                     head_normal: [0.0, 0.0, 1.0],
-                    formulas: crate::modules::aec::engine::formulas::AecFormulas::default(),
+                    formulas: crate::app::aec::engine::formulas::AecFormulas::default(),
                 }
             })
             .collect();
 
         let layer_rings: Vec<Vec<Point2>> = if let Some(mitered_poly) = footprint_opt {
             if !opening_objs.is_empty() {
-                let split_rings = crate::modules::aec::engine::miter::split_mitered_footprint_by_openings(
+                let split_rings = crate::app::aec::engine::miter::split_mitered_footprint_by_openings(
                     mitered_poly,
                     &wall_axis_2d,
                     &opening_objs,
@@ -763,12 +763,12 @@ fn emit_opening_details(
             let op_sources = SourceSet::new(vec![op_source.clone()])?;
 
             let style = resolve_opening_style(ctx, op);
-            let construction_cow = crate::modules::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side);
+            let construction_cow = crate::app::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side);
             let construction = &*construction_cow;
             let grid = project_division_sized(construction, op.width, op.height);
             let mut levels = resolve_opening_representation_levels(ctx, op, &grid);
             if !options.show_door_swings {
-                levels.swing = crate::modules::aec::engine::opening_style::SwingGlyph::Off;
+                levels.swing = crate::app::aec::engine::opening_style::SwingGlyph::Off;
             }
             let half_t = wall.total_thickness * 0.5;
             let bake_params = OpeningBakeParams {
@@ -802,7 +802,7 @@ fn emit_opening_details(
                     continue;
                 }
                 if baked.slot == OpeningComponentSlot::Swing2D
-                    && levels.swing == crate::modules::aec::engine::opening_style::SwingGlyph::Arc
+                    && levels.swing == crate::app::aec::engine::opening_style::SwingGlyph::Arc
                 {
                     continue;
                 }
@@ -852,33 +852,33 @@ fn emit_opening_details(
                     edit_handles: Vec::new(),
                 });
             }
-            if levels.swing == crate::modules::aec::engine::opening_style::SwingGlyph::Arc
+            if levels.swing == crate::app::aec::engine::opening_style::SwingGlyph::Arc
                 && is_opening_slot_visible(ctx, op, OpeningComponentSlot::Swing2D)
             {
                 if let Ok(cells) = grid.layout(op.width, op.height, op.kind) {
                     for cell in cells {
                         if cell.cell.kind
-                            != crate::modules::aec::engine::opening_style::OpeningCellKind::DoorLeaf
+                            != crate::app::aec::engine::opening_style::OpeningCellKind::DoorLeaf
                         {
                             continue;
                         }
                         let hinge = cell.cell.hinge.unwrap_or(op.hinge);
                         let center_x = match hinge.bearing() {
-                            crate::modules::aec::engine::construction_grid::TrackEnd::Start => cell.left,
-                            crate::modules::aec::engine::construction_grid::TrackEnd::End => cell.right,
+                            crate::app::aec::engine::construction_grid::TrackEnd::Start => cell.left,
+                            crate::app::aec::engine::construction_grid::TrackEnd::End => cell.right,
                         };
                         let radius = cell.right - cell.left;
                         let angle = style.opening_angle_deg.abs().to_radians();
                         let swing_sign = match op.swing_side {
-                            crate::modules::aec::engine::openings::SwingSide::Exterior => 1.0,
-                            crate::modules::aec::engine::openings::SwingSide::Interior => -1.0,
+                            crate::app::aec::engine::openings::SwingSide::Exterior => 1.0,
+                            crate::app::aec::engine::openings::SwingSide::Interior => -1.0,
                         };
                         let local_arc_point = |theta: f64| {
                             let x = match hinge.bearing() {
-                                crate::modules::aec::engine::construction_grid::TrackEnd::Start => {
+                                crate::app::aec::engine::construction_grid::TrackEnd::Start => {
                                     center_x + radius * theta.cos()
                                 }
-                                crate::modules::aec::engine::construction_grid::TrackEnd::End => {
+                                crate::app::aec::engine::construction_grid::TrackEnd::End => {
                                     center_x - radius * theta.cos()
                                 }
                             };
@@ -921,10 +921,10 @@ fn emit_opening_details(
                         }
                         let mut source = op_source.clone();
                         source.feature = Some(match hinge.bearing() {
-                            crate::modules::aec::engine::construction_grid::TrackEnd::Start => {
+                            crate::app::aec::engine::construction_grid::TrackEnd::Start => {
                                 FeatureKey::OpeningLeftJamb
                             }
-                            crate::modules::aec::engine::construction_grid::TrackEnd::End => {
+                            crate::app::aec::engine::construction_grid::TrackEnd::End => {
                                 FeatureKey::OpeningRightJamb
                             }
                         });

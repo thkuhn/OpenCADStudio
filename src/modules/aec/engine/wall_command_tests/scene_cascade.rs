@@ -89,7 +89,7 @@ fn scene_cascade_closed_room_cycle_miters_all_four_corners() {
     join_two_walls_in_document(&mut scene, w4, w1, None, None, None).unwrap();
 
     for &w in &[w1, w2, w3, w4] {
-        let peers = engine::owner_index::peers_of(&scene.document, w);
+        let peers = engine::owner_index::peers_of(&scene.session.document, w);
         assert_eq!(peers.len(), 2, "each room wall must have exactly 2 adjacent peers");
         let polys = wall_derived_layer_vertices(&scene, w);
         assert!(!polys.is_empty(), "room wall must have derived layer footprints");
@@ -202,7 +202,7 @@ fn scene_cascade_off_by_epsilon_endpoint_join_snaps_and_miters() {
 #[test]
 fn scene_cascade_x_vs_l_near_threshold_03() {
     let mut scene = Scene::new();
-    let snap_radius = crate::modules::aec::engine::join_ops::WALL_JOIN_SNAP_RADIUS;
+    let snap_radius = crate::app::aec::engine::join_ops::WALL_JOIN_SNAP_RADIUS;
     
     fn add_w(scene: &mut Scene, p1: (f64, f64), p2: (f64, f64)) -> Handle {
         let mut pl = LwPolyline::new();
@@ -342,10 +342,10 @@ fn scene_cascade_through_span_gap_override_preserved_after_cascade() {
     );
     let loops_no_gap = wall_contour_loops(&scene, through);
 
-    let t_layers = wall_from_entity(scene.document.get_entity(through).unwrap())
+    let t_layers = wall_from_entity(scene.session.document.get_entity(through).unwrap())
         .unwrap()
         .layers;
-    let s_layers = wall_from_entity(scene.document.get_entity(stem).unwrap())
+    let s_layers = wall_from_entity(scene.session.document.get_entity(stem).unwrap())
         .unwrap()
         .layers;
     let layer_ref = |l: &WallLayer, index: usize| join::LayerRef {
@@ -442,10 +442,10 @@ fn scene_collect_local_wall_network_bounds_cascade_depth() {
     let w4 = add_w(&mut scene, (30.0, 0.0), (40.0, 0.0));
     let w5 = add_w(&mut scene, (40.0, 0.0), (50.0, 0.0));
 
-    engine::owner_index::link_peers(&mut scene.document, w1, w2);
-    engine::owner_index::link_peers(&mut scene.document, w2, w3);
-    engine::owner_index::link_peers(&mut scene.document, w3, w4);
-    engine::owner_index::link_peers(&mut scene.document, w4, w5);
+    engine::owner_index::link_peers(&mut scene.session.document, w1, w2);
+    engine::owner_index::link_peers(&mut scene.session.document, w2, w3);
+    engine::owner_index::link_peers(&mut scene.session.document, w3, w4);
+    engine::owner_index::link_peers(&mut scene.session.document, w4, w5);
 
     let cluster = collect_local_wall_network(&scene, &[w1], WALL_JOIN_SNAP_RADIUS);
     assert!(cluster.contains(&w1));
@@ -480,10 +480,10 @@ fn scene_cascade_graph_visits_geometric_partner_not_distant_chain() {
     let w_geo = add_w(&mut scene, (0.0, 0.0), (0.0, 10.0));
     let w_far = add_w(&mut scene, (100.0, 100.0), (110.0, 100.0));
 
-    engine::owner_index::link_peers(&mut scene.document, w1, w2);
-    engine::owner_index::link_peers(&mut scene.document, w2, w3);
-    engine::owner_index::link_peers(&mut scene.document, w3, w4);
-    engine::owner_index::link_peers(&mut scene.document, w4, w5);
+    engine::owner_index::link_peers(&mut scene.session.document, w1, w2);
+    engine::owner_index::link_peers(&mut scene.session.document, w2, w3);
+    engine::owner_index::link_peers(&mut scene.session.document, w3, w4);
+    engine::owner_index::link_peers(&mut scene.session.document, w4, w5);
 
     let cluster = collect_local_wall_network(&scene, &[w1], WALL_JOIN_SNAP_RADIUS);
     assert!(cluster.contains(&w1), "seed must be visited");
@@ -585,7 +585,7 @@ fn scene_cascade_unjoined_opposite_end_wall_unchanged_on_join_two() {
     assert_eq!(w2_geom_after, w2_geom_before, "W2 derived geometry must be byte-identical");
     assert!(!touched.contains(&w2), "W2 must not appear in touched");
     assert!(
-        !engine::owner_index::peers_of(&scene.document, w1).contains(&w2),
+        !engine::owner_index::peers_of(&scene.session.document, w1).contains(&w2),
         "W1 and W2 must not be linked as peers"
     );
 
@@ -643,7 +643,7 @@ fn scene_cascade_unjoined_opposite_end_wall_unchanged_on_override_rebuild() {
     );
     assert!(!touched.contains(&w2), "W2 must not appear in touched");
     assert!(
-        !engine::owner_index::peers_of(&scene.document, w1).contains(&w2),
+        !engine::owner_index::peers_of(&scene.session.document, w1).contains(&w2),
         "W1 and W2 must not be linked as peers"
     );
 
@@ -682,7 +682,7 @@ fn scene_cascade_halo_depth2_wall_never_mutated_or_peer_linked() {
     let w2 = add_w(&mut scene, (10.0, 0.0), (10.0, 10.0));
     let w3 = add_w(&mut scene, (10.2, 10.0), (20.0, 10.0));
 
-    engine::owner_index::link_peers(&mut scene.document, w1, w2);
+    engine::owner_index::link_peers(&mut scene.session.document, w1, w2);
 
     for h in [w0, w1, w2, w3] {
         regenerate_wall_representation(&mut scene, h, None).expect("regen");
@@ -702,7 +702,7 @@ fn scene_cascade_halo_depth2_wall_never_mutated_or_peer_linked() {
     assert_eq!(w3_geom_after, w3_geom_before, "W3 halo derived geometry must be unchanged");
     assert!(!touched.contains(&w3), "W3 must not appear in touched");
     assert!(
-        !engine::owner_index::peers_of(&scene.document, w2).contains(&w3),
+        !engine::owner_index::peers_of(&scene.session.document, w2).contains(&w3),
         "W2 and W3 must not be linked as peers"
     );
 
@@ -781,11 +781,11 @@ fn scene_cascade_unlinked_nearby_wall_at_trigger_not_swept_and_subsequent_join_p
     assert_eq!(w5_geom_after1, w5_geom_init, "W5 derived geometry must remain byte-identical");
     assert!(!touched1.contains(&w5), "W5 must not appear in touched after join(W1, W2)");
     assert!(
-        !engine::owner_index::peers_of(&scene.document, w1).contains(&w5),
+        !engine::owner_index::peers_of(&scene.session.document, w1).contains(&w5),
         "W1 and W5 must not be linked as peers"
     );
     assert!(
-        !engine::owner_index::peers_of(&scene.document, w2).contains(&w5),
+        !engine::owner_index::peers_of(&scene.session.document, w2).contains(&w5),
         "W2 and W5 must not be linked as peers"
     );
 
@@ -865,7 +865,7 @@ fn scene_cascade_peer_linked_noncoincident_node_not_virtually_trimmed_and_preser
     let w2 = add_w(&mut scene, (10.05, 0.05), (10.05, 10.0));
 
     // W1 and W2 are peer-linked, but their ends at (10,0) and (10.05, 0.05) are not coincident (~0.07m apart)
-    engine::owner_index::link_peers(&mut scene.document, w1, w2);
+    engine::owner_index::link_peers(&mut scene.session.document, w1, w2);
 
     for h in [w0, w1, w2] {
         regenerate_wall_representation(&mut scene, h, None).expect("regen");
@@ -952,7 +952,7 @@ fn scene_cascade_try_auto_join_preserves_unrelated_nearby_walls_and_touches_all_
     let w1 = add_w(&mut scene, (10.0, 0.0), (10.0, 10.0));
     let w2 = add_w(&mut scene, (10.2, 10.0), (20.0, 10.0));
 
-    engine::owner_index::link_peers(&mut scene.document, w0, w1);
+    engine::owner_index::link_peers(&mut scene.session.document, w0, w1);
 
     for h in [w0, w1, w2] {
         regenerate_wall_representation(&mut scene, h, None).expect("regen");
@@ -980,7 +980,7 @@ fn scene_cascade_try_auto_join_preserves_unrelated_nearby_walls_and_touches_all_
     );
     assert!(!touched.contains(&w2), "W2 must not appear in touched");
     assert!(
-        !engine::owner_index::peers_of(&scene.document, w1).contains(&w2),
+        !engine::owner_index::peers_of(&scene.session.document, w1).contains(&w2),
         "W1 and W2 must not be peer linked"
     );
 }
@@ -1027,10 +1027,10 @@ fn scene_auto_join_new_wall_at_existing_node_preserves_anchor_and_ignores_unlink
     assert_eq!(w5_axis_before, w5_axis_after);
     assert_eq!(w5_pts_before, w5_pts_after);
 
-    let peers_w5 = engine::owner_index::peers_of(&scene.document, w5);
+    let peers_w5 = engine::owner_index::peers_of(&scene.session.document, w5);
     assert!(peers_w5.is_empty());
 
-    let peers_w3 = engine::owner_index::peers_of(&scene.document, w3);
+    let peers_w3 = engine::owner_index::peers_of(&scene.session.document, w3);
     assert!(peers_w3.contains(&w1) || peers_w3.contains(&w2));
 }
 
@@ -1219,7 +1219,7 @@ fn scene_wallextend_preserves_opposite_end_miters_and_target_geometry() {
 
     use crate::ui::command_line::CommandLine;
     let mut cmd_line = CommandLine::new();
-    crate::modules::aec::walls::extend::aec_wallextend_do(
+    crate::app::aec::walls::extend::aec_wallextend_do(
         &mut scene,
         &mut cmd_line,
         &format!("{}|WALL|{}", wa.value(), target.value()),
@@ -1232,7 +1232,7 @@ fn scene_wallextend_preserves_opposite_end_miters_and_target_geometry() {
     assert!((wa_axis[1].x - 10.0).abs() < 1e-6);
 
     // Opposite end at (0,0) must still share miter corner with wb.
-    let peers_a = engine::owner_index::peers_of(&scene.document, wa);
+    let peers_a = engine::owner_index::peers_of(&scene.session.document, wa);
     assert!(peers_a.contains(&wb));
     assert!(peers_a.contains(&target));
 
@@ -1290,13 +1290,13 @@ fn scene_wallextend_point_mode_cleans_stale_peers_when_moved_away() {
     assert!(read_junction_override(&scene, wa, 1).is_some());
     assert!(read_junction_override(&scene, wb, 0).is_some());
     assert!(read_junction_override(&scene, wc, 0).is_some());
-    assert!(engine::owner_index::peers_of(&scene.document, wa).contains(&wb));
-    assert!(engine::owner_index::peers_of(&scene.document, wa).contains(&wc));
+    assert!(engine::owner_index::peers_of(&scene.session.document, wa).contains(&wb));
+    assert!(engine::owner_index::peers_of(&scene.session.document, wa).contains(&wc));
 
     use crate::ui::command_line::CommandLine;
     let mut cmd_line = CommandLine::new();
     // Shorten wa's end from 5.0 to 4.8 along X (PT mode, moving 0.2 away from wc, within snap radius 0.3).
-    crate::modules::aec::walls::extend::aec_wallextend_do(
+    crate::app::aec::walls::extend::aec_wallextend_do(
         &mut scene,
         &mut cmd_line,
         &format!("{}|PT|4.8|0.0|0.0", wa.value()),
@@ -1309,8 +1309,8 @@ fn scene_wallextend_point_mode_cleans_stale_peers_when_moved_away() {
     assert!((wa_axis[1].x - 4.8).abs() < 1e-6);
 
     // wc is no longer adjacent to wa's end (0.2 gap), so peer link should be unlinked.
-    assert!(!engine::owner_index::peers_of(&scene.document, wa).contains(&wc));
-    assert!(!engine::owner_index::peers_of(&scene.document, wc).contains(&wa));
+    assert!(!engine::owner_index::peers_of(&scene.session.document, wa).contains(&wc));
+    assert!(!engine::owner_index::peers_of(&scene.session.document, wc).contains(&wa));
 
     // Overrides on moved/orphaned ends (wa End 1 and wc End 0) must be dropped!
     assert!(read_junction_override(&scene, wa, 1).is_none(), "wa moved end override must be dropped");
@@ -1323,7 +1323,7 @@ fn scene_wallextend_point_mode_cleans_stale_peers_when_moved_away() {
     assert_eq!(wb_ov_0.default_style, Some(join::JoinOverrideStyle::FarFace));
 
     // Opposite end at (0,0) must still share miter corner with wb.
-    assert!(engine::owner_index::peers_of(&scene.document, wa).contains(&wb));
+    assert!(engine::owner_index::peers_of(&scene.session.document, wa).contains(&wb));
     let pts_a = wall_contour_points(&scene, wa);
     let pts_b = wall_contour_points(&scene, wb);
     // wa's retained NearFace override at End 0 terminates against wb's near face (x = 0.1).
@@ -1546,7 +1546,7 @@ fn scene_2d_and_3d_wall_representation_synchronous() {
     assert!(has_point(&cross_pts, (10.12, 20.12), 1e-4), "cross upper finish stop: {:?}", cross_pts);
 
     // 4. Verify representation switches (ComponentRuleSet) and restoration
-    use crate::modules::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
+    use crate::app::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
 
     let all_walls = [wa, wb, stem, wx_thru, wx_cross];
     let expected_ring_counts = [4, 3, 3, 5, 6];
@@ -1648,11 +1648,11 @@ fn scene_2d_and_3d_wall_representation_synchronous() {
 
 /// Collect min/max Y of every derived LwPolyline vertex for a wall package.
 pub(super) fn wall_derived_y_bounds(scene: &Scene, wall: Handle) -> (f64, f64) {
-    let v2 = wall_from_entity(scene.document.get_entity(wall).unwrap()).unwrap();
+    let v2 = wall_from_entity(scene.session.document.get_entity(wall).unwrap()).unwrap();
     let mut ymin = f64::INFINITY;
     let mut ymax = f64::NEG_INFINITY;
     for h in &v2.derived_handles {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*h) {
             for v in &pl.vertices {
                 ymin = ymin.min(v.location.y);
                 ymax = ymax.max(v.location.y);

@@ -6,16 +6,16 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::engine::library::{
+use crate::app::aec::engine::library::{
     combined_floor_finish_style_entries_with_session, load_or_seed,
 };
-use crate::modules::aec::engine::slab_style::{
+use crate::app::aec::engine::slab_style::{
     FloorFinishStyle, LayerFunction,
 };
-use crate::modules::aec::engine::slab_xdata::layer_function_to_str;
-use crate::modules::aec::engine::style::Style;
-use crate::modules::aec::state::AecSlabLayerBuffer;
-use crate::modules::aec::styles::slab_style_manager::{
+use crate::app::aec::engine::slab_xdata::layer_function_to_str;
+use crate::app::aec::engine::style::Style;
+use crate::app::aec::state::AecSlabLayerBuffer;
+use crate::app::aec::styles::slab_style_manager::{
     buffer_to_layer, layer_to_buffer,
 };
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
@@ -62,7 +62,7 @@ impl OpenCADStudio {
             let _ = self.aec_floor_finish_style_manager_new();
         }
 
-        self.active_modal = Some(crate::app::ModalKind::Aec(
+        self.active_modal = Some(crate::app::aec::ui::modal(
             AecModalKind::Styles,
         ));
         Task::none()
@@ -318,12 +318,12 @@ impl OpenCADStudio {
                     |tab_data| {
                         tab_data
                             .scene
-                            .document
+                            .session.document
                             .entities()
                             .filter_map(|e| {
                                 let handle = e.common().handle;
                                 let room =
-                                    crate::modules::aec::engine::room_xdata::room_from_entity(e)?;
+                                    crate::app::aec::engine::room_xdata::room_from_entity(e)?;
                                 if room.finish_style_id.as_deref() == Some(style.style.id.as_str()) {
                                     Some(handle)
                                 } else {
@@ -338,13 +338,13 @@ impl OpenCADStudio {
                 let finishes = style.to_room_finishes();
                 for handle in room_handles.iter().copied() {
                     if let Some(tab_data) = self.tabs.get_mut(tab) {
-                        let doc = &mut tab_data.scene.document;
+                        let doc = &mut tab_data.scene.session.document;
                         if let Some(entity) = doc.get_entity_mut(handle) {
                             if let Some(mut room) =
-                                crate::modules::aec::engine::room_xdata::room_from_entity(entity)
+                                crate::app::aec::engine::room_xdata::room_from_entity(entity)
                             {
                                 room.floor_finish = Some(finishes.clone());
-                                crate::modules::aec::engine::room_xdata::write_room_record(
+                                crate::app::aec::engine::room_xdata::write_room_record(
                                     doc, handle, &room,
                                 );
                             }
@@ -359,7 +359,7 @@ impl OpenCADStudio {
                 if count > 0 {
                     if let Some(tab_data) = self.tabs.get_mut(tab) {
                         tab_data.dirty = true;
-                        crate::modules::aec::rooms::schedule::update_all_room_schedules(
+                        crate::app::aec::rooms::schedule::update_all_room_schedules(
                             &mut tab_data.scene,
                         );
                     }
@@ -413,7 +413,7 @@ impl OpenCADStudio {
                     removed = true;
                     if let Some(path) = self.aec.aec_project_explorer_path.clone() {
                         let lib = project.material_wall_style_library.clone();
-                        let _ = crate::modules::aec::engine::project::save_style_library_to_project(
+                        let _ = crate::app::aec::engine::project::save_style_library_to_project(
                             project, &path, lib,
                         );
                     }
@@ -448,7 +448,7 @@ impl OpenCADStudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::slab_style::SlabStyleLayer;
+    use crate::app::aec::engine::slab_style::SlabStyleLayer;
 
     #[test]
     fn test_floor_finish_style_creation_and_defaults() {
@@ -458,13 +458,13 @@ mod tests {
         let style = FloorFinishStyle::new("finish_tiles_60", "Fliesen 60mm").with_layers(vec![
             SlabStyleLayer::new(
                 "mat_tiles",
-                crate::modules::aec::engine::slab_style::LayerValue::Fixed(0.015),
+                crate::app::aec::engine::slab_style::LayerValue::Fixed(0.015),
                 LayerFunction::Finish,
             )
             .with_hatch(Some("SQUARE".to_string())),
             SlabStyleLayer::new(
                 "mat_screed",
-                crate::modules::aec::engine::slab_style::LayerValue::Fixed(0.045),
+                crate::app::aec::engine::slab_style::LayerValue::Fixed(0.045),
                 LayerFunction::Other("Screed".to_string()),
             ),
         ]);

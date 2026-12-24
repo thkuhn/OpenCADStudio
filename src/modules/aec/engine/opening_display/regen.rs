@@ -48,7 +48,7 @@ pub fn regenerate_opening_display(
     library: Option<&StyleLibrary>,
     rules: Option<&ComponentRuleSet>,
 ) {
-    let Some(entity) = scene.document.get_entity(opening_handle).cloned() else {
+    let Some(entity) = scene.session.document.get_entity(opening_handle).cloned() else {
         return;
     };
     let Some(opening) = opening_from_entity(&entity, opening_handle) else {
@@ -68,7 +68,7 @@ pub fn regenerate_opening_display(
     // rebuilding (decided below once the 3D visibility is known).
     let mut stale_solids: Vec<Handle> = Vec::new();
     stale.retain(|h| {
-        if matches!(scene.document.get_entity(*h), Some(EntityType::Solid3D(_))) {
+        if matches!(scene.session.document.get_entity(*h), Some(EntityType::Solid3D(_))) {
             stale_solids.push(*h);
             false
         } else {
@@ -76,23 +76,23 @@ pub fn regenerate_opening_display(
         }
     });
     let retained_label_scale = stale.iter().find_map(|handle| {
-        let entity = scene.document.get_entity(*handle)?;
+        let entity = scene.session.document.get_entity(*handle)?;
         if !matches!(entity, EntityType::MText(_))
             || opening_rep_slot_from_entity(entity) != Some(OpeningComponentSlot::OpeningLabel2D)
         {
             return None;
         }
-        engine::annotative_label::native_annotation_scale(&scene.document, *handle)
+        engine::annotative_label::native_annotation_scale(&scene.session.document, *handle)
     });
     if !stale.is_empty() {
         scene.erase_entities(&stale);
         for h in &stale {
-            engine::owner_index::remove_child(&mut scene.document, opening_handle, *h);
+            engine::owner_index::remove_child(&mut scene.session.document, opening_handle, *h);
         }
     }
     let thickness = host_thickness(scene, wall_handle);
     let (wall_y_min, wall_y_max) = scene
-        .document
+        .session.document
         .get_entity(wall_handle)
         .and_then(wall_from_entity)
         .filter(|w| !w.layers.is_empty())
@@ -130,7 +130,7 @@ pub fn regenerate_opening_display(
         &grid,
         levels,
         merged_rules.as_ref(),
-        Some(&scene.document),
+        Some(&scene.session.document),
     );
 
     let center_s = opening.center_along_axis();
@@ -144,7 +144,7 @@ pub fn regenerate_opening_display(
     );
 
     let (opening_owner_handle, xref_layer_prefix) =
-        crate::modules::aec::engine::wall_package::wall_owner_and_layer_prefix(scene, opening_handle);
+        crate::app::aec::engine::wall_package::wall_owner_and_layer_prefix(scene, opening_handle);
     let default_opening_layer = match xref_layer_prefix.as_deref() {
         Some(p) => {
             let l = format!("{p}0");
@@ -179,7 +179,7 @@ pub fn regenerate_opening_display(
     emit_label_2d(scene, &ctx);
     let reuse_token = engine::wall_regen::solid_reuse_token().filter(|_| {
         opening_owner_handle.is_null()
-            || opening_owner_handle == scene.document.header.model_space_block_handle
+            || opening_owner_handle == scene.session.document.header.model_space_block_handle
     });
     let solids_match = reuse_token.is_some()
         && !stale_solids.is_empty()
@@ -188,7 +188,7 @@ pub fn regenerate_opening_display(
         let invisible = !body_3d_visible(&ctx);
         let mut changed = Vec::new();
         for &h in &stale_solids {
-            if let Some(e) = scene.document.get_entity_mut(h) {
+            if let Some(e) = scene.session.document.get_entity_mut(h) {
                 if e.common().invisible != invisible {
                     e.common_mut().invisible = invisible;
                     changed.push((h, crate::scene::ChangeKind::Modified));
@@ -203,13 +203,13 @@ pub fn regenerate_opening_display(
     if !stale_solids.is_empty() {
         scene.erase_entities(&stale_solids);
         for h in &stale_solids {
-            engine::owner_index::remove_child(&mut scene.document, opening_handle, *h);
+            engine::owner_index::remove_child(&mut scene.session.document, opening_handle, *h);
         }
     }
     emit_3d_bodies(scene, &ctx);
-    let built_solids = engine::owner_index::children_of(&scene.document, opening_handle)
+    let built_solids = engine::owner_index::children_of(&scene.session.document, opening_handle)
         .into_iter()
-        .any(|h| matches!(scene.document.get_entity(h), Some(EntityType::Solid3D(_))));
+        .any(|h| matches!(scene.session.document.get_entity(h), Some(EntityType::Solid3D(_))));
     OPENING_SOLID_INFO.with(|m| {
         let mut m = m.borrow_mut();
         match reuse_token {
@@ -260,7 +260,7 @@ fn emit_plan_and_elevation(scene: &mut Scene, ctx: &RegenCtx, local: Vec<BakedPa
             let mut pl = acadrust::entities::Polyline3D::from_points(pts);
             pl.flags.closed = baked.closed;
             let mut entity = EntityType::Polyline3D(pl);
-            if !opening_owner_handle.is_null() && opening_owner_handle != scene.document.header.model_space_block_handle {
+            if !opening_owner_handle.is_null() && opening_owner_handle != scene.session.document.header.model_space_block_handle {
                 entity.common_mut().owner_handle = opening_owner_handle;
             }
             if let Some(layer) = layer_for(scene, baked.resolved_look_role()) {
@@ -278,7 +278,7 @@ fn emit_plan_and_elevation(scene: &mut Scene, ctx: &RegenCtx, local: Vec<BakedPa
             }
             let handle = scene.add_entity(entity);
             write_opening_display_tag(scene, handle, opening_handle, baked.slot);
-            engine::owner_index::add_child(&mut scene.document, opening_handle, handle);
+            engine::owner_index::add_child(&mut scene.session.document, opening_handle, handle);
             continue;
         }
 
@@ -291,21 +291,21 @@ fn emit_plan_and_elevation(scene: &mut Scene, ctx: &RegenCtx, local: Vec<BakedPa
         if baked.filled {
             if let Some(model) = solid_hatch_from_ring(&world_pts) {
                 let hatch = scene.add_hatch(model, None, None);
-                if !opening_owner_handle.is_null() && opening_owner_handle != scene.document.header.model_space_block_handle {
-                    if let Some(e) = scene.document.get_entity_mut(hatch) {
+                if !opening_owner_handle.is_null() && opening_owner_handle != scene.session.document.header.model_space_block_handle {
+                    if let Some(e) = scene.session.document.get_entity_mut(hatch) {
                         e.common_mut().owner_handle = opening_owner_handle;
                     }
                 }
                 if let Some(layer) = layer_for(scene, baked.resolved_look_role()) {
-                    if let Some(e) = scene.document.get_entity_mut(hatch) {
+                    if let Some(e) = scene.session.document.get_entity_mut(hatch) {
                         e.as_entity_mut().set_layer(layer);
                     }
                 }
-                if let Some(EntityType::Hatch(h)) = scene.document.get_entity_mut(hatch) {
+                if let Some(EntityType::Hatch(h)) = scene.session.document.get_entity_mut(hatch) {
                     h.elevation = wall_base_z;
                 }
                 write_opening_display_tag(scene, hatch, opening_handle, baked.slot);
-                engine::owner_index::add_child(&mut scene.document, opening_handle, hatch);
+                engine::owner_index::add_child(&mut scene.session.document, opening_handle, hatch);
             }
             continue;
         }
@@ -316,7 +316,7 @@ fn emit_plan_and_elevation(scene: &mut Scene, ctx: &RegenCtx, local: Vec<BakedPa
         pl.is_closed = baked.closed;
         pl.elevation = wall_base_z;
         let mut entity = EntityType::LwPolyline(pl);
-        if !opening_owner_handle.is_null() && opening_owner_handle != scene.document.header.model_space_block_handle {
+        if !opening_owner_handle.is_null() && opening_owner_handle != scene.session.document.header.model_space_block_handle {
             entity.common_mut().owner_handle = opening_owner_handle;
         }
         if let Some(layer) = layer_for(scene, baked.resolved_look_role()) {
@@ -334,7 +334,7 @@ fn emit_plan_and_elevation(scene: &mut Scene, ctx: &RegenCtx, local: Vec<BakedPa
         }
         let handle = scene.add_entity(entity);
         write_opening_display_tag(scene, handle, opening_handle, baked.slot);
-        engine::owner_index::add_child(&mut scene.document, opening_handle, handle);
+        engine::owner_index::add_child(&mut scene.session.document, opening_handle, handle);
     }
 }
 
@@ -373,7 +373,7 @@ fn emit_label_2d(scene: &mut Scene, ctx: &RegenCtx) {
             mtext.rotation = rot;
             mtext.attachment_point = acadrust::entities::mtext::AttachmentPoint::MiddleCenter;
             let mut entity = EntityType::MText(Box::new(mtext));
-            if !opening_owner_handle.is_null() && opening_owner_handle != scene.document.header.model_space_block_handle {
+            if !opening_owner_handle.is_null() && opening_owner_handle != scene.session.document.header.model_space_block_handle {
                 entity.common_mut().owner_handle = opening_owner_handle;
             }
             if let Some(ref l) = default_opening_layer {
@@ -381,7 +381,7 @@ fn emit_label_2d(scene: &mut Scene, ctx: &RegenCtx) {
             }
             let handle = scene.add_entity(entity);
             let _ = engine::annotative_label::bind_annotative_mtext(
-                &mut scene.document,
+                &mut scene.session.document,
                 handle,
                 retained_label_scale,
             );
@@ -391,7 +391,7 @@ fn emit_label_2d(scene: &mut Scene, ctx: &RegenCtx) {
                 opening_handle,
                 OpeningComponentSlot::OpeningLabel2D,
             );
-            engine::owner_index::add_child(&mut scene.document, opening_handle, handle);
+            engine::owner_index::add_child(&mut scene.session.document, opening_handle, handle);
         }
     }
 }
@@ -687,8 +687,8 @@ fn emit_leaf_3d(scene: &mut Scene, ctx: &RegenCtx, b: &Body3d) {
             for cell in cells {
                 if !matches!(
                     cell.cell.cell.fill,
-                    crate::modules::aec::engine::construction_grid::CellFill::Door
-                        | crate::modules::aec::engine::construction_grid::CellFill::Glass
+                    crate::app::aec::engine::construction_grid::CellFill::Door
+                        | crate::app::aec::engine::construction_grid::CellFill::Glass
                 ) {
                     continue;
                 }
@@ -700,7 +700,7 @@ fn emit_leaf_3d(scene: &mut Scene, ctx: &RegenCtx, b: &Body3d) {
                 }
                 let is_door = matches!(
                     cell.cell.cell.fill,
-                    crate::modules::aec::engine::construction_grid::CellFill::Door
+                    crate::app::aec::engine::construction_grid::CellFill::Door
                 );
                 let center_x = (cell.left + cell.right) * 0.5;
                 let operation = cell.cell.cell.operation.unwrap_or(opening.hinge);
@@ -809,12 +809,12 @@ fn emit_glazing_3d(scene: &mut Scene, ctx: &RegenCtx, b: &Body3d) {
             for cell in flatten_resolved_cells(grid, opening.width, opening.height) {
                 let is_leaf_glass = matches!(
                     cell.cell.fill,
-                    crate::modules::aec::engine::construction_grid::CellFill::Glass
+                    crate::app::aec::engine::construction_grid::CellFill::Glass
                 );
                 if (!is_leaf_glass
                     && !matches!(
                         cell.cell.fill,
-                        crate::modules::aec::engine::construction_grid::CellFill::Fixed
+                        crate::app::aec::engine::construction_grid::CellFill::Fixed
                     ))
                     || (is_leaf_glass && leaf_component_visible)
                 {
@@ -837,7 +837,7 @@ fn emit_glazing_3d(scene: &mut Scene, ctx: &RegenCtx, b: &Body3d) {
                 let right = glass_edge_into_bar(cell.right, -1.0, surround, inset);
                 let bottom_bar = if matches!(
                     cell.cell.fill,
-                    crate::modules::aec::engine::construction_grid::CellFill::Door
+                    crate::app::aec::engine::construction_grid::CellFill::Door
                 ) {
                     0.0
                 } else {
@@ -1383,7 +1383,7 @@ pub fn sync_opening_from_point_location(
     library: Option<&StyleLibrary>,
     rules: Option<&ComponentRuleSet>,
 ) -> bool {
-    let Some(entity) = scene.document.get_entity(opening_handle).cloned() else {
+    let Some(entity) = scene.session.document.get_entity(opening_handle).cloned() else {
         return false;
     };
     let Some(mut opening) = opening_from_entity(&entity, opening_handle) else {

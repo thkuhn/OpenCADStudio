@@ -4,7 +4,7 @@
 //! that supports single-parent inheritance, allowing styles to override
 //! or inherit properties from their ancestors.
 
-pub use crate::modules::aec::engine::style_common::StyleCommon;
+pub use crate::app::aec::engine::style_common::StyleCommon;
 use std::collections::HashMap;
 
 /// Unique identifier for a style.

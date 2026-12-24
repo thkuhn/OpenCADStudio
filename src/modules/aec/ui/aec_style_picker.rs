@@ -4,12 +4,12 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Element, Fill, Theme};
 
 use crate::app::{AecMessage, Message};
-use crate::modules::aec::engine::library::{
+use crate::app::aec::engine::library::{
     combined_material_entries_with_session, combined_opening_style_entries_with_session,
     combined_floor_finish_style_entries_with_session, combined_slab_style_entries_with_session,
     combined_wall_style_entries_with_session, LibrarySource, StyleLibrary,
 };
-use crate::modules::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::project::ProjectFile;
 use crate::t;
 
 fn source_badge<'a>(source: LibrarySource) -> Element<'a, Message> {
@@ -46,7 +46,7 @@ fn list_style(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
 
 /// Message opening the style picker for the properties-panel picker `field`.
 pub fn open_for_properties_message(field: &str, handles: Vec<acadrust::Handle>) -> Message {
-    Message::Aec(match field {
+    crate::app::aec::msg(match field {
         "opening_style" => AecMessage::AecStylePickerOpenForOpeningProperties(handles),
         "slab_style" => AecMessage::AecStylePickerOpenForSlabProperties(handles),
         _ => AecMessage::AecStylePickerOpenForWallProperties(handles),
@@ -55,7 +55,7 @@ pub fn open_for_properties_message(field: &str, handles: Vec<acadrust::Handle>) 
 
 fn picker_open_hook(field: &str, handles: &[u64]) -> Option<Box<dyn std::any::Any>> {
     if field.is_empty() {
-        return Some(Box::new(Message::Aec(
+        return Some(Box::new(crate::app::aec::msg(
             AecMessage::AecStylePickerOpenForActiveCommand,
         )));
     }
@@ -134,7 +134,7 @@ pub fn view_window<'a>(
 
                 for node in &tree {
                     if node.style.style.name.to_lowercase().contains(&query) {
-                        if let Ok(chain) = crate::modules::aec::engine::style::resolve_chain(&styles_map, &node.style.style.id) {
+                        if let Ok(chain) = crate::app::aec::engine::style::resolve_chain(&styles_map, &node.style.style.id) {
                             for id in chain {
                                 visible_ids.insert(id);
                             }
@@ -163,7 +163,7 @@ pub fn view_window<'a>(
                         ]
                         .align_y(Alignment::Center),
                     )
-                    .on_press(Message::Aec(AecMessage::AecStylePickerSelect(node.style.style.id.clone())))
+                    .on_press(crate::app::aec::msg(AecMessage::AecStylePickerSelect(node.style.style.id.clone())))
                     .style(list_style(is_selected))
                     .padding([4, 8])
                     .width(Fill)
@@ -189,7 +189,7 @@ pub fn view_window<'a>(
                     .collect();
                 for node in &tree {
                     if node.style.style.name.to_lowercase().contains(&query) {
-                        if let Ok(chain) = crate::modules::aec::engine::style::resolve_chain(
+                        if let Ok(chain) = crate::app::aec::engine::style::resolve_chain(
                             &styles_map,
                             &node.style.style.id,
                         ) {
@@ -209,7 +209,7 @@ pub fn view_window<'a>(
                 let is_selected = selection.is_none() || selection == Some("");
                 rows.push(
                     button(text(none_label).size(12))
-                        .on_press(Message::Aec(AecMessage::AecStylePickerSelect(
+                        .on_press(crate::app::aec::msg(AecMessage::AecStylePickerSelect(
                             String::new(),
                         )))
                         .style(list_style(is_selected))
@@ -240,7 +240,7 @@ pub fn view_window<'a>(
                     ]
                     .align_y(Alignment::Center),
                 )
-                .on_press(Message::Aec(AecMessage::AecStylePickerSelect(
+                .on_press(crate::app::aec::msg(AecMessage::AecStylePickerSelect(
                     node.style.style.id.clone(),
                 )))
                 .style(list_style(is_selected))
@@ -268,7 +268,7 @@ pub fn view_window<'a>(
                     .collect();
                 for node in &tree {
                     if node.style.style.name.to_lowercase().contains(&query) {
-                        if let Ok(chain) = crate::modules::aec::engine::style::resolve_chain(
+                        if let Ok(chain) = crate::app::aec::engine::style::resolve_chain(
                             &styles_map,
                             &node.style.style.id,
                         ) {
@@ -297,7 +297,7 @@ pub fn view_window<'a>(
                         ]
                         .align_y(Alignment::Center),
                     )
-                    .on_press(Message::Aec(AecMessage::AecStylePickerSelect(
+                    .on_press(crate::app::aec::msg(AecMessage::AecStylePickerSelect(
                         node.style.style.id.clone(),
                     )))
                     .style(list_style(is_selected))
@@ -320,7 +320,7 @@ pub fn view_window<'a>(
             let none_selected = selection.is_none() || selection == Some("");
             rows.push(
                 button(text(none_label).size(12))
-                    .on_press(Message::Aec(AecMessage::AecStylePickerSelect(
+                    .on_press(crate::app::aec::msg(AecMessage::AecStylePickerSelect(
                         String::new(),
                     )))
                     .style(list_style(none_selected))
@@ -347,7 +347,7 @@ pub fn view_window<'a>(
                             ]
                             .align_y(Alignment::Center),
                         )
-                        .on_press(Message::Aec(AecMessage::AecStylePickerSelect(
+                        .on_press(crate::app::aec::msg(AecMessage::AecStylePickerSelect(
                             s.style.id.clone(),
                         )))
                         .style(list_style(is_selected))
@@ -380,7 +380,7 @@ pub fn view_window<'a>(
                         ]
                         .align_y(Alignment::Center),
                     )
-                        .on_press(Message::Aec(AecMessage::AecStylePickerSelect(m.id.clone())))
+                        .on_press(crate::app::aec::msg(AecMessage::AecStylePickerSelect(m.id.clone())))
                         .style(list_style(is_selected))
                         .padding([4, 8])
                         .width(Fill)
@@ -402,7 +402,7 @@ pub fn view_window<'a>(
                     let is_selected = selection == Some(value.as_str())
                         || (selection.is_none() && name == default_label);
                     button(text(name).size(12))
-                        .on_press(Message::Aec(AecMessage::AecStylePickerSelect(value)))
+                        .on_press(crate::app::aec::msg(AecMessage::AecStylePickerSelect(value)))
                         .style(list_style(is_selected))
                         .padding([4, 8])
                         .width(Fill)
@@ -419,11 +419,11 @@ pub fn view_window<'a>(
             Space::new().width(Fill),
             button(text("✕").size(12))
                 .style(button::subtle)
-                .on_press(Message::Aec(AecMessage::AecStylePickerCancel)),
+                .on_press(crate::app::aec::msg(AecMessage::AecStylePickerCancel)),
         ]
         .align_y(Alignment::Center),
         text_input(t!("Search...").as_ref(), filter)
-            .on_input(|v| Message::Aec(AecMessage::AecStylePickerFilterChanged(v)))
+            .on_input(|v| crate::app::aec::msg(AecMessage::AecStylePickerFilterChanged(v)))
             .size(12)
             .padding([4, 8]),
         {
@@ -453,7 +453,7 @@ pub fn view_window<'a>(
                         .map(|ws| (ws.style.id.clone(), ws.clone()))
                         .collect();
 
-                    if let Ok(effective) = crate::modules::aec::engine::wall_style::effective_layers(
+                    if let Ok(effective) = crate::app::aec::engine::wall_style::effective_layers(
                         &styles_map,
                         &selected_id.to_string(),
                     ) {
@@ -532,11 +532,11 @@ pub fn view_window<'a>(
             button(text(t!("Cancel")).size(12))
                 .style(button::subtle)
                 .padding([6, 12])
-                .on_press(Message::Aec(AecMessage::AecStylePickerCancel)),
+                .on_press(crate::app::aec::msg(AecMessage::AecStylePickerCancel)),
             button(text(t!("Select")).size(12))
                 .style(button::primary)
                 .padding([6, 12])
-                .on_press(Message::Aec(AecMessage::AecStylePickerConfirm)),
+                .on_press(crate::app::aec::msg(AecMessage::AecStylePickerConfirm)),
         ]
         .spacing(10)
     ]

@@ -7,30 +7,30 @@ use iced::{Border, Color as IcedColor, Element, Fill as FillLen, Point, Rectangl
 use std::collections::HashMap;
 
 use crate::app::Message;
-use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-use crate::modules::aec::engine::library::{LibrarySource, StyleLibrary};
-use crate::modules::aec::engine::opening_display::BakedPath;
-use crate::modules::aec::engine::opening_shape::OpeningShape;
-use crate::modules::aec::engine::opening_style::{
+use crate::app::aec::engine::display_component::OpeningComponentSlot;
+use crate::app::aec::engine::library::{LibrarySource, StyleLibrary};
+use crate::app::aec::engine::opening_display::BakedPath;
+use crate::app::aec::engine::opening_shape::OpeningShape;
+use crate::app::aec::engine::opening_style::{
     FamilyPlacement, OpeningCellKind, OpeningEditorGroup, OpeningLookRole, OpeningProfilePart,
     construction_from_division, OpeningStyle, LeafOperation,
 };
-use crate::modules::aec::engine::openings::{OpeningKind, SwingSide};
-use crate::modules::aec::engine::project::ProjectFile;
-use crate::modules::aec::message::AecMessage;
-use crate::modules::aec::state::{
+use crate::app::aec::engine::openings::{OpeningKind, SwingSide};
+use crate::app::aec::engine::project::ProjectFile;
+use crate::app::aec::message::AecMessage;
+use crate::app::aec::state::{
     AecOpeningCellBuffer, AecOpeningIsometric, AecOpeningLookBuffer, AecOpeningPreviewMode,
     StylePickerTarget,
 };
-use crate::modules::aec::styles::opening_style_manager::{
+use crate::app::aec::styles::opening_style_manager::{
     cached_preview_baked_paths_for_mode, format_dim, preview_project, PreviewCamera3d,
     PREVIEW_WALL_THICKNESS,
 };
-use crate::modules::aec::engine::style_common::StyleOrigin;
-use crate::modules::aec::ui::aec_ui_util::muted;
-use crate::modules::aec::ui::style_manager::actions::{self, ActionMessages};
-use crate::modules::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
-use crate::modules::aec::ui::style_manager::StyleParts;
+use crate::app::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::ui::aec_ui_util::muted;
+use crate::app::aec::ui::style_manager::actions::{self, ActionMessages};
+use crate::app::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
+use crate::app::aec::ui::style_manager::StyleParts;
 use crate::t;
 use crate::tr;
 
@@ -105,7 +105,7 @@ pub struct OpeningStyleFormState<'a> {
     pub spring: &'a str,
     pub hinge: LeafOperation,
     pub swing_side: SwingSide,
-    pub authored_grid: Option<&'a crate::modules::aec::engine::construction_grid::ConstructionGrid>,
+    pub authored_grid: Option<&'a crate::app::aec::engine::construction_grid::ConstructionGrid>,
     pub grid_path: &'a [(u32, u32)],
     pub selected_grid_edge: Option<(bool, usize)>,
     pub grid_measure: Option<&'a str>,
@@ -114,7 +114,7 @@ pub struct OpeningStyleFormState<'a> {
     pub preview_pan_x: f64,
     pub preview_pan_y: f64,
     pub(crate) preview_model_cache: &'a std::cell::RefCell<
-        crate::modules::aec::styles::opening_style_manager::OpeningPreviewModelCache,
+        crate::app::aec::styles::opening_style_manager::OpeningPreviewModelCache,
     >,
 }
 
@@ -126,11 +126,11 @@ pub fn parts<'a>(
     filter: &'a str,
     form: OpeningStyleFormState<'a>,
 ) -> StyleParts<'a> {
-    let entries = crate::modules::aec::engine::library::combined_opening_style_entries_with_session(
+    let entries = crate::app::aec::engine::library::combined_opening_style_entries_with_session(
         project, session,
     );
     let standard_ids: std::collections::HashSet<String> =
-        crate::modules::aec::engine::library::load_or_seed()
+        crate::app::aec::engine::library::load_or_seed()
             .opening_styles
             .into_iter()
             .map(|s| s.style.id)
@@ -171,9 +171,9 @@ pub fn parts<'a>(
             new_label: t!("+ Neuer Öffnungsstil").into_owned(),
             filter,
             selected: selected_id,
-            on_filter: |s| Message::Aec(AecMessage::AecOpeningStyleManagerFilter(s)),
-            on_select: |id| Message::Aec(AecMessage::AecOpeningStyleManagerSelect(id)),
-            on_new: Message::Aec(AecMessage::AecOpeningStyleManagerNew),
+            on_filter: |s| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerFilter(s)),
+            on_select: |id| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSelect(id)),
+            on_new: crate::app::aec::msg(AecMessage::AecOpeningStyleManagerNew),
         },
         &rows,
     );
@@ -196,12 +196,12 @@ pub fn parts<'a>(
     let actions = open.then(|| {
         actions::view(
             ActionMessages {
-                save_apply: Message::Aec(AecMessage::AecOpeningStyleManagerSaveAndApply),
-                save: Message::Aec(AecMessage::AecOpeningStyleManagerSave),
-                duplicate: Message::Aec(AecMessage::AecOpeningStyleManagerDuplicate),
-                delete: Message::Aec(AecMessage::AecOpeningStyleManagerDelete),
-                to_standard: Message::Aec(AecMessage::AecStyleManagerCopyOpeningStyleToGlobal),
-                to_project: Message::Aec(AecMessage::AecStyleManagerCopyOpeningStyleToProject),
+                save_apply: crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSaveAndApply),
+                save: crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSave),
+                duplicate: crate::app::aec::msg(AecMessage::AecOpeningStyleManagerDuplicate),
+                delete: crate::app::aec::msg(AecMessage::AecOpeningStyleManagerDelete),
+                to_standard: crate::app::aec::msg(AecMessage::AecStyleManagerCopyOpeningStyleToGlobal),
+                to_project: crate::app::aec::msg(AecMessage::AecStyleManagerCopyOpeningStyleToProject),
             },
             is_new,
             selected_source.map(StyleOrigin::from),
@@ -224,14 +224,14 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         .collect();
     let height_locked = matches!(
         form.shape,
-        OpeningShape::Circle | OpeningShape::Triangle(crate::modules::aec::engine::opening_shape::TriangleVariant::Equilateral)
+        OpeningShape::Circle | OpeningShape::Triangle(crate::app::aec::engine::opening_shape::TriangleVariant::Equilateral)
     );
 
     let mut detail_col = column![
         row![
             text(t!("Name")).size(10).style(muted).width(80),
             text_input("", form.name)
-                .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerNameChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerNameChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(iced::Length::FillPortion(3)),
@@ -240,7 +240,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
                 .style(button::secondary)
                 .padding([4, 8])
                 .width(180)
-                .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
+                .on_press(crate::app::aec::msg(AecMessage::AecStylePickerOpen(
                     StylePickerTarget::OpeningStyleParent,
                 ))),
         ]
@@ -253,7 +253,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
                 kinds,
                 |v: &String| v.clone(),
             )
-            .on_select(|v| Message::Aec(AecMessage::AecOpeningStyleManagerKindChanged(v)))
+            .on_select(|v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerKindChanged(v)))
             .text_size(11)
             .width(160),
             text(tr!("aec", "opening-shape")).size(10).style(muted).width(80),
@@ -262,7 +262,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
                 shapes,
                 |v: &String| v.clone(),
             )
-            .on_select(|v| Message::Aec(AecMessage::AecOpeningStyleManagerShapeChanged(v)))
+            .on_select(|v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerShapeChanged(v)))
             .text_size(11)
             .width(160),
         ]
@@ -270,7 +270,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         row![
             text(t!("Width")).size(10).style(muted).width(80),
             text_input("", form.width)
-                .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerWidthChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerWidthChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(50),
@@ -278,7 +278,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
             {
                 let mut h = text_input("", form.height).size(11).padding([4, 6]).width(95);
                 if !height_locked {
-                    h = h.on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerHeightChanged(v)));
+                    h = h.on_input(|v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerHeightChanged(v)));
                 }
                 h
             },
@@ -287,13 +287,13 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         row![
             text(tr!("aec", "opening-sill")).size(10).style(muted).width(48),
             text_input("", form.sill)
-                .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerSillChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSillChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(50),
             text(tr!("aec", "opening-angle")).size(10).style(muted).width(80),
             text_input("", form.angle)
-                .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerAngleChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerAngleChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(50),
@@ -308,7 +308,7 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
             row![
                 text(tr!("aec", "opening-spring")).size(10).style(muted).width(100),
                 text_input("", form.spring)
-                    .on_input(|v| Message::Aec(AecMessage::AecOpeningStyleManagerSpringChanged(v)))
+                    .on_input(|v| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSpringChanged(v)))
                     .size(11)
                     .padding([4, 6])
                     .width(120),
@@ -356,11 +356,11 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
     }
 
     let preview_style = form_preview_style(&form);
-    let preview_width = crate::modules::aec::styles::opening_style_manager::parse_dim(form.width)
+    let preview_width = crate::app::aec::styles::opening_style_manager::parse_dim(form.width)
         .unwrap_or(preview_style.default_width);
-    let preview_height = crate::modules::aec::styles::opening_style_manager::parse_dim(form.height)
+    let preview_height = crate::app::aec::styles::opening_style_manager::parse_dim(form.height)
         .unwrap_or(preview_style.default_height);
-    let preview_sill = crate::modules::aec::styles::opening_style_manager::parse_dim(form.sill)
+    let preview_sill = crate::app::aec::styles::opening_style_manager::parse_dim(form.sill)
         .unwrap_or(preview_style.default_sill);
     let paths = cached_preview_baked_paths_for_mode(
         form.preview_model_cache,
@@ -382,25 +382,25 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         button(text(tr!("aec", "opening-preview-plan2d-short")).size(10))
             .style(if is_plan { button::primary } else { button::secondary })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSetPreviewMode(
                 AecOpeningPreviewMode::Plan2D,
             ))),
         button(text(tr!("aec", "opening-preview-elevation2d-short")).size(10))
             .style(if is_elev { button::primary } else { button::secondary })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSetPreviewMode(
                 AecOpeningPreviewMode::Elevation2D,
             ))),
         button(text(tr!("aec", "opening-preview-section-short")).size(10))
             .style(if is_section { button::primary } else { button::secondary })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSetPreviewMode(
                 AecOpeningPreviewMode::Section,
             ))),
         button(text(tr!("aec", "opening-preview-model3d-short")).size(10))
             .style(if is_3d { button::primary } else { button::secondary })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSetPreviewMode(
                 AecOpeningPreviewMode::Model3D,
             ))),
     ]
@@ -410,19 +410,19 @@ fn form_view<'a>(library: &'a StyleLibrary, form: OpeningStyleFormState<'a>) -> 
         button(text(tr!("aec", "opening-isometric-front-left")).size(9))
             .style(if form.preview_isometric == AecOpeningIsometric::FrontLeft { button::primary } else { button::secondary })
             .padding([2, 4])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerSetIsometric(AecOpeningIsometric::FrontLeft))),
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSetIsometric(AecOpeningIsometric::FrontLeft))),
         button(text(tr!("aec", "opening-isometric-back-left")).size(9))
             .style(if form.preview_isometric == AecOpeningIsometric::BackLeft { button::primary } else { button::secondary })
             .padding([2, 4])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerSetIsometric(AecOpeningIsometric::BackLeft))),
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSetIsometric(AecOpeningIsometric::BackLeft))),
         button(text(tr!("aec", "opening-isometric-back-right")).size(9))
             .style(if form.preview_isometric == AecOpeningIsometric::BackRight { button::primary } else { button::secondary })
             .padding([2, 4])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerSetIsometric(AecOpeningIsometric::BackRight))),
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSetIsometric(AecOpeningIsometric::BackRight))),
         button(text(tr!("aec", "opening-isometric-front-right")).size(9))
             .style(if form.preview_isometric == AecOpeningIsometric::FrontRight { button::primary } else { button::secondary })
             .padding([2, 4])
-            .on_press(Message::Aec(AecMessage::AecOpeningStyleManagerSetIsometric(AecOpeningIsometric::FrontRight))),
+            .on_press(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerSetIsometric(AecOpeningIsometric::FrontRight))),
     ]
     .spacing(3);
     let preview_toolbar = if is_3d {

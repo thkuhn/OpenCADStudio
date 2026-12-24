@@ -108,7 +108,7 @@ pub fn wall_layer_highlight_wire(
     if verts.len() < 2 {
         return None;
     }
-    let wall = wall_from_entity(scene.document.get_entity(handle)?)?;
+    let wall = wall_from_entity(scene.session.document.get_entity(handle)?)?;
     let specs: Vec<(f64, f64)> = wall
         .layers
         .iter()
@@ -135,7 +135,7 @@ pub fn wall_layer_highlight_hatch(
     if verts.len() < 2 {
         return None;
     }
-    let wall = wall_from_entity(scene.document.get_entity(handle)?)?;
+    let wall = wall_from_entity(scene.session.document.get_entity(handle)?)?;
     let specs: Vec<(f64, f64)> = wall
         .layers
         .iter()
@@ -225,7 +225,7 @@ pub fn pick_junction_wall_layer(
             continue;
         }
         let Some(wall) = scene
-            .document
+            .session.document
             .get_entity(handle)
             .and_then(wall_from_entity)
         else {
@@ -244,7 +244,7 @@ pub fn pick_junction_wall_layer(
             if !point_in_closed_loop_xy(x, y, &loop_xy) {
                 continue;
             }
-            let area = crate::modules::aec::engine::geometry::signed_area(&loop_xy).abs();
+            let area = crate::app::aec::engine::geometry::signed_area(&loop_xy).abs();
             if area < best_area {
                 best_area = area;
                 best = Some((part.axis_handle, idx, layer.material_id.clone()));
@@ -282,7 +282,7 @@ pub fn junction_outer_pick_radius(
     let mut width = 0.05_f64;
     for part in &participants {
         let handle = resolve_wall_package(scene, part.axis_handle);
-        if let Some(wall) = scene.document.get_entity(handle).and_then(wall_from_entity) {
+        if let Some(wall) = scene.session.document.get_entity(handle).and_then(wall_from_entity) {
             let stack: f64 = wall.layers.iter().map(|l| l.thickness.max(0.0)).sum();
             width = width.max(stack);
         }

@@ -1,16 +1,16 @@
 //! Opening styles (window / door / breakthrough) with absolute part dimensions
 //! and a shared division grid.
 
-pub use crate::modules::aec::engine::construction_grid::{
+pub use crate::app::aec::engine::construction_grid::{
     CellFill, ConstructionGrid, GridCell, GridTrack, LeafOperation, TrackEnd, TrackMeasure,
     TrackMeeting,
 };
-use crate::modules::aec::engine::construction_grid::resolve_grid;
-use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-use crate::modules::aec::engine::opening_shape::OpeningShape;
-use crate::modules::aec::engine::openings::{OpeningKind, SwingSide};
+use crate::app::aec::engine::construction_grid::resolve_grid;
+use crate::app::aec::engine::display_component::OpeningComponentSlot;
+use crate::app::aec::engine::opening_shape::OpeningShape;
+use crate::app::aec::engine::openings::{OpeningKind, SwingSide};
 
-use crate::modules::aec::engine::style::{resolve_chain, Style, StyleError, StyleId};
+use crate::app::aec::engine::style::{resolve_chain, Style, StyleError, StyleId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -1290,19 +1290,19 @@ pub fn construction_from_division(grid: &DivisionGrid, width: f64, height: f64) 
     }
 }
 
-fn bars_from_legacy(grid: &DivisionGrid, cell_width: f64, cell_height: f64) -> Vec<crate::modules::aec::engine::construction_grid::CellBar> {
+fn bars_from_legacy(grid: &DivisionGrid, cell_width: f64, cell_height: f64) -> Vec<crate::app::aec::engine::construction_grid::CellBar> {
     let mut bars = Vec::new();
     for position in &grid.vertical_muntins {
-        bars.push(crate::modules::aec::engine::construction_grid::CellBar {
-            along: crate::modules::aec::engine::construction_grid::BarAxis::Vertical,
+        bars.push(crate::app::aec::engine::construction_grid::CellBar {
+            along: crate::app::aec::engine::construction_grid::BarAxis::Vertical,
             position: (position / cell_width).clamp(0.0, 1.0),
             face_width: 0.02,
             depth: 0.04,
         });
     }
     for position in &grid.horizontal_muntins {
-        bars.push(crate::modules::aec::engine::construction_grid::CellBar {
-            along: crate::modules::aec::engine::construction_grid::BarAxis::Horizontal,
+        bars.push(crate::app::aec::engine::construction_grid::CellBar {
+            along: crate::app::aec::engine::construction_grid::BarAxis::Horizontal,
             position: (position / cell_height).clamp(0.0, 1.0),
             face_width: 0.02,
             depth: 0.04,
@@ -1358,7 +1358,7 @@ pub fn project_division_sized(grid: &ConstructionGrid, width: f64, height: f64) 
             cell.bars
                 .iter()
                 .filter(|bar| {
-                    bar.axis == crate::modules::aec::engine::construction_grid::BarAxis::Vertical
+                    bar.axis == crate::app::aec::engine::construction_grid::BarAxis::Vertical
                 })
                 .map(|bar| bar.position - cell.left)
                 .collect()
@@ -1371,7 +1371,7 @@ pub fn project_division_sized(grid: &ConstructionGrid, width: f64, height: f64) 
             cell.bars
                 .iter()
                 .filter(|bar| {
-                    bar.axis == crate::modules::aec::engine::construction_grid::BarAxis::Horizontal
+                    bar.axis == crate::app::aec::engine::construction_grid::BarAxis::Horizontal
                 })
                 .map(|bar| bar.position - cell.bottom)
                 .collect()
@@ -1658,14 +1658,14 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_WINDOW_STYLE_ID.to_string(),
                 name: "Standardfenster".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
             kind: OpeningKind::Window,
-            default_width: crate::modules::aec::engine::openings::DEFAULT_WINDOW_WIDTH,
-            default_height: crate::modules::aec::engine::openings::DEFAULT_WINDOW_HEIGHT,
-            default_sill: crate::modules::aec::engine::openings::DEFAULT_WINDOW_SILL,
+            default_width: crate::app::aec::engine::openings::DEFAULT_WINDOW_WIDTH,
+            default_height: crate::app::aec::engine::openings::DEFAULT_WINDOW_HEIGHT,
+            default_sill: crate::app::aec::engine::openings::DEFAULT_WINDOW_SILL,
             hinge: LeafOperation::left(),
             swing_side: SwingSide::Exterior,
             parts: OpeningParts::default(),
@@ -1686,7 +1686,7 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_WINDOW_DOUBLE_STYLE_ID.to_string(),
                 name: "Zweiflügelfenster".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
@@ -1714,7 +1714,7 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_WINDOW_ARCH_STYLE_ID.to_string(),
                 name: "Rundbogenfenster".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
@@ -1742,7 +1742,7 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_WINDOW_CIRCLE_STYLE_ID.to_string(),
                 name: "Rundfenster".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
@@ -1770,7 +1770,7 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_WINDOW_FLOOR_STYLE_ID.to_string(),
                 name: "Bodentiefes Fenster".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
@@ -1798,14 +1798,14 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_DOOR_STYLE_ID.to_string(),
                 name: "Standardtür".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
             kind: OpeningKind::Door,
-            default_width: crate::modules::aec::engine::openings::DEFAULT_DOOR_WIDTH,
-            default_height: crate::modules::aec::engine::openings::DEFAULT_DOOR_HEIGHT,
-            default_sill: crate::modules::aec::engine::openings::DEFAULT_DOOR_SILL,
+            default_width: crate::app::aec::engine::openings::DEFAULT_DOOR_WIDTH,
+            default_height: crate::app::aec::engine::openings::DEFAULT_DOOR_HEIGHT,
+            default_sill: crate::app::aec::engine::openings::DEFAULT_DOOR_SILL,
             hinge: LeafOperation::left(),
             swing_side: SwingSide::Exterior,
             parts: OpeningParts::default(),
@@ -1834,7 +1834,7 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_DOOR_DOUBLE_STYLE_ID.to_string(),
                 name: "Zweiflügelige Eingangstür".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
@@ -1862,14 +1862,14 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_BREAKTHROUGH_STYLE_ID.to_string(),
                 name: "Standarddurchbruch".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
             kind: OpeningKind::Breakthrough,
-            default_width: crate::modules::aec::engine::openings::DEFAULT_BREAKTHROUGH_WIDTH,
-            default_height: crate::modules::aec::engine::openings::DEFAULT_BREAKTHROUGH_HEIGHT,
-            default_sill: crate::modules::aec::engine::openings::DEFAULT_BREAKTHROUGH_SILL,
+            default_width: crate::app::aec::engine::openings::DEFAULT_BREAKTHROUGH_WIDTH,
+            default_height: crate::app::aec::engine::openings::DEFAULT_BREAKTHROUGH_HEIGHT,
+            default_sill: crate::app::aec::engine::openings::DEFAULT_BREAKTHROUGH_SILL,
             hinge: LeafOperation::left(),
             swing_side: SwingSide::Exterior,
             parts: OpeningParts {
@@ -1899,7 +1899,7 @@ impl OpeningStyle {
             style: Style {
                 id: SEED_BREAKTHROUGH_PIPE_STYLE_ID.to_string(),
                 name: "Installationsdurchbruch rund".to_string(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
@@ -1949,7 +1949,7 @@ pub fn seed_opening_styles() -> Vec<OpeningStyle> {
 }
 
 /// Copy numeric/style identity defaults onto an instance (not plane ids).
-pub fn apply_style_defaults(opening: &mut crate::modules::aec::engine::openings::Opening, style: &OpeningStyle) {
+pub fn apply_style_defaults(opening: &mut crate::app::aec::engine::openings::Opening, style: &OpeningStyle) {
     opening.style_id = Some(style.style.id.clone());
     opening.kind = style.kind;
     opening.width = style.default_width;
@@ -2149,7 +2149,7 @@ pub fn apply_plan_visibility(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::openings::{
+    use crate::app::aec::engine::openings::{
         DEFAULT_BREAKTHROUGH_HEIGHT, DEFAULT_BREAKTHROUGH_SILL, DEFAULT_BREAKTHROUGH_WIDTH,
     };
 

@@ -11,7 +11,7 @@ use ocs_base::hooks::{
 };
 
 use crate::app::{AecMessage, Message, OpenCADStudio};
-use crate::modules::aec::engine::display_component::RepresentationMode;
+use crate::app::aec::engine::display_component::RepresentationMode;
 use crate::t;
 
 const ACT_PROJECT_OPEN: &str = "aec.project.open";
@@ -152,8 +152,8 @@ pub fn plan_pill(
 
 /// Open `AEC_STYLES` at the *Planarten* node.
 pub fn styles_open_message() -> Message {
-    Message::Aec(AecMessage::AecStylesOpen(
-        crate::modules::aec::ui::style_manager::StylesNode::PlanKinds,
+    crate::app::aec::msg(AecMessage::AecStylesOpen(
+        crate::app::aec::ui::style_manager::StylesNode::PlanKinds,
     ))
 }
 
@@ -178,17 +178,17 @@ fn pills(host: &dyn Any, tab: usize) -> Vec<StatusPill> {
 
 fn resolve(id: &str) -> Option<Box<dyn Any>> {
     let msg = match id {
-        ACT_PROJECT_OPEN => Message::Aec(AecMessage::AecProjectExplorerOpen),
-        ACT_PLAN_NONE => Message::Aec(AecMessage::AecActiveDisplayConfigSelected(None)),
-        ACT_MODE_DEFAULT => Message::Aec(AecMessage::AecRepresentationOverrideSelected(None)),
+        ACT_PROJECT_OPEN => crate::app::aec::msg(AecMessage::AecProjectExplorerOpen),
+        ACT_PLAN_NONE => crate::app::aec::msg(AecMessage::AecActiveDisplayConfigSelected(None)),
+        ACT_MODE_DEFAULT => crate::app::aec::msg(AecMessage::AecRepresentationOverrideSelected(None)),
         ACT_STYLES_PLAN_KINDS => styles_open_message(),
         _ => {
             if let Some(name) = id.strip_prefix(ACT_PLAN_PREFIX) {
-                Message::Aec(AecMessage::AecActiveDisplayConfigSelected(Some(
+                crate::app::aec::msg(AecMessage::AecActiveDisplayConfigSelected(Some(
                     name.to_string(),
                 )))
             } else if let Some(mode) = id.strip_prefix(ACT_MODE_PREFIX) {
-                Message::Aec(AecMessage::AecRepresentationOverrideSelected(Some(
+                crate::app::aec::msg(AecMessage::AecRepresentationOverrideSelected(Some(
                     mode_from_name(mode)?,
                 )))
             } else {

@@ -4,16 +4,16 @@ pub fn carrier_prop_section(
     entity: &EntityType,
     doc: &CadDocument,
 ) -> Option<crate::scene::model::object::PropSection> {
-    let display_config_library = crate::modules::aec::engine::project::resolve_display_config_library(None);
+    let display_config_library = crate::app::aec::engine::project::resolve_display_config_library(None);
     carrier_prop_section_with_library(entity, doc, &display_config_library)
 }
 
 pub fn carrier_prop_section_with_library(
     entity: &EntityType,
     doc: &CadDocument,
-    dc_lib: &crate::modules::aec::engine::library::DisplayConfigLibrary,
+    dc_lib: &crate::app::aec::engine::library::DisplayConfigLibrary,
 ) -> Option<crate::scene::model::object::PropSection> {
-    use crate::modules::aec::engine::views::carrier::{read_view_carrier, read_view_carrier_definitions};
+    use crate::app::aec::engine::views::carrier::{read_view_carrier, read_view_carrier_definitions};
     let carrier = read_view_carrier(doc, entity)?;
     let mut props = Vec::new();
 
@@ -80,7 +80,7 @@ pub fn carrier_prop_section_with_library(
 
     if let Some((ref vp, _)) = defs {
         match &vp.kind {
-            crate::modules::aec::engine::views::viewpoint::ViewKind::Section { far_depth, .. } => {
+            crate::app::aec::engine::views::viewpoint::ViewKind::Section { far_depth, .. } => {
                 let depth_val = far_depth.as_ref().map(|d| d.get()).unwrap_or(0.0);
                 props.push(crate::entities::common::edit_prop(
                     crate::tr!("aec", "prop-far-depth").as_ref(),
@@ -88,7 +88,7 @@ pub fn carrier_prop_section_with_library(
                     depth_val,
                 ));
             }
-            crate::modules::aec::engine::views::viewpoint::ViewKind::Elevation { depth } => {
+            crate::app::aec::engine::views::viewpoint::ViewKind::Elevation { depth } => {
                 let depth_val = depth.far.as_ref().map(|d| d.get()).unwrap_or(0.0);
                 props.push(crate::entities::common::edit_prop(
                     crate::tr!("aec", "prop-far-depth").as_ref(),
@@ -96,7 +96,7 @@ pub fn carrier_prop_section_with_library(
                     depth_val,
                 ));
             }
-            crate::modules::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
+            crate::app::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
                 let cut_h = (vp.z_range.z_min.get() + range.below_cut.get())
                     .clamp(vp.z_range.z_min.get(), vp.z_range.z_max.get());
                 props.push(crate::entities::common::edit_prop(
@@ -105,7 +105,7 @@ pub fn carrier_prop_section_with_library(
                     cut_h,
                 ));
             }
-            crate::modules::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
+            crate::app::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
                 let cut_h = (vp.z_range.z_max.get() - range.above_cut.get())
                     .clamp(vp.z_range.z_min.get(), vp.z_range.z_max.get());
                 props.push(crate::entities::common::edit_prop(
@@ -143,10 +143,10 @@ pub fn carrier_prop_section_with_library(
         field: "carrier_update_policy",
         value: crate::scene::model::object::PropValue::Choice {
             selected: match carrier.update_policy {
-                crate::modules::aec::engine::views::model_view::UpdatePolicy::Automatic => {
+                crate::app::aec::engine::views::model_view::UpdatePolicy::Automatic => {
                     policy_auto.clone()
                 }
-                crate::modules::aec::engine::views::model_view::UpdatePolicy::Manual => {
+                crate::app::aec::engine::views::model_view::UpdatePolicy::Manual => {
                     policy_manual.clone()
                 }
             },
@@ -165,12 +165,12 @@ pub fn carrier_prop_section_with_library(
     });
 
     let marker_h = carrier.marker_handle.or_else(|| {
-        crate::modules::aec::engine::owner_index::peers_of(doc, carrier.handle).into_iter().next()
+        crate::app::aec::engine::owner_index::peers_of(doc, carrier.handle).into_iter().next()
     });
     if let Some(mh) = marker_h {
         let is_elev = doc
             .get_entity(mh)
-            .and_then(|e| crate::modules::aec::views::din1356::read_section_marker(doc, e))
+            .and_then(|e| crate::app::aec::views::din1356::read_section_marker(doc, e))
             .map(|m| m.is_elevation)
             .unwrap_or(false);
         let title = if is_elev {
@@ -199,7 +199,7 @@ pub fn marker_prop_section(
     entity: &EntityType,
     doc: &CadDocument,
 ) -> Option<crate::scene::model::object::PropSection> {
-    use crate::modules::aec::views::din1356::read_section_marker;
+    use crate::app::aec::views::din1356::read_section_marker;
     let marker = read_section_marker(doc, entity)?;
     let mut props = Vec::new();
 
@@ -252,7 +252,7 @@ pub fn marker_prop_section(
         marker.viewpoint_id.as_uuid().to_string(),
     ));
     let carrier_h = marker.carrier_handle.or_else(|| {
-        crate::modules::aec::engine::owner_index::peers_of(doc, entity.common().handle).into_iter().next()
+        crate::app::aec::engine::owner_index::peers_of(doc, entity.common().handle).into_iter().next()
     });
     if let Some(ch) = carrier_h {
         let title = crate::tr!("aec", "view-carrier-title");
@@ -286,7 +286,7 @@ pub fn marker_prop_section(
 pub fn derived_primitive_prop_section(
     entity: &EntityType,
 ) -> Option<crate::scene::model::object::PropSection> {
-    let meta = crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(entity)?;
+    let meta = crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(entity)?;
 
     let mut props = Vec::new();
     props.push(crate::entities::common::ro_prop("Rolle", "prim_role", format!("{:?}", meta.role)));
@@ -300,7 +300,7 @@ pub fn derived_primitive_prop_section(
     if let Some(ref xref) = meta.xref_name {
         props.push(crate::entities::common::ro_prop("XREF Quelle", "prim_xref", xref.clone()));
     }
-    if let Some(source_h) = meta.source_handle.or_else(|| meta.element_ref.and_then(|r| crate::modules::aec::engine::views::scene_collector::element_id_to_handle(r.element_id))) {
+    if let Some(source_h) = meta.source_handle.or_else(|| meta.element_ref.and_then(|r| crate::app::aec::engine::views::scene_collector::element_id_to_handle(r.element_id))) {
         let display = format!("Bauteil #{}", source_h);
         props.push(crate::scene::model::object::Property {
             label: "Quell-Bauteil".to_string(),

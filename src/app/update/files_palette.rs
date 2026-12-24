@@ -10,15 +10,16 @@ use crate::app::{Message, OpenCADStudio};
 use crate::ui::dock::PanelId;
 use crate::ui::window::block_palette::Item;
 use crate::ui::window::files_palette::{is_drawing, FileAction, FilesMsg};
+use crate::ui::messages::DocumentFileMsg;
 
 impl OpenCADStudio {
     /// Open or close the palette. Opened, it shows the folder it was left on.
     pub(crate) fn set_files_palette(&mut self, open: bool) {
-        self.files_palette.show = open;
+        self.palettes.files_palette.show = open;
         if open {
             self.dock_open_at_default(PanelId::Files);
-            if let Some(dir) = self.files_palette.folder.clone().filter(|d| d.is_dir()) {
-                self.files_palette.open_folder(dir);
+            if let Some(dir) = self.palettes.files_palette.folder.clone().filter(|d| d.is_dir()) {
+                self.palettes.files_palette.open_folder(dir);
             }
         } else {
             self.dock_unpeek(PanelId::Files);
@@ -29,9 +30,9 @@ impl OpenCADStudio {
     /// After the settings are read: an open palette lists the folder it was
     /// left on.
     pub(crate) fn files_palette_restore(&mut self) {
-        if self.files_palette.show && self.files_palette.entries.is_empty() {
-            if let Some(dir) = self.files_palette.folder.clone() {
-                self.files_palette.open_folder(dir);
+        if self.palettes.files_palette.show && self.palettes.files_palette.entries.is_empty() {
+            if let Some(dir) = self.palettes.files_palette.folder.clone() {
+                self.palettes.files_palette.open_folder(dir);
             }
         }
     }
@@ -47,17 +48,59 @@ impl OpenCADStudio {
     }
 
     fn files_palette_go(&mut self, dir: PathBuf) {
-        self.files_palette.filter.clear();
-        self.files_palette.open_folder(dir);
+        self.palettes.files_palette.filter.clear();
+        self.palettes.files_palette.open_folder(dir);
         self.persist_settings_if_changed();
+    }
+
+    /// Up or Down after a click in the list: the entry above or below, with
+    /// its preview, and the list scrolls to keep it in view. It selects
+    /// only: a drag does not start. `None` leaves the key to the rest of the
+    /// app.
+    pub(in crate::app) fn files_palette_arrow(
+        &mut self,
+        direction: crate::ui::messages::ArrowKey,
+    ) -> Option<Task<Message>> {
+        if !self.palettes.files_palette.keys_active
+            || !matches!(
+                direction,
+                crate::ui::messages::ArrowKey::Up | crate::ui::messages::ArrowKey::Down
+            )
+            || !self.dock_panel_visible(PanelId::Files)
+        {
+            return None;
+        }
+        // At the first or the last entry the key does nothing, but it is
+        // still the list's.
+        let Some((path, row, count)) = self.palettes.files_palette.arrow(direction) else {
+            return Some(Task::none());
+        };
+        let preview = self.files_palette_preview(&path);
+        let palette = &mut self.palettes.files_palette;
+        let scroll = match palette
+            .list_view
+            .as_mut()
+            .and_then(|view| Some((view.offset_for_row(row, count)?, view)))
+        {
+            Some((offset, view)) => {
+                // Known at once, for the next key before the list reports back.
+                view.offset = offset;
+                iced::widget::operation::scroll_to(
+                    crate::ui::window::files_palette::list_id(),
+                    iced::widget::scrollable::AbsoluteOffset { x: 0.0, y: offset },
+                )
+            }
+            None => Task::none(),
+        };
+        Some(Task::batch([preview, scroll]))
     }
 
     /// Read the preview of a drawing once, in the background.
     fn files_palette_preview(&mut self, path: &PathBuf) -> Task<Message> {
-        if !is_drawing(path) || self.files_palette.thumbs.contains_key(path) {
+        if !is_drawing(path) || self.palettes.files_palette.thumbs.contains_key(path) {
             return Task::none();
         }
-        self.files_palette.thumbs.insert(path.clone(), None);
+        self.palettes.files_palette.thumbs.insert(path.clone(), None);
         Task::run(
             super::blocks_palette::read_thumbnails(vec![path.clone()]),
             |read| Message::FilesPalette(FilesMsg::Thumbnails(read)),
@@ -69,17 +112,20 @@ impl OpenCADStudio {
             self.files_palette_go(path);
             Task::none()
         } else {
-            self.update(Message::FileDropped(path))
+            self.update(Message::DocumentFile(DocumentFileMsg::FileDropped(path)))
         }
     }
 
     pub(super) fn on_files_palette(&mut self, m: FilesMsg) -> Task<Message> {
+        let Some(m) = self.palettes.files_palette.edit(m) else {
+            return Task::none();
+        };
         match m {
             #[cfg(target_arch = "wasm32")]
             FilesMsg::Browse => {}
             #[cfg(not(target_arch = "wasm32"))]
             FilesMsg::Browse => {
-                let start = self.files_palette.folder.clone();
+                let start = self.palettes.files_palette.folder.clone();
                 return Task::perform(
                     async move {
                         let mut dialog =
@@ -103,7 +149,7 @@ impl OpenCADStudio {
             }
             FilesMsg::Up => {
                 if let Some(parent) = self
-                    .files_palette
+                    .palettes.files_palette
                     .folder
                     .as_ref()
                     .and_then(|d| d.parent())
@@ -112,26 +158,21 @@ impl OpenCADStudio {
                     self.files_palette_go(parent);
                 }
             }
-            FilesMsg::Refresh => {
-                if let Some(dir) = self.files_palette.folder.clone() {
-                    self.files_palette.open_folder(dir);
-                }
-            }
-            FilesMsg::Filter(s) => self.files_palette.filter = s,
             FilesMsg::Press(path) => {
                 // A drawing pressed here and released over the drawing area
                 // is inserted there, as from the Blocks palette.
-                self.block_palette.pressed = is_drawing(&path).then(|| Item::File(path.clone()));
-                self.files_palette.selected = Some(path.clone());
+                self.block_dialogs.block_palette.pressed = is_drawing(&path).then(|| Item::File(path.clone()));
+                self.palettes.files_palette.selected = Some(path.clone());
+                self.palettes.files_palette.keys_active = true;
                 return self.files_palette_preview(&path);
             }
             FilesMsg::Release(path) => {
-                if self.block_palette.pressed.as_ref() == Some(&Item::File(path)) {
-                    self.block_palette.pressed = None;
+                if self.block_dialogs.block_palette.pressed.as_ref() == Some(&Item::File(path)) {
+                    self.block_dialogs.block_palette.pressed = None;
                 }
             }
             FilesMsg::Open(path) => {
-                self.block_palette.pressed = None;
+                self.block_dialogs.block_palette.pressed = None;
                 return self.files_palette_open(path);
             }
             FilesMsg::Menu(path, action) => match action {
@@ -151,15 +192,17 @@ impl OpenCADStudio {
                     }
                 }
             },
-            FilesMsg::Thumbnails(read) => {
-                for (path, thumb) in read {
-                    self.files_palette.thumbs.insert(path, thumb);
-                }
-            }
+            // `FilesPalette::edit` applied the rest.
+            _ => {}
         }
         Task::none()
     }
 }
+
+inventory::submit!(crate::app::commands::AppCommandFamily {
+    order: 190,
+    dispatch: |app, cmd, _i| app.dispatch_files_palette(cmd),
+});
 
 #[cfg(test)]
 mod tests {
@@ -183,7 +226,7 @@ mod tests {
     fn a_picked_folder_lists_and_up_and_into_folders_move_around() {
         let (mut app, dir) = app_with_folder("move");
         let names: Vec<&str> = app
-            .files_palette
+            .palettes.files_palette
             .entries
             .iter()
             .map(|e| e.name.as_str())
@@ -191,11 +234,11 @@ mod tests {
         assert_eq!(names, ["Sub", "Plan.dwg"]);
         let _ = app.on_files_palette(FilesMsg::Open(dir.join("Sub")));
         assert_eq!(
-            app.files_palette.folder.as_deref(),
+            app.palettes.files_palette.folder.as_deref(),
             Some(dir.join("Sub").as_path())
         );
         let _ = app.on_files_palette(FilesMsg::Up);
-        assert_eq!(app.files_palette.folder.as_deref(), Some(dir.as_path()));
+        assert_eq!(app.palettes.files_palette.folder.as_deref(), Some(dir.as_path()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -204,14 +247,14 @@ mod tests {
         let (mut app, dir) = app_with_folder("drag");
         let plan = dir.join("Plan.dwg");
         let _ = app.on_files_palette(FilesMsg::Press(plan.clone()));
-        assert_eq!(app.block_palette.pressed, Some(Item::File(plan.clone())));
-        assert_eq!(app.files_palette.selected.as_ref(), Some(&plan));
+        assert_eq!(app.block_dialogs.block_palette.pressed, Some(Item::File(plan.clone())));
+        assert_eq!(app.palettes.files_palette.selected.as_ref(), Some(&plan));
         // Released over the palette: a click, nothing to drop.
         let _ = app.on_files_palette(FilesMsg::Release(plan.clone()));
-        assert!(app.block_palette.pressed.is_none());
+        assert!(app.block_dialogs.block_palette.pressed.is_none());
         // A folder is never dragged.
         let _ = app.on_files_palette(FilesMsg::Press(dir.join("Sub")));
-        assert!(app.block_palette.pressed.is_none());
+        assert!(app.block_dialogs.block_palette.pressed.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -220,9 +263,9 @@ mod tests {
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         let _ = app.run_command_line("FILESPALETTE");
-        assert!(app.files_palette.show);
-        assert!(app.dock.is_placed(PanelId::Files));
+        assert!(app.palettes.files_palette.show);
+        assert!(app.dock_ui.dock.is_placed(PanelId::Files));
         let _ = app.run_command_line("FILESPALETTECLOSE");
-        assert!(!app.files_palette.show);
+        assert!(!app.palettes.files_palette.show);
     }
 }

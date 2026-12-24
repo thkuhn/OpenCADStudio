@@ -4,7 +4,7 @@ use super::*;
 pub fn slab_prop_section(
     entity: &EntityType,
     style_library: Option<&StyleLibrary>,
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Option<crate::scene::model::object::PropSection> {
     let slab = slab_xdata::slab_from_entity(entity)?;
     let style_name = style_library
@@ -13,8 +13,8 @@ pub fn slab_prop_section(
         .unwrap_or_else(|| slab.style_id.clone());
 
     let mut plane_options =
-        crate::modules::aec::project::wall_planes::build_project_plane_options(project);
-    let top_label = crate::modules::aec::project::wall_planes::resolve_plane_display_label(
+        crate::app::aec::project::wall_planes::build_project_plane_options(project);
+    let top_label = crate::app::aec::project::wall_planes::resolve_plane_display_label(
         project,
         slab.top_plane_id,
         slab.top_plane_name.as_deref(),
@@ -173,13 +173,13 @@ pub fn slab_prop_section(
             value: crate::scene::model::object::PropValue::Choice {
                 selected: slab.phase.display_label().to_string(),
                 options: vec![
-                    crate::modules::aec::engine::plan_view::PlanPhase::New
+                    crate::app::aec::engine::plan_view::PlanPhase::New
                         .display_label()
                         .to_string(),
-                    crate::modules::aec::engine::plan_view::PlanPhase::Demolition
+                    crate::app::aec::engine::plan_view::PlanPhase::Demolition
                         .display_label()
                         .to_string(),
-                    crate::modules::aec::engine::plan_view::PlanPhase::Existing
+                    crate::app::aec::engine::plan_view::PlanPhase::Existing
                         .display_label()
                         .to_string(),
                 ],
@@ -244,12 +244,12 @@ pub fn slab_opening_prop_section(
         entity_boundary_xy(entity)
     };
     let area = if boundary.len() >= 3 {
-        crate::modules::aec::engine::geometry::area(&boundary)
+        crate::app::aec::engine::geometry::area(&boundary)
     } else {
         opening.area()
     };
     let peri = if boundary.len() >= 2 {
-        crate::modules::aec::engine::geometry::perimeter(&boundary)
+        crate::app::aec::engine::geometry::perimeter(&boundary)
     } else {
         opening.perimeter()
     };

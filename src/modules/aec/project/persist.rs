@@ -22,10 +22,10 @@ impl OpenCADStudio {
         }
         if self.is_automation_session() {
             self.aec.aec_project_explorer_file = Some(
-                crate::modules::aec::engine::project::ProjectFile::default(),
+                crate::app::aec::engine::project::ProjectFile::default(),
             );
             self.aec.aec_plan_library = Some(
-                crate::modules::aec::engine::project::resolve_display_config_library(
+                crate::app::aec::engine::project::resolve_display_config_library(
                     self.aec.aec_project_explorer_file.as_ref(),
                 ),
             );
@@ -34,7 +34,7 @@ impl OpenCADStudio {
         self.aec.aec_project_required_resume = Some(resume);
         self.ribbon.close_dropdown();
         self.reset_modal_geometry();
-        self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::ProjectRequired));
+        self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::ProjectRequired));
         false
     }
 
@@ -71,7 +71,7 @@ impl OpenCADStudio {
         &self,
         bid: uuid::Uuid,
         sid: uuid::Uuid,
-        f: impl FnOnce(&crate::modules::aec::engine::project::StoreyRef) -> R,
+        f: impl FnOnce(&crate::app::aec::engine::project::StoreyRef) -> R,
     ) -> Option<R> {
         let project = self.aec.aec_project_explorer_file.as_ref()?;
         let building = project
@@ -86,7 +86,7 @@ impl OpenCADStudio {
         &mut self,
         bid: uuid::Uuid,
         sid: uuid::Uuid,
-        f: impl FnOnce(&mut crate::modules::aec::engine::project::StoreyRef) -> R,
+        f: impl FnOnce(&mut crate::app::aec::engine::project::StoreyRef) -> R,
     ) -> Option<R> {
         let project = self.aec.aec_project_explorer_file.as_mut()?;
         let building = project
@@ -153,7 +153,7 @@ impl OpenCADStudio {
         };
 
         let discovered =
-            crate::modules::aec::engine::project::discover_project_for_drawing(drawing_path);
+            crate::app::aec::engine::project::discover_project_for_drawing(drawing_path);
         let Some(project_path) = discovered else {
             return;
         };
@@ -166,7 +166,7 @@ impl OpenCADStudio {
             return;
         }
 
-        match crate::modules::aec::engine::project::ProjectFile::load(&project_path) {
+        match crate::app::aec::engine::project::ProjectFile::load(&project_path) {
             Ok(project) => {
                 self.aec.aec_project_explorer_ffl0_nn = project
                     .ffl0_nn_m
@@ -175,7 +175,7 @@ impl OpenCADStudio {
                 self.aec.aec_project_explorer_file = Some(project);
                 self.aec.aec_project_explorer_path = Some(project_path.clone());
                 self.aec.aec_plan_library = Some(
-                    crate::modules::aec::engine::project::resolve_display_config_library(
+                    crate::app::aec::engine::project::resolve_display_config_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     ),
                 );
@@ -250,16 +250,16 @@ impl OpenCADStudio {
             format!("{:.3}", storey.derived_elevation());
         self.aec.aec_project_explorer_edit_storey_drawing = storey.drawing_path.clone();
 
-        let cached_storey = crate::modules::aec::engine::Storey::new(
+        let cached_storey = crate::app::aec::engine::Storey::new(
             storey.name.clone(),
             storey.derived_elevation(),
             storey.derived_height(),
         );
-        let link_is_current = crate::modules::aec::engine::storey_xdata::linked_storey(
-            &self.tabs[tab_index].scene.document,
+        let link_is_current = crate::app::aec::engine::storey_xdata::linked_storey(
+            &self.tabs[tab_index].scene.session.document,
         )
         .is_some_and(|(_, cached, id)| id == storey.id && cached == cached_storey);
-        crate::modules::aec::engine::storey_xdata::write_storey_link(
+        crate::app::aec::engine::storey_xdata::write_storey_link(
             &mut self.tabs[tab_index].scene,
             &storey,
         );
@@ -272,7 +272,7 @@ impl OpenCADStudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
+    use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -386,8 +386,8 @@ mod tests {
         assert_eq!(app.aec.aec_project_explorer_edit_elevation, "0.000");
         let eg_id = app.aec.aec_project_explorer_file.as_ref().unwrap().buildings[0].storeys[0].id;
         assert_eq!(
-            crate::modules::aec::engine::storey_xdata::linked_storey(
-                &app.tabs[0].scene.document
+            crate::app::aec::engine::storey_xdata::linked_storey(
+                &app.tabs[0].scene.session.document
             )
             .unwrap()
             .2,
@@ -400,8 +400,8 @@ mod tests {
         assert_eq!(app.aec.aec_project_explorer_edit_elevation, "3.200");
         let og_id = app.aec.aec_project_explorer_file.as_ref().unwrap().buildings[0].storeys[1].id;
         assert_eq!(
-            crate::modules::aec::engine::storey_xdata::linked_storey(
-                &app.tabs[1].scene.document
+            crate::app::aec::engine::storey_xdata::linked_storey(
+                &app.tabs[1].scene.session.document
             )
             .unwrap()
             .2,

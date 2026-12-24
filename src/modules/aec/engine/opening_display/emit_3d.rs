@@ -39,11 +39,11 @@ pub(super) fn opening_look_line_style(
 pub const AEC_OPENING_GRID_LAYER: &str = "AEC_OPENING_GRID";
 
 pub(super) fn ensure_opening_grid_layer(scene: &mut Scene, prefix: Option<&str>) -> String {
-    let name = crate::modules::aec::engine::wall_package::prefix_layer(AEC_OPENING_GRID_LAYER, prefix);
-    let existed = scene.document.layers.contains(&name);
+    let name = crate::app::aec::engine::wall_package::prefix_layer(AEC_OPENING_GRID_LAYER, prefix);
+    let existed = scene.session.document.layers.contains(&name);
     scene.ensure_layer(&name);
     if !existed {
-        if let Some(layer) = scene.document.layers.get_mut(&name) {
+        if let Some(layer) = scene.session.document.layers.get_mut(&name) {
             layer.color = acadrust::types::Color::Index(8);
             layer.flags.off = false;
             layer.is_plottable = true;
@@ -85,7 +85,7 @@ pub(super) fn opening_native_material_handle(
         Some(material.name.as_str()),
         material.render_material_ref.as_deref(),
     ];
-    scene.document.objects.iter().find_map(|(handle, object)| {
+    scene.session.document.objects.iter().find_map(|(handle, object)| {
         let acadrust::objects::ObjectType::Material(native) = object else {
             return None;
         };
@@ -128,10 +128,10 @@ pub(super) fn emit_opening_solid_3d(
     ) else {
         return;
     };
-    let solid = crate::modules::aec::engine::geometry::create_solid3d_from_body(&world_body);
+    let solid = crate::app::aec::engine::geometry::create_solid3d_from_body(&world_body);
     let mut entity = EntityType::Solid3D(solid);
     if !opening_owner_handle.is_null()
-        && opening_owner_handle != scene.document.header.model_space_block_handle
+        && opening_owner_handle != scene.session.document.header.model_space_block_handle
     {
         entity.common_mut().owner_handle = opening_owner_handle;
     }
@@ -144,12 +144,18 @@ pub(super) fn emit_opening_solid_3d(
         common.material_flags = 3;
         common.material_handle = Some(material_handle);
     }
-    let handle = scene.add_entity_untessellated(entity);
+    let handle = if entity.common().owner_handle.is_null()
+        || entity.common().owner_handle == scene.session.document.header.model_space_block_handle
+    {
+        scene.add_entity_untessellated(entity)
+    } else {
+        scene.add_entity(entity)
+    };
     write_opening_display_tag(scene, handle, opening_handle, slot);
     if let Some(display) = scene.prepare_solid_model_display(handle, &world_body) {
         scene.register_prepared_solid_model(handle, world_body, display);
     }
-    engine::owner_index::add_child(&mut scene.document, opening_handle, handle);
+    engine::owner_index::add_child(&mut scene.session.document, opening_handle, handle);
 }
 
 pub(super) fn emit_opening_accessory_3d(

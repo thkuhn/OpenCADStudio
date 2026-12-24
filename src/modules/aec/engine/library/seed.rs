@@ -525,7 +525,7 @@ pub fn seed_default_library() -> StyleLibrary {
             cavity_brick_wall,
             timber_wall,
         ],
-        opening_styles: crate::modules::aec::engine::opening_style::seed_opening_styles(),
+        opening_styles: crate::app::aec::engine::opening_style::seed_opening_styles(),
         slab_styles: seed_slab_styles(),
         slab_structural_styles: seed_slab_structural_styles(),
         floor_finish_styles: seed_floor_finish_styles(),

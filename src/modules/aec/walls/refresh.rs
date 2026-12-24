@@ -3,9 +3,9 @@
 use acadrust::Handle;
 use acadrust::xdata::XDataValue;
 
-use crate::modules::aec::engine::xdata::{read_aec_record, wall_from_entity};
-use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-use crate::modules::aec::engine::StyleLibrary;
+use crate::app::aec::engine::xdata::{read_aec_record, wall_from_entity};
+use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+use crate::app::aec::engine::StyleLibrary;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::Scene;
 use crate::ui::command_line::CommandLine;
@@ -25,7 +25,7 @@ pub fn tool() -> ToolDef {
 /// `derived_handles` list (new walls skip a redundant rebuild).
 pub fn aec_wall_refresh(scene: &mut Scene, command_line: &mut CommandLine, library_override: Option<&StyleLibrary>) {
     let candidates: Vec<Handle> = scene
-        .document
+        .session.document
         .entities()
         .filter_map(|entity| {
             let record = read_aec_record(entity)?;

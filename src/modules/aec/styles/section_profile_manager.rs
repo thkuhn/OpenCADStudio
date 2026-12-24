@@ -4,13 +4,13 @@ use iced::Task;
 
 use crate::app::{Message, OpenCADStudio};
 use crate::modules::IconKind;
-use crate::modules::aec::engine::library::{
+use crate::app::aec::engine::library::{
     LibrarySource, StyleLibrary, combined_section_profile_entries_with_session, load_or_seed,
     save_to_default_path,
 };
-use crate::modules::aec::engine::section_profile::{SectionProfile, SectionShape};
-use crate::modules::aec::engine::style_common::CATEGORY_SECTION_PROFILE;
-use crate::modules::aec::state::AecSectionProfileShape;
+use crate::app::aec::engine::section_profile::{SectionProfile, SectionShape};
+use crate::app::aec::engine::style_common::CATEGORY_SECTION_PROFILE;
+use crate::app::aec::state::AecSectionProfileShape;
 
 pub fn tool() -> crate::modules::ToolDef {
     crate::modules::ToolDef {
@@ -30,8 +30,8 @@ inventory::submit!(crate::command::CommandRegistration {
 impl OpenCADStudio {
     pub(crate) fn aec_section_profile_parts(
         &self,
-    ) -> crate::modules::aec::ui::style_manager::StyleParts<'_> {
-        let form = crate::modules::aec::ui::style_manager::forms::section_profile::SectionProfileFormState {
+    ) -> crate::app::aec::ui::style_manager::StyleParts<'_> {
+        let form = crate::app::aec::ui::style_manager::forms::section_profile::SectionProfileFormState {
             open: self.aec.styles.section_profile_form_open,
             is_new: self.aec.styles.section_profile_editing_id.is_none(),
             name: &self.aec.styles.section_profile_name,
@@ -43,7 +43,7 @@ impl OpenCADStudio {
             height: &self.aec.styles.section_profile_height,
             contour: self.aec.styles.section_profile_contour.as_deref(),
         };
-        crate::modules::aec::ui::style_manager::forms::section_profile::parts(
+        crate::app::aec::ui::style_manager::forms::section_profile::parts(
             self.aec
                 .aec_style_library
                 .as_ref()
@@ -59,8 +59,8 @@ impl OpenCADStudio {
     pub(crate) fn aec_section_profile_manager_open(&mut self) -> Task<Message> {
         self.ribbon.close_dropdown();
         self.aec_refresh_combined_style_library();
-        self.aec.styles.node = crate::modules::aec::ui::style_manager::StylesNode::Profiles;
-        self.active_modal = Some(crate::app::ModalKind::Aec(crate::app::AecModalKind::Styles));
+        self.aec.styles.node = crate::app::aec::ui::style_manager::StylesNode::Profiles;
+        self.active_modal = Some(crate::app::aec::ui::modal(crate::app::AecModalKind::Styles));
         let id = self
             .aec
             .styles
@@ -289,7 +289,7 @@ impl OpenCADStudio {
 
     fn aec_section_profile_shape_from_buffers(&self) -> Option<SectionShape> {
         let parse =
-            |value: &str| crate::modules::aec::styles::opening_style_manager::parse_dim(value);
+            |value: &str| crate::app::aec::styles::opening_style_manager::parse_dim(value);
         Some(match self.aec.styles.section_profile_shape {
             AecSectionProfileShape::Rectangle => SectionShape::Rectangle {
                 face: parse(&self.aec.styles.section_profile_face)?,
@@ -334,7 +334,7 @@ impl OpenCADStudio {
         }
         if let Some(path) = path {
             let library = project.material_wall_style_library.clone();
-            crate::modules::aec::engine::project::save_style_library_to_project(
+            crate::app::aec::engine::project::save_style_library_to_project(
                 project, &path, library,
             )
             .map_err(|error| error.to_string())?;
@@ -360,7 +360,7 @@ impl OpenCADStudio {
             if let Some(path) = path {
                 let library = project.material_wall_style_library.clone();
                 if let Err(error) =
-                    crate::modules::aec::engine::project::save_style_library_to_project(
+                    crate::app::aec::engine::project::save_style_library_to_project(
                         project, &path, library,
                     )
                 {
@@ -373,7 +373,7 @@ impl OpenCADStudio {
 }
 
 fn format_dim(value: f64) -> String {
-    crate::modules::aec::styles::opening_style_manager::format_dim(value)
+    crate::app::aec::styles::opening_style_manager::format_dim(value)
 }
 
 static EMPTY_STYLE_LIBRARY: StyleLibrary = StyleLibrary {

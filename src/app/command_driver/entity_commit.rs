@@ -1,6 +1,34 @@
 use super::*;
+use crate::command::result::DocumentEdit;
 
 impl OpenCADStudio {
+    /// Commits one entity of the active command with its commit preferences:
+    /// `preserve_style` keeps layer and appearance, the command's
+    /// `preserve_commit_appearance` keeps appearance with the layer chosen by
+    /// `preserve_layer`, otherwise the current properties are applied.
+    fn commit_entity_for_command(
+        &mut self,
+        i: usize,
+        entity: document::EntityType,
+        preserve_style: bool,
+        preserve_layer: bool,
+    ) -> Option<Handle> {
+        let keep_appearance = self.tabs[i].active_cmd.as_ref().is_some_and(|command| {
+            command
+                .commit_preferences()
+                .is_some_and(|c| c.preserve_commit_appearance())
+        });
+        if preserve_style {
+            self.commit_entity_handle_preserve_style(entity)
+        } else if keep_appearance {
+            self.commit_entity_handle_keep_appearance(entity, preserve_layer)
+        } else if preserve_layer {
+            self.commit_entity_handle_preserve_layer(entity)
+        } else {
+            self.commit_entity_handle(entity)
+        }
+    }
+
     pub(super) fn handle_commit_entity(
         &mut self,
         entity: document::EntityType,
@@ -11,7 +39,7 @@ impl OpenCADStudio {
         if !source_handle.is_null()
             && self.tabs[i]
                 .scene
-                .document
+                .session.document
                 .get_entity(source_handle)
                 .is_some()
             && self.reject_locked_edit(i, source_handle)
@@ -45,12 +73,8 @@ impl OpenCADStudio {
                     | document::entities::Dimension::Aligned(_)
             )
         );
-        let association_enabled = self.tabs[i].scene.document.header.dimension_associativity == 2;
-        let committed = if preserve_commit_layer {
-            self.commit_entity_handle_preserve_layer(entity)
-        } else {
-            self.commit_entity_handle(entity)
-        };
+        let association_enabled = self.tabs[i].scene.session.document.header.dimension_associativity == 2;
+        let committed = self.commit_entity_for_command(i, entity, false, preserve_commit_layer);
         if is_associative_dimension && association_enabled {
             if let Some(handle) = committed {
                 let sources = self.infer_dimension_sources_guarded(i, handle);
@@ -84,7 +108,7 @@ impl OpenCADStudio {
         let locked_source = entities.iter().find_map(|entity| {
             let handle = entity.common().handle;
             (!handle.is_null()
-                && self.tabs[i].scene.document.get_entity(handle).is_some()
+                && self.tabs[i].scene.session.document.get_entity(handle).is_some()
                 && self.tabs[i].scene.is_layer_locked(handle))
             .then_some(handle)
         });
@@ -96,7 +120,7 @@ impl OpenCADStudio {
         let symbol_names = self.tabs[i]
             .active_cmd
             .as_ref()
-            .and_then(|command| command.nested_copy_symbol_names())
+            .and_then(|command| command.nested_copy().and_then(|c| c.nested_copy_symbol_names()))
             .cloned();
         let delta_safe =
             symbol_names.is_none() && entities.iter().all(|entity| self.delta_add_safe(i, entity));
@@ -104,7 +128,7 @@ impl OpenCADStudio {
         if let Some(names) = symbol_names {
             let retained = self.tabs[i]
                 .scene
-                .document
+                .session.document
                 .localize_nested_copy_symbols(&mut entities, &names);
             if retained > 0 {
                 self.command_line.push_info(&format!("{} copied object(s) retain imported style references whose dependencies cannot be localized.", retained));
@@ -113,13 +137,8 @@ impl OpenCADStudio {
         }
         let mut committed = Vec::new();
         for entity in entities {
-            let handle = if preserve_commit_style {
-                self.commit_entity_handle_preserve_style(entity)
-            } else if preserve_commit_layer {
-                self.commit_entity_handle_preserve_layer(entity)
-            } else {
-                self.commit_entity_handle(entity)
-            };
+            let handle =
+                self.commit_entity_for_command(i, entity, preserve_commit_style, preserve_commit_layer);
             committed.extend(handle);
         }
         self.apply_continuous_constraints(i, &committed);
@@ -139,23 +158,16 @@ impl OpenCADStudio {
     /// Hand the stored copies of freshly committed entities to the command
     /// that is still running.
     fn notify_entities_committed(&mut self, i: usize, handles: &[document::Handle]) {
+        if self.tabs[i].active_cmd.is_none() {
+            return;
+        }
         let entities: Vec<document::EntityType> = handles
             .iter()
-            .filter_map(|handle| self.tabs[i].scene.document.get_entity(*handle).cloned())
+            .filter_map(|handle| self.tabs[i].scene.session.document.get_entity(*handle).cloned())
             .collect();
-        let mut active_cmd = self.tabs[i].active_cmd.take();
-        if let Some(command) = active_cmd.as_mut() {
-            command.on_entities_committed_in_scene(&mut self.tabs[i].scene, handles);
-            command.on_entities_committed(&entities);
-            for msg in crate::modules::aec::engine::display_apply::take_pending_override_warnings() {
-                self.command_line.push_info(&msg);
-            }
+        if let Some(command) = self.tabs[i].active_cmd.as_mut() {
+            if let Some(c) = command.document_feedback_mut() { c.on_entities_committed(&entities) }
         }
-        self.tabs[i].active_cmd = active_cmd;
-        for &handle in handles {
-            self.remember_last_wall_defaults(i, handle);
-        }
-        self.reapply_active_display_config_to_wall_packages(i, handles);
     }
 
     pub(super) fn handle_commit_entities_and_exit(
@@ -169,7 +181,7 @@ impl OpenCADStudio {
         let symbol_names = self.tabs[i]
             .active_cmd
             .as_ref()
-            .and_then(|command| command.nested_copy_symbol_names())
+            .and_then(|command| command.nested_copy().and_then(|c| c.nested_copy_symbol_names()))
             .cloned();
         let delta_safe =
             symbol_names.is_none() && entities.iter().all(|entity| self.delta_add_safe(i, entity));
@@ -177,7 +189,7 @@ impl OpenCADStudio {
         if let Some(names) = symbol_names {
             let retained = self.tabs[i]
                 .scene
-                .document
+                .session.document
                 .localize_nested_copy_symbols(&mut entities, &names);
             if retained > 0 {
                 self.command_line.push_info(&format!("{} copied object(s) retain imported style references whose dependencies cannot be localized.", retained));
@@ -186,13 +198,8 @@ impl OpenCADStudio {
         }
         let mut committed = Vec::new();
         for entity in entities {
-            let handle = if preserve_commit_style {
-                self.commit_entity_handle_preserve_style(entity)
-            } else if preserve_commit_layer {
-                self.commit_entity_handle_preserve_layer(entity)
-            } else {
-                self.commit_entity_handle(entity)
-            };
+            let handle =
+                self.commit_entity_for_command(i, entity, preserve_commit_style, preserve_commit_layer);
             committed.extend(handle);
         }
         self.apply_continuous_constraints(i, &committed);
@@ -218,7 +225,7 @@ impl OpenCADStudio {
             .active_cmd
             .as_ref()
             .filter(|cmd| cmd.name() == "XATTACH")
-            .and_then(|cmd| cmd.xattach_request());
+            .and_then(|cmd| cmd.xref_attach().and_then(|c| c.xattach_request()));
         if let Some(request) = xattach_request {
             return Some(self.commit_xref_attach(i, request, entity));
         }
@@ -236,7 +243,7 @@ impl OpenCADStudio {
                 .as_ref()
                 .is_some_and(|cmd| cmd.name().ends_with("ATTDEF"))
             {
-                self.tabs[i].scene.document.header.text_height = attribute.height;
+                self.tabs[i].scene.session.document.header.text_height = attribute.height;
             }
         }
         // A field the committed text shows (FIELD, an ATTDEF Default from the
@@ -245,14 +252,14 @@ impl OpenCADStudio {
         let text_field = self.tabs[i]
             .active_cmd
             .as_ref()
-            .and_then(|cmd| cmd.text_field());
+            .and_then(|cmd| cmd.text_editing().and_then(|c| c.text_field()));
         let label = self.history_label_from_active_cmd(i, "ENTITY");
         // A block reference whose attribute definitions carry fields gets
         // them copied onto its attributes (field objects: snapshot step).
         let attribute_fields = match &entity {
             document::EntityType::Insert(insert) if !insert.attributes.is_empty() => {
                 crate::entities::field::block_has_attribute_fields(
-                    &self.tabs[i].scene.document,
+                    &self.tabs[i].scene.session.document,
                     &insert.block_name,
                 )
             }
@@ -273,12 +280,8 @@ impl OpenCADStudio {
                     | document::entities::Dimension::Aligned(_)
             )
         );
-        let association_enabled = self.tabs[i].scene.document.header.dimension_associativity == 2;
-        let committed = if preserve_commit_layer {
-            self.commit_entity_handle_preserve_layer(entity)
-        } else {
-            self.commit_entity_handle(entity)
-        };
+        let association_enabled = self.tabs[i].scene.session.document.header.dimension_associativity == 2;
+        let committed = self.commit_entity_for_command(i, entity, false, preserve_commit_layer);
         if is_associative_dimension && association_enabled {
             if let Some(handle) = committed {
                 let sources = self.infer_dimension_sources_guarded(i, handle);
@@ -289,7 +292,7 @@ impl OpenCADStudio {
         }
         if let (Some(handle), Some(field)) = (committed, text_field) {
             crate::entities::field::set_text_field(
-                &mut self.tabs[i].scene.document,
+                &mut self.tabs[i].scene.session.document,
                 handle,
                 Some(field),
                 &field_value,
@@ -297,7 +300,7 @@ impl OpenCADStudio {
         }
         if let (Some(handle), true) = (committed, attribute_fields) {
             crate::entities::field::attach_attribute_fields(
-                &mut self.tabs[i].scene.document,
+                &mut self.tabs[i].scene.session.document,
                 handle,
             );
             self.tabs[i]
@@ -324,17 +327,17 @@ impl OpenCADStudio {
 
     pub(super) fn handle_commit_dimension(&mut self, result: CmdResult) -> Option<Task<Message>> {
         let i = self.active_tab;
-        let CmdResult::CommitDimension {
+        let CmdResult::Edit(DocumentEdit::CommitDimension {
             mut entity,
             association,
             preserve_base_style,
             continue_command,
-        } = result
+        }) = result
         else {
             unreachable!("router only routes the matching variant");
         };
         let label = self.history_label_from_active_cmd(i, "DIMENSION");
-        let association_mode = self.tabs[i].scene.document.header.dimension_associativity;
+        let association_mode = self.tabs[i].scene.session.document.header.dimension_associativity;
         let single_source_dimension = matches!(
             crate::entities::dimension::as_dimension(&entity),
             Some(document::entities::Dimension::Ordinate(_))
@@ -344,7 +347,7 @@ impl OpenCADStudio {
         // DIMLFAC override.
         if !preserve_base_style {
             crate::scene::creation_style::apply_current_creation_styles(
-                &self.tabs[i].scene.document,
+                &self.tabs[i].scene.session.document,
                 &mut entity,
             );
         }
@@ -394,14 +397,14 @@ impl OpenCADStudio {
                 );
                 let celtscale = self.tabs[i]
                     .scene
-                    .document
+                    .session.document
                     .header
                     .current_entity_linetype_scale;
                 if (celtscale - 1.0).abs() > 1e-9 && celtscale.abs() > 1e-9 {
                     entity.common_mut().linetype_scale = celtscale;
                 }
                 crate::scene::creation_style::apply_current_creation_styles(
-                    &self.tabs[i].scene.document,
+                    &self.tabs[i].scene.session.document,
                     &mut entity,
                 );
                 if let (Some((layer, style_name)), document::EntityType::Dimension(dimension)) =
@@ -412,24 +415,22 @@ impl OpenCADStudio {
                 }
                 let pieces = crate::modules::draw::modify::explode::explode_entity(
                     &entity,
-                    &self.tabs[i].scene.document,
+                    &self.tabs[i].scene.session.document,
                 );
                 let delta_safe = pieces.iter().all(|piece| self.delta_add_safe(i, piece));
                 let pending = self.begin_undo(i, label, pieces.len(), delta_safe);
-                for piece in pieces {
-                    self.tabs[i].scene.add_entity(piece);
-                }
+                self.tabs[i].scene.add_entities(pieces);
                 pending
             } else {
                 let mut entity = entity;
                 if !preserve_base_style {
                     crate::scene::creation_style::apply_drawing_dimdli(
-                        &self.tabs[i].scene.document,
+                        &self.tabs[i].scene.session.document,
                         &mut entity,
                     );
                     crate::scene::creation_style::apply_dim_overrides(
-                        &self.tabs[i].scene.document,
-                        self.tabs[i].scene.dim_overrides.as_ref(),
+                        &self.tabs[i].scene.session.document,
+                        self.tabs[i].scene.annotation_edits.dim_overrides.as_ref(),
                         &mut entity,
                     );
                 }
@@ -502,7 +503,7 @@ impl OpenCADStudio {
                 let asked = self.tabs[i]
                     .active_cmd
                     .as_mut()
-                    .is_some_and(|command| command.ask_dim_overlap(handle, overlapped));
+                    .is_some_and(|command| command.dimension_input_mut().is_some_and(|c| c.ask_dim_overlap(handle, overlapped)));
                 if asked {
                     if let Some(command) = self.tabs[i].active_cmd.as_ref() {
                         let (prompt, options) = (command.prompt(), command.options());
@@ -532,7 +533,7 @@ impl OpenCADStudio {
         )>,
     ) {
         let i = self.active_tab;
-        let association_mode = self.tabs[i].scene.document.header.dimension_associativity;
+        let association_mode = self.tabs[i].scene.session.document.header.dimension_associativity;
         let mut made = 0;
         let pending = if association_mode == 0 {
             let mut pieces = Vec::new();
@@ -557,19 +558,19 @@ impl OpenCADStudio {
                 );
                 let celtscale = self.tabs[i]
                     .scene
-                    .document
+                    .session.document
                     .header
                     .current_entity_linetype_scale;
                 if (celtscale - 1.0).abs() > 1e-9 && celtscale.abs() > 1e-9 {
                     entity.common_mut().linetype_scale = celtscale;
                 }
                 crate::scene::creation_style::apply_current_creation_styles(
-                    &self.tabs[i].scene.document,
+                    &self.tabs[i].scene.session.document,
                     &mut entity,
                 );
                 let exploded = crate::modules::draw::modify::explode::explode_entity(
                     &entity,
-                    &self.tabs[i].scene.document,
+                    &self.tabs[i].scene.session.document,
                 );
                 if !exploded.is_empty() {
                     made += 1;
@@ -578,9 +579,7 @@ impl OpenCADStudio {
             }
             let delta_safe = pieces.iter().all(|piece| self.delta_add_safe(i, piece));
             let pending = self.begin_undo(i, "QDIM", pieces.len(), delta_safe);
-            for piece in pieces {
-                self.tabs[i].scene.add_entity(piece);
-            }
+            self.tabs[i].scene.add_entities(pieces);
             pending
         } else {
             let delta_safe = dimensions
@@ -645,18 +644,18 @@ impl OpenCADStudio {
 
     pub(super) fn handle_commit_solid(&mut self, result: CmdResult) {
         let i = self.active_tab;
-        let CmdResult::CommitSolid {
+        let CmdResult::Edit(DocumentEdit::CommitSolid {
             entity,
             solid,
             history,
             erase_source,
-        } = result
+        }) = result
         else {
             unreachable!("router only routes the matching variant");
         };
         let label = self.history_label_from_active_cmd(i, "SOLID");
         let erase_source = erase_source.filter(|handle| {
-            self.delete_objects != 0 && !self.tabs[i].scene.is_layer_locked(*handle)
+            self.prefs.delete_objects != 0 && !self.tabs[i].scene.is_layer_locked(*handle)
         });
         let pending = self.begin_undo(i, label, 1 + usize::from(erase_source.is_some()), true);
         let handle = self.add_solid_model(entity, *solid, history);
@@ -693,7 +692,7 @@ impl OpenCADStudio {
             let scale_handle = self.tabs[i].scene.creation_annotation_scale_handle();
             if let (Some(handle), Some(scale_handle)) = (handle, scale_handle) {
                 crate::scene::annotative::create_annotation_context(
-                    &mut self.tabs[i].scene.document,
+                    &mut self.tabs[i].scene.session.document,
                     handle,
                     scale_handle,
                 );
@@ -704,18 +703,33 @@ impl OpenCADStudio {
         }
 
         self.tabs[i].dirty = true;
+        // Commit while the command still runs, so the entity joins its run.
+        if let Some(pd) = pending {
+            self.commit_undo_delta(i, pd);
+        }
+        let run = self.tabs[i].history.command_run;
         self.tabs[i].scene.clear_preview_wire();
         self.tabs[i].active_cmd = None;
         self.tabs[i].snap_result = None;
         self.restore_pre_cmd_tangent();
         self.ribbon.deactivate_tool();
-        if let Some(pd) = pending {
-            self.commit_undo_delta(i, pd);
-        }
         if let Some(h) = handle {
-            return Some(self.begin_text_edit(h));
+            return Some(self.begin_text_edit_in_run(h, run));
         }
         None
+    }
+
+    /// [`Self::begin_text_edit`] for an entity that the command of `run`
+    /// made as it ended. The editor's text joins that run, so one UNDO takes
+    /// back the entity and its text together.
+    fn begin_text_edit_in_run(&mut self, handle: Handle, run: Option<u64>) -> Task<Message> {
+        let task = self.begin_text_edit(handle);
+        if let Some(editor) = self.mtext_editor.as_mut() {
+            if editor.editing == Some(handle) {
+                editor.joins_run = run;
+            }
+        }
+        task
     }
 
     pub(super) fn handle_commit_many_and_edit_text(
@@ -746,17 +760,19 @@ impl OpenCADStudio {
             self.tabs[i].scene.link_leader_annotation(lh, ah);
         }
         self.tabs[i].dirty = true;
+        // Commit while the command still runs, so the entities join its run.
+        if let Some(pd) = pending {
+            self.commit_undo_delta(i, pd);
+        }
+        let run = self.tabs[i].history.command_run;
         self.tabs[i].scene.clear_preview_wire();
         self.tabs[i].active_cmd = None;
         self.tabs[i].snap_result = None;
         self.restore_pre_cmd_tangent();
         self.ribbon.deactivate_tool();
-        if let Some(pd) = pending {
-            self.commit_undo_delta(i, pd);
-        }
         if open_editor {
             if let Some(h) = edit_handle {
-                return Some(self.begin_text_edit(h));
+                return Some(self.begin_text_edit_in_run(h, run));
             }
         }
         None
@@ -787,7 +803,7 @@ impl OpenCADStudio {
         ) {
             Ok(insert_handle) => {
                 self.tabs[i].dirty = true;
-                self.tabs[i].scene.deselect_all();
+                self.tabs[i].scene.session.deselect_all();
                 if !insert_handle.is_null() {
                     self.tabs[i].scene.select_entity(insert_handle, false);
                 }
@@ -831,7 +847,7 @@ impl OpenCADStudio {
         let redefined = options.redefine
             && self.tabs[i]
                 .scene
-                .document
+                .session.document
                 .block_records
                 .get(&name)
                 .is_some();
@@ -841,7 +857,7 @@ impl OpenCADStudio {
                 // Only this block's definition changed.
                 self.note_block_changes(fresh, [&name]);
                 self.tabs[i].dirty = true;
-                self.tabs[i].scene.deselect_all();
+                self.tabs[i].scene.session.deselect_all();
                 if !insert_handle.is_null() {
                     self.tabs[i].scene.select_entity(insert_handle, false);
                 }
@@ -858,7 +874,7 @@ impl OpenCADStudio {
                 self.refresh_block_palette();
                 // The Block Definition dialog asked to edit the new block.
                 if self
-                    .block_definition_open_editor
+                    .block_dialogs.block_definition_open_editor
                     .take()
                     .is_some_and(|wanted| wanted.eq_ignore_ascii_case(&name))
                 {
@@ -879,7 +895,7 @@ impl OpenCADStudio {
         self.tabs[i]
             .active_cmd
             .as_ref()
-            .and_then(|command| command.hatch_settings())
+            .and_then(|command| command.hatch_panel().and_then(|c| c.hatch_settings()))
             .is_none_or(|settings| settings.draw_order == 0)
     }
 
@@ -895,11 +911,11 @@ impl OpenCADStudio {
         let settings = self.tabs[i]
             .active_cmd
             .as_ref()
-            .and_then(|command| command.hatch_settings());
+            .and_then(|command| command.hatch_panel().and_then(|c| c.hatch_settings()));
         let layer = settings
             .as_ref()
             .and_then(|settings| settings.layer.clone())
-            .filter(|layer| self.tabs[i].scene.document.layers.get(layer).is_some())
+            .filter(|layer| self.tabs[i].scene.session.document.layers.get(layer).is_some())
             .unwrap_or_else(|| self.tabs[i].active_layer.clone());
         (layer, settings)
     }
@@ -919,7 +935,7 @@ impl OpenCADStudio {
             return;
         };
         let Some(document::EntityType::Hatch(mut hatch)) =
-            self.tabs[i].scene.document.get_entity(handle).cloned()
+            self.tabs[i].scene.session.document.get_entity(handle).cloned()
         else {
             return;
         };
@@ -935,13 +951,13 @@ impl OpenCADStudio {
         }
         if settings.annotative {
             crate::scene::annotative::set_entity_annotative(
-                &mut self.tabs[i].scene.document,
+                &mut self.tabs[i].scene.session.document,
                 handle,
                 true,
             );
             if let Some(scale) = self.tabs[i].scene.creation_annotation_scale_handle() {
                 crate::scene::annotative::create_annotation_context(
-                    &mut self.tabs[i].scene.document,
+                    &mut self.tabs[i].scene.session.document,
                     handle,
                     scale,
                 );
@@ -1204,9 +1220,9 @@ impl OpenCADStudio {
             .map(|record| record.application_name.clone())
             .collect();
         for app in &apps {
-            self.tabs[i].scene.ensure_app_id(app);
+            self.tabs[i].scene.session.ensure_app_id(app);
         }
-        if let Some(current) = self.tabs[i].scene.document.get_entity_mut(handle) {
+        if let Some(current) = self.tabs[i].scene.session.document.get_entity_mut(handle) {
             *current = entity;
             if is_dimension {
                 self.tabs[i].scene.invalidate_dim_block_recorded(handle);
@@ -1285,17 +1301,17 @@ impl OpenCADStudio {
         let i = self.active_tab;
         // When active space is a block editor session (BEDIT), refuse inserting
         // any block that would create a circular nesting dependency.
-        if let Some(edit_handle) = self.tabs[i].scene.block_edit_block {
+        if let Some(edit_handle) = self.tabs[i].scene.block_edit.block_edit_block {
             let container_name = self.tabs[i]
                 .scene
-                .document
+                .session.document
                 .block_records
                 .iter()
                 .find(|br| br.handle == edit_handle)
                 .map(|br| br.name.clone());
             if let Some(container) = container_name {
                 if crate::scene::block_service::would_create_cycle(
-                    &self.tabs[i].scene.document,
+                    &self.tabs[i].scene.session.document,
                     &container,
                     &block_name,
                 ) {
@@ -1315,13 +1331,13 @@ impl OpenCADStudio {
         {
             let tab = &mut self.tabs[i];
             if let Some(cmd) = tab.active_cmd.as_mut() {
-                cmd.attreq_set_document(&tab.scene.document);
+                if let Some(c) = cmd.attribute_request_mut() { c.attreq_set_document(&tab.scene.session.document) }
             }
         }
         // Collect the full AttributeDefinitions owned by this block
         // record so each created attribute keeps its geometry (#255).
         let mut attdefs: Vec<document::entities::AttributeDefinition> = {
-            let doc = &self.tabs[i].scene.document;
+            let doc = &self.tabs[i].scene.session.document;
             if let Some(br) = doc.block_records.get(&block_name) {
                 br.entity_handles
                     .iter()
@@ -1341,7 +1357,7 @@ impl OpenCADStudio {
         };
 
         // ATTREQ 0: attributes take their defaults without prompting.
-        if !self.tabs[i].scene.document.header.attribute_request {
+        if !self.tabs[i].scene.session.document.header.attribute_request {
             for attdef in &mut attdefs {
                 attdef.flags.preset = true;
             }
@@ -1351,13 +1367,13 @@ impl OpenCADStudio {
             let entity = self.tabs[i]
                 .active_cmd
                 .as_mut()
-                .and_then(|c| c.attreq_take_insert());
+                .and_then(|c| c.attribute_request_mut().and_then(|c| c.attreq_take_insert()));
             // A leader's block content ends its command like any other leader.
             if let Some(entity) = entity
                 .as_ref()
                 .filter(|entity| !matches!(entity, document::EntityType::Insert(_)))
             {
-                return Some(self.apply_cmd_result(CmdResult::CommitAndExit(entity.clone())));
+                return Some(self.apply_cmd_result(CmdResult::Edit(DocumentEdit::CommitAndExit(entity.clone()))));
             }
             if entity.is_none() {
                 // The command goes on (a leader's arrowhead is still to come).
@@ -1381,7 +1397,7 @@ impl OpenCADStudio {
                 let keep = self.tabs[i]
                     .active_cmd
                     .as_ref()
-                    .is_some_and(|c| c.attreq_continue());
+                    .is_some_and(|c| c.attribute_request().is_some_and(|c| c.attreq_continue()));
                 if keep {
                     let prompt = self.tabs[i].active_cmd.as_ref().map(|c| c.prompt());
                     if let Some(p) = prompt {
@@ -1403,15 +1419,15 @@ impl OpenCADStudio {
             // Attributes are placed through the same base-point convention as
             // the render path, so hand the command the definition's base point.
             let block_base = crate::scene::render_graph::block_base_point(
-                &self.tabs[i].scene.document,
+                &self.tabs[i].scene.session.document,
                 &block_name,
             );
             if let Some(cmd) = self.tabs[i].active_cmd.as_mut() {
-                cmd.attreq_set_block_base(block_base);
+                if let Some(c) = cmd.attribute_request_mut() { c.attreq_set_block_base(block_base) }
             }
             // A control client answers the attribute prompts itself; a form
             // would sit over the command it feeds.
-            let asks = self.tabs[i].scene.document.header.attribute_dialog
+            let asks = self.tabs[i].scene.session.document.header.attribute_dialog
                 && !self.control_owns_command(i)
                 && attdefs
                     .iter()
@@ -1428,7 +1444,7 @@ impl OpenCADStudio {
             let completed = self.tabs[i]
                 .active_cmd
                 .as_mut()
-                .and_then(|cmd| cmd.attreq_set_attdefs(attdefs));
+                .and_then(|cmd| cmd.attribute_request_mut().and_then(|c| c.attreq_set_attdefs(attdefs)));
             if let Some(entity) = completed {
                 if let document::EntityType::Insert(ins) = &entity {
                     let name = ins.block_name.clone();
@@ -1437,11 +1453,11 @@ impl OpenCADStudio {
                 let keep = self.tabs[i]
                     .active_cmd
                     .as_ref()
-                    .is_some_and(|c| c.attreq_continue());
+                    .is_some_and(|c| c.attribute_request().is_some_and(|c| c.attreq_continue()));
                 return Some(self.apply_cmd_result(if keep {
-                    CmdResult::CommitEntity(entity)
+                    CmdResult::Edit(DocumentEdit::CommitEntity(entity))
                 } else {
-                    CmdResult::CommitAndExit(entity)
+                    CmdResult::Edit(DocumentEdit::CommitAndExit(entity))
                 }));
             }
             if asks {
@@ -1480,7 +1496,7 @@ impl OpenCADStudio {
             // by UpdateLiveEntity when the command completes.
             self.defer_live_entity_history_after(i, h);
             if let Some(cmd) = self.tabs[i].active_cmd.as_mut() {
-                cmd.set_live_handle(h);
+                if let Some(c) = cmd.document_feedback_mut() { c.set_live_handle(h) }
             }
         }
         let prompt = self.tabs[i].active_cmd.as_ref().map(|c| c.prompt());
@@ -1489,7 +1505,7 @@ impl OpenCADStudio {
         }
     }
 
-    pub(super) fn handle_commit_live_entities(&mut self, entities: Vec<codec::EntityType>) {
+    pub(super) fn handle_commit_live_entities(&mut self, entities: Vec<document::EntityType>) {
         let i = self.active_tab;
         let label = self.history_label_from_active_cmd(i, "ENTITY");
         let mut handles = Vec::with_capacity(entities.len());
@@ -1524,7 +1540,7 @@ impl OpenCADStudio {
 
     pub(super) fn handle_update_live_entities(
         &mut self,
-        updates: Vec<(codec::Handle, codec::EntityType)>,
+        updates: Vec<(Handle, document::EntityType)>,
         finish: bool,
     ) {
         let i = self.active_tab;
@@ -1537,14 +1553,14 @@ impl OpenCADStudio {
             }
             let tracks_draw_anchor = matches!(
                 &entity,
-                codec::EntityType::Line(_)
-                    | codec::EntityType::Arc(_)
-                    | codec::EntityType::LwPolyline(_)
-                    | codec::EntityType::Polyline(_)
-                    | codec::EntityType::Polyline2D(_)
-                    | codec::EntityType::Polyline3D(_)
+                document::EntityType::Line(_)
+                    | document::EntityType::Arc(_)
+                    | document::EntityType::LwPolyline(_)
+                    | document::EntityType::Polyline(_)
+                    | document::EntityType::Polyline2D(_)
+                    | document::EntityType::Polyline3D(_)
             );
-            if let Some(old) = self.tabs[i].scene.document.get_entity_mut(handle) {
+            if let Some(old) = self.tabs[i].scene.session.document.get_entity_mut(handle) {
                 let common = old.common().clone();
                 let mut new = entity;
                 *new.common_mut() = common;
@@ -1602,7 +1618,7 @@ impl OpenCADStudio {
         // map key and drop it from rendering / hit-test). No undo
         // snapshot — the create already pushed one, so the whole object
         // reverts as a unit.
-        if let Some(old) = self.tabs[i].scene.document.get_entity_mut(handle) {
+        if let Some(old) = self.tabs[i].scene.session.document.get_entity_mut(handle) {
             // The initial live commit assigns the handle, owning block,
             // current layer and common display properties.  Geometry
             // refreshes must retain all of that identity; replacing only
@@ -1699,9 +1715,9 @@ mod hatch_transparency_tests {
 
         let _ = app.dispatch_command("HATCH");
         let command = app.tabs[i].active_cmd.as_mut().expect("HATCH runs");
-        let mut settings = command.hatch_settings().expect("HATCH has panel settings");
+        let mut settings = command.hatch_panel().and_then(|c| c.hatch_settings()).expect("HATCH has panel settings");
         settings.transparency = Some(50);
-        command.set_hatch_settings(settings);
+        command.hatch_panel_mut().map(|c| c.set_hatch_settings(settings));
         let _ = app.feed_command(StepInput::Point(DVec3::new(5.0, 5.0, 0.0)));
         if app.tabs[i].active_cmd.is_some() {
             let _ = app.feed_command(StepInput::Enter);
@@ -1709,7 +1725,7 @@ mod hatch_transparency_tests {
 
         let hatch = app.tabs[i]
             .scene
-            .document
+            .session.document
             .entities()
             .find_map(|entity| match entity {
                 document::EntityType::Hatch(hatch) => Some(hatch.clone()),

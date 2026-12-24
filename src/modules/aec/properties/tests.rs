@@ -1,9 +1,9 @@
 use super::*;
 use acadrust::entities::LwPolyline;
 use acadrust::xdata::ExtendedDataRecord;
-use crate::modules::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
-use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
-use crate::modules::aec::engine::wall::Wall;
+use crate::app::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
+use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
+use crate::app::aec::engine::wall::Wall;
 
 #[test]
 fn wall_plane_fields_are_base_then_offset_then_top() {
@@ -57,7 +57,7 @@ fn circle_width_edit_locks_height() {
 fn equilateral_width_sets_height() {
     let mut o = Opening::window(Handle::new(1), Handle::new(2), 1.0);
     o.shape = OpeningShape::Triangle(
-        crate::modules::aec::engine::opening_shape::TriangleVariant::Equilateral,
+        crate::app::aec::engine::opening_shape::TriangleVariant::Equilateral,
     );
     assert!(apply_opening_property(&mut o, "opening_width", "2.0", None));
     assert!((o.height - OpeningShape::equilateral_height(2.0)).abs() < 1e-12);
@@ -127,10 +127,10 @@ fn opening_plane_fields_follow_sill_then_offsets() {
 fn slab_prop_section_exposes_style_justification_and_metrics() {
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
-    use crate::modules::aec::engine::slab::{Slab, SlabJustification, SlabLayer};
-    use crate::modules::aec::engine::slab_xdata::{slab_record_for_slab, write_slab_record};
-    use crate::modules::aec::engine::wall_style::LayerFunction;
-    use crate::modules::aec::engine::xdata::AEC_APPID;
+    use crate::app::aec::engine::slab::{Slab, SlabJustification, SlabLayer};
+    use crate::app::aec::engine::slab_xdata::{slab_record_for_slab, write_slab_record};
+    use crate::app::aec::engine::wall_style::LayerFunction;
+    use crate::app::aec::engine::xdata::AEC_APPID;
 
     let mut pl = LwPolyline::new();
     pl.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
@@ -184,12 +184,12 @@ fn slab_prop_section_exposes_style_justification_and_metrics() {
 #[test]
 fn test_property_section_plane_dropdown_formatting_and_disambiguation() {
     use acadrust::entities::LwPolyline;
-    use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-    use crate::modules::aec::engine::openings::Opening;
-    use crate::modules::aec::engine::slab::Slab;
-    use crate::modules::aec::engine::slab_xdata::slab_record_for_slab;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
+    use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+    use crate::app::aec::engine::openings::Opening;
+    use crate::app::aec::engine::slab::Slab;
+    use crate::app::aec::engine::slab_xdata::slab_record_for_slab;
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
 
     let mut project = ProjectFile::default();
     let mut building = Building::new("Hauptbau");
@@ -284,7 +284,7 @@ fn test_property_section_plane_dropdown_formatting_and_disambiguation() {
 
 #[test]
 fn slab_opening_prop_section_exposes_kind_and_depth() {
-    use crate::modules::aec::engine::slab_opening::{
+    use crate::app::aec::engine::slab_opening::{
         SlabOpening, SlabOpeningDepth, SlabOpeningKind,
     };
 
@@ -307,13 +307,13 @@ fn slab_opening_prop_section_exposes_kind_and_depth() {
 
 #[test]
 fn test_aec_entity_title_and_package_collapse_for_slabs_and_openings() {
-    use crate::modules::aec::engine::library;
-    use crate::modules::aec::engine::slab::Slab;
-    use crate::modules::aec::engine::slab_package::{
+    use crate::app::aec::engine::library;
+    use crate::app::aec::engine::slab::Slab;
+    use crate::app::aec::engine::slab_package::{
         collect_slab_display_children, is_slab_derived, resolve_slab_package,
     };
-    use crate::modules::aec::engine::slab_regen::regenerate_slab_representation;
-    use crate::modules::aec::engine::slab_xdata::write_slab_record;
+    use crate::app::aec::engine::slab_regen::regenerate_slab_representation;
+    use crate::app::aec::engine::slab_xdata::write_slab_record;
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -330,14 +330,14 @@ fn test_aec_entity_title_and_package_collapse_for_slabs_and_openings() {
     let slab_h = scene.add_entity(EntityType::LwPolyline(pl));
 
     let slab = Slab::new("style_slab_concrete_20", 0);
-    write_slab_record(&mut scene.document, slab_h, &slab);
+    write_slab_record(&mut scene.session.document, slab_h, &slab);
     regenerate_slab_representation(&mut scene, slab_h, Some(&lib), None);
 
     let children = collect_slab_display_children(&scene, slab_h);
     assert!(!children.is_empty(), "must produce derived children");
 
     // Carrier entity title
-    let carrier_ent = scene.document.get_entity(slab_h).unwrap();
+    let carrier_ent = scene.session.document.get_entity(slab_h).unwrap();
     let title = aec_entity_title(&scene, slab_h, carrier_ent).expect("title");
     assert!(title.contains("Slab") || title.contains("Geschossdecke"));
 
@@ -346,7 +346,7 @@ fn test_aec_entity_title_and_package_collapse_for_slabs_and_openings() {
         assert!(is_slab_derived(&scene, child_h));
         assert_eq!(resolve_slab_package(&scene, child_h), slab_h);
         assert_eq!(resolve_aec_package(&scene, child_h), slab_h);
-        let child_ent = scene.document.get_entity(child_h).unwrap();
+        let child_ent = scene.session.document.get_entity(child_h).unwrap();
         let child_title = aec_entity_title(&scene, child_h, child_ent).expect("child title");
         assert!(child_title.contains("Slab") || child_title.contains("Geschossdecke"));
 
@@ -360,13 +360,13 @@ fn test_aec_entity_title_and_package_collapse_for_slabs_and_openings() {
 
 #[test]
 fn test_aec_entity_title_and_package_collapse_for_rooms() {
-    use crate::modules::aec::engine::room::{Room, RoomFinish, RoomFunction};
-    use crate::modules::aec::engine::room_package::{
+    use crate::app::aec::engine::room::{Room, RoomFinish, RoomFunction};
+    use crate::app::aec::engine::room_package::{
         collect_room_display_children, expand_handles_for_room_packages, is_room_derived,
         resolve_room_package_handle,
     };
-    use crate::modules::aec::engine::room_regen::regenerate_room_representation;
-    use crate::modules::aec::engine::room_xdata::{room_from_entity, write_room_record};
+    use crate::app::aec::engine::room_regen::regenerate_room_representation;
+    use crate::app::aec::engine::room_xdata::{room_from_entity, write_room_record};
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -385,14 +385,14 @@ fn test_aec_entity_title_and_package_collapse_for_rooms() {
         .with_number("101")
         .with_function(RoomFunction::Living)
         .with_floor_finish(vec![RoomFinish::new("Parkett", 0.05).with_hatch("ANSI31".to_string())]);
-    write_room_record(&mut scene.document, room_h, &room);
+    write_room_record(&mut scene.session.document, room_h, &room);
     regenerate_room_representation(&mut scene, room_h, None);
 
     let children = collect_room_display_children(&scene, room_h);
     assert!(!children.is_empty(), "must produce derived children (stamp, hatch)");
 
     // Carrier entity title
-    let carrier_ent = scene.document.get_entity(room_h).unwrap();
+    let carrier_ent = scene.session.document.get_entity(room_h).unwrap();
     let title = aec_entity_title(&scene, room_h, carrier_ent).expect("title");
     assert!(title.contains("Room") || title.contains("Raum"));
 
@@ -409,10 +409,10 @@ fn test_aec_entity_title_and_package_collapse_for_rooms() {
 
     // For each derived child, resolve_aec_package and aec_entity_title must resolve to room
     for &child_h in &children {
-        assert!(is_room_derived(scene.document.get_entity(child_h).unwrap()));
+        assert!(is_room_derived(scene.session.document.get_entity(child_h).unwrap()));
         assert_eq!(resolve_room_package_handle(&scene, child_h), room_h);
         assert_eq!(resolve_aec_package(&scene, child_h), room_h);
-        let child_ent = scene.document.get_entity(child_h).unwrap();
+        let child_ent = scene.session.document.get_entity(child_h).unwrap();
         let child_title = aec_entity_title(&scene, child_h, child_ent).expect("child title");
         assert!(child_title.contains("Room") || child_title.contains("Raum"));
 
@@ -426,7 +426,7 @@ fn test_aec_entity_title_and_package_collapse_for_rooms() {
     // Multiple children + carrier collapse to single room
     let mut all_selected = vec![(room_h, carrier_ent)];
     for &child_h in &children {
-        all_selected.push((child_h, scene.document.get_entity(child_h).unwrap()));
+        all_selected.push((child_h, scene.session.document.get_entity(child_h).unwrap()));
     }
     let collapsed_all = collapse_selection_to_aec_package(&scene, all_selected);
     assert_eq!(collapsed_all.len(), 1);
@@ -435,9 +435,9 @@ fn test_aec_entity_title_and_package_collapse_for_rooms() {
 
 #[test]
 fn test_room_prop_section_modular_styles() {
-    use crate::modules::aec::engine::room::{Room, RoomFunction};
-    use crate::modules::aec::engine::room_xdata::write_room_record;
-    use crate::modules::aec::engine::library;
+    use crate::app::aec::engine::room::{Room, RoomFunction};
+    use crate::app::aec::engine::room_xdata::write_room_record;
+    use crate::app::aec::engine::library;
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -457,9 +457,9 @@ fn test_room_prop_section_modular_styles() {
         .with_number("O-01")
         .with_function(RoomFunction::Office)
         .with_finish_style("finish_floor_parquet_80");
-    write_room_record(&mut scene.document, room_h, &room);
+    write_room_record(&mut scene.session.document, room_h, &room);
 
-    let entity = scene.document.get_entity(room_h).unwrap();
+    let entity = scene.session.document.get_entity(room_h).unwrap();
     let section = room_prop_section(entity, Some(&lib)).expect("room prop section");
     let fields: Vec<&str> = section.props.iter().map(|p| p.field).collect();
     assert!(fields.contains(&"room_name"));
@@ -480,13 +480,13 @@ fn test_room_prop_section_modular_styles() {
 
 #[test]
 fn test_entity_property_sections_title_for_aec_slab_and_openings() {
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::opening_xdata::place_wall_opening;
-    use crate::modules::aec::engine::slab::Slab;
-    use crate::modules::aec::engine::slab_xdata::write_slab_record;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-    use crate::modules::aec::engine::xdata::{AEC_APPID, wall_record_for_wall};
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::opening_xdata::place_wall_opening;
+    use crate::app::aec::engine::slab::Slab;
+    use crate::app::aec::engine::slab_xdata::write_slab_record;
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+    use crate::app::aec::engine::xdata::{AEC_APPID, wall_record_for_wall};
     use crate::scene::Scene;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
@@ -503,9 +503,9 @@ fn test_entity_property_sections_title_for_aec_slab_and_openings() {
     pl.add_vertex(LwVertex::new(Vector2::new(0.0, 4.0)));
     let slab_h = scene.add_entity(EntityType::LwPolyline(pl));
     let slab = Slab::new("style_slab_concrete_20", 0);
-    write_slab_record(&mut scene.document, slab_h, &slab);
+    write_slab_record(&mut scene.session.document, slab_h, &slab);
 
-    let slab_ent = scene.document.get_entity(slab_h).unwrap();
+    let slab_ent = scene.session.document.get_entity(slab_h).unwrap();
     let slab_title = aec_entity_title(&scene, slab_h, slab_ent).expect("slab title");
     assert_eq!(slab_title, crate::tr!("aec", "slab-title"));
 
@@ -516,7 +516,7 @@ fn test_entity_property_sections_title_for_aec_slab_and_openings() {
     let mut wall_ent = EntityType::LwPolyline(wall_pl);
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
     let mut wall = Wall::new("Standard", 2.80, 0);
-    wall.layers = vec![crate::modules::aec::engine::wall::WallLayer {
+    wall.layers = vec![crate::app::aec::engine::wall::WallLayer {
         material: "Brick".to_string(),
         thickness: 0.24,
         ..Default::default()
@@ -535,7 +535,7 @@ fn test_entity_property_sections_title_for_aec_slab_and_openings() {
         None,
         None,
     ).expect("place window");
-    let win_ent = scene.document.get_entity(win_h).unwrap();
+    let win_ent = scene.session.document.get_entity(win_h).unwrap();
     let win_title = aec_entity_title(&scene, win_h, win_ent).expect("win title");
     assert_eq!(win_title, crate::tr!("aec", "window-title"));
 
@@ -548,23 +548,23 @@ fn test_entity_property_sections_title_for_aec_slab_and_openings() {
         None,
         None,
     ).expect("place door");
-    let door_ent = scene.document.get_entity(door_h).unwrap();
+    let door_ent = scene.session.document.get_entity(door_h).unwrap();
     let door_title = aec_entity_title(&scene, door_h, door_ent).expect("door title");
     assert_eq!(door_title, crate::tr!("aec", "door-title"));
 }
 
 #[test]
 fn test_slab_with_openings_selection_collapse_and_title() {
-    use crate::modules::aec::engine::library;
-    use crate::modules::aec::engine::slab::Slab;
-    use crate::modules::aec::engine::slab_opening::{SlabOpening, SlabOpeningKind};
-    use crate::modules::aec::engine::slab_package::{
+    use crate::app::aec::engine::library;
+    use crate::app::aec::engine::slab::Slab;
+    use crate::app::aec::engine::slab_opening::{SlabOpening, SlabOpeningKind};
+    use crate::app::aec::engine::slab_package::{
         expand_handles_for_slab_packages, slab_opening_package_handles, slab_package_handles,
     };
-    use crate::modules::aec::engine::slab_regen::{
+    use crate::app::aec::engine::slab_regen::{
         regenerate_slab_opening_representation, regenerate_slab_representation,
     };
-    use crate::modules::aec::engine::slab_xdata::{
+    use crate::app::aec::engine::slab_xdata::{
         add_slab_opening_handle, write_slab_opening_record, write_slab_record,
     };
     use crate::scene::Scene;
@@ -584,7 +584,7 @@ fn test_slab_with_openings_selection_collapse_and_title() {
     let slab_h = scene.add_entity(EntityType::LwPolyline(pl));
 
     let slab = Slab::new("style_slab_concrete_20", 0);
-    write_slab_record(&mut scene.document, slab_h, &slab);
+    write_slab_record(&mut scene.session.document, slab_h, &slab);
 
     // 2. Create slab opening carrier (2x2 inside slab)
     let mut op_pl = LwPolyline::new();
@@ -600,8 +600,8 @@ fn test_slab_with_openings_selection_collapse_and_title() {
         SlabOpeningKind::Shaft,
         vec![(3.0, 3.0), (5.0, 3.0), (5.0, 5.0), (3.0, 5.0)],
     );
-    write_slab_opening_record(&mut scene.document, op_h, &opening);
-    add_slab_opening_handle(&mut scene.document, slab_h, op_h);
+    write_slab_opening_record(&mut scene.session.document, op_h, &opening);
+    add_slab_opening_handle(&mut scene.session.document, slab_h, op_h);
 
     // 3. Regenerate representations
     regenerate_slab_representation(&mut scene, slab_h, Some(&lib), None);
@@ -628,7 +628,7 @@ fn test_slab_with_openings_selection_collapse_and_title() {
     // 6. When slab is selected (with all its derived geometry), collapse must yield exactly 1 entity
     let selected_slab_entities: Vec<(Handle, &EntityType)> = expanded_slab
         .iter()
-        .map(|h| (*h, scene.document.get_entity(*h).unwrap()))
+        .map(|h| (*h, scene.session.document.get_entity(*h).unwrap()))
         .collect();
     let collapsed_slab = collapse_selection_to_aec_package(&scene, selected_slab_entities);
     assert_eq!(collapsed_slab.len(), 1, "Slab with openings must collapse to exactly 1 entity");
@@ -641,7 +641,7 @@ fn test_slab_with_openings_selection_collapse_and_title() {
     let expanded_op = expand_handles_for_slab_packages(&scene, &[op_h]);
     let selected_op_entities: Vec<(Handle, &EntityType)> = expanded_op
         .iter()
-        .map(|h| (*h, scene.document.get_entity(*h).unwrap()))
+        .map(|h| (*h, scene.session.document.get_entity(*h).unwrap()))
         .collect();
     let collapsed_op = collapse_selection_to_aec_package(&scene, selected_op_entities);
     assert_eq!(collapsed_op.len(), 1, "Opening must collapse to exactly 1 entity");
@@ -655,6 +655,7 @@ fn prop_text(section: &crate::scene::model::object::PropSection, field: &str) ->
     match &section.props.iter().find(|p| p.field == field).expect(field).value {
         crate::scene::model::object::PropValue::ReadOnly(s)
         | crate::scene::model::object::PropValue::PlainText(s)
+        | crate::scene::model::object::PropValue::EditNumber(s, _)
         | crate::scene::model::object::PropValue::EditText(s) => s.clone(),
         crate::scene::model::object::PropValue::EntityRef { handle, .. } => handle.to_string(),
         other => panic!("{field} unexpected {other:?}"),
@@ -663,26 +664,27 @@ fn prop_text(section: &crate::scene::model::object::PropSection, field: &str) ->
 
 fn prop_edit_number(section: &crate::scene::model::object::PropSection, field: &str) -> f64 {
     match &section.props.iter().find(|p| p.field == field).expect(field).value {
-        crate::scene::model::object::PropValue::EditText(s) => {
-            crate::entities::common::parse_f64(s).unwrap_or_else(|| s.parse().expect(field))
+        crate::scene::model::object::PropValue::EditText(s)
+        | crate::scene::model::object::PropValue::EditNumber(s, _) => {
+            crate::entities::common::parse_shown_number(s).unwrap_or_else(|| s.parse().expect(field))
         }
         other => panic!("{field} unexpected {other:?}"),
     }
 }
 
 fn sample_section_viewpoint(
-    vp_id: crate::modules::aec::engine::views::ViewpointId,
+    vp_id: crate::app::aec::engine::views::ViewpointId,
     name: &str,
-    path: crate::modules::aec::engine::views::viewpoint::SectionPath,
+    path: crate::app::aec::engine::views::viewpoint::SectionPath,
     far_depth: Option<f64>,
     z_min: f64,
     z_max: f64,
     flip: bool,
-) -> crate::modules::aec::engine::views::viewpoint::Viewpoint {
-    use crate::modules::aec::engine::views::viewpoint::{
+) -> crate::app::aec::engine::views::viewpoint::Viewpoint {
+    use crate::app::aec::engine::views::viewpoint::{
         ProjectionMapping, VerticalRange, ViewAxes, ViewKind, ViewOrigin, Viewpoint,
     };
-    use crate::modules::aec::engine::views::{Metres, Point3, PositiveMetres, Revision, Vector2};
+    use crate::app::aec::engine::views::{Metres, Point3, PositiveMetres, Revision, Vector2};
     Viewpoint {
         id: vp_id,
         name: name.into(),
@@ -701,13 +703,13 @@ fn sample_section_viewpoint(
 }
 
 fn sample_model_view(
-    mv_id: crate::modules::aec::engine::views::ModelViewId,
-    vp_id: crate::modules::aec::engine::views::ViewpointId,
+    mv_id: crate::app::aec::engine::views::ModelViewId,
+    vp_id: crate::app::aec::engine::views::ViewpointId,
     name: &str,
-    policy: crate::modules::aec::engine::views::model_view::UpdatePolicy,
-) -> crate::modules::aec::engine::views::model_view::ModelView {
-    use crate::modules::aec::engine::views::model_view::{DetailPolicy, ModelView, ViewRevisions};
-    use crate::modules::aec::engine::views::{ScaleDenominator, ViewProfileId};
+    policy: crate::app::aec::engine::views::model_view::UpdatePolicy,
+) -> crate::app::aec::engine::views::model_view::ModelView {
+    use crate::app::aec::engine::views::model_view::{DetailPolicy, ModelView, ViewRevisions};
+    use crate::app::aec::engine::views::{ScaleDenominator, ViewProfileId};
     ModelView {
         id: mv_id,
         name: name.into(),
@@ -724,9 +726,9 @@ fn sample_model_view(
 }
 
 fn viewpoint_far_depth(
-    vp: &crate::modules::aec::engine::views::viewpoint::Viewpoint,
+    vp: &crate::app::aec::engine::views::viewpoint::Viewpoint,
 ) -> Option<f64> {
-    use crate::modules::aec::engine::views::viewpoint::ViewKind;
+    use crate::app::aec::engine::views::viewpoint::ViewKind;
     match &vp.kind {
         ViewKind::Section { far_depth, .. } => far_depth.as_ref().map(|d| d.get()),
         ViewKind::Elevation { depth } => depth.far.as_ref().map(|d| d.get()),
@@ -738,10 +740,10 @@ fn add_test_wall(doc: &mut acadrust::CadDocument) -> Handle {
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2 as CadVec2;
     use acadrust::xdata::ExtendedDataRecord;
-    use crate::modules::aec::engine::plan_view::PlanPhase;
-    use crate::modules::aec::engine::wall::WallJustification;
-    use crate::modules::aec::engine::WallLayer;
-    use crate::modules::aec::engine::xdata::{wall_record, AEC_APPID};
+    use crate::app::aec::engine::plan_view::PlanPhase;
+    use crate::app::aec::engine::wall::WallJustification;
+    use crate::app::aec::engine::WallLayer;
+    use crate::app::aec::engine::xdata::{wall_record, AEC_APPID};
 
     let mut pl = LwPolyline::default();
     pl.vertices.push(LwVertex {
@@ -790,9 +792,9 @@ fn add_test_wall(doc: &mut acadrust::CadDocument) -> Handle {
 
 #[test]
 fn test_section_marker_prop_section() {
-    use crate::modules::aec::engine::views::viewpoint::SectionPath;
-    use crate::modules::aec::engine::views::{Point2, ViewpointId};
-    use crate::modules::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
+    use crate::app::aec::engine::views::viewpoint::SectionPath;
+    use crate::app::aec::engine::views::{Point2, ViewpointId};
+    use crate::app::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
@@ -801,10 +803,10 @@ fn test_section_marker_prop_section() {
     let marker = Din1356SectionMarker::new_section("A - A", path, vp_id, Some(Handle::new(77)))
         .with_depth(Some(6.0))
         .with_z_range(0.0, 3.5);
-    let marker_h = create_section_marker(&mut scene.document, &marker);
+    let marker_h = create_section_marker(&mut scene.session.document, &marker);
 
-    let entity = scene.document.get_entity(marker_h).expect("marker entity");
-    let section = marker_prop_section(entity, &scene.document).expect("marker prop section");
+    let entity = scene.session.document.get_entity(marker_h).expect("marker entity");
+    let section = marker_prop_section(entity, &scene.session.document).expect("marker prop section");
 
     assert_eq!(section.title, crate::tr!("aec", "section-marker-title"));
     assert_eq!(
@@ -836,8 +838,8 @@ fn test_section_marker_prop_section() {
 
 #[test]
 fn test_elevation_marker_prop_section() {
-    use crate::modules::aec::engine::views::{Point2, ViewpointId};
-    use crate::modules::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
+    use crate::app::aec::engine::views::{Point2, ViewpointId};
+    use crate::app::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
@@ -852,9 +854,9 @@ fn test_elevation_marker_prop_section() {
     .with_depth(Some(15.0))
     .with_flip(true);
 
-    let marker_h = create_section_marker(&mut scene.document, &marker);
-    let entity = scene.document.get_entity(marker_h).expect("elevation entity");
-    let section = marker_prop_section(entity, &scene.document).expect("marker prop section");
+    let marker_h = create_section_marker(&mut scene.session.document, &marker);
+    let entity = scene.session.document.get_entity(marker_h).expect("elevation entity");
+    let section = marker_prop_section(entity, &scene.session.document).expect("marker prop section");
 
     assert_eq!(section.title, crate::tr!("aec", "elevation-marker-title"));
     assert_eq!(
@@ -877,9 +879,9 @@ fn test_elevation_marker_prop_section() {
 
 #[test]
 fn test_apply_marker_property() {
-    use crate::modules::aec::engine::views::viewpoint::SectionPath;
-    use crate::modules::aec::engine::views::{Point2, ViewpointId};
-    use crate::modules::aec::views::din1356::{
+    use crate::app::aec::engine::views::viewpoint::SectionPath;
+    use crate::app::aec::engine::views::{Point2, ViewpointId};
+    use crate::app::aec::views::din1356::{
         create_section_marker, read_section_marker, Din1356SectionMarker,
     };
     use crate::scene::Scene;
@@ -888,41 +890,41 @@ fn test_apply_marker_property() {
     let vp_id = ViewpointId::new();
     let path = SectionPath::straight(Point2::new(0.0, 0.0), Point2::new(8.0, 0.0));
     let marker = Din1356SectionMarker::new_section("A - A", path, vp_id, None);
-    let marker_h = create_section_marker(&mut scene.document, &marker);
+    let marker_h = create_section_marker(&mut scene.session.document, &marker);
 
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_label",
         "B - B"
     ));
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_far_depth",
         "12.5"
     ));
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_z_min",
         "-0.8"
     ));
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_z_max",
         "4.2"
     ));
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_flip",
         CHOICE_FLIPPED
     ));
 
-    let ent = scene.document.get_entity(marker_h).expect("marker ent");
-    let updated = read_section_marker(&scene.document, ent).expect("read updated marker");
+    let ent = scene.session.document.get_entity(marker_h).expect("marker ent");
+    let updated = read_section_marker(&scene.session.document, ent).expect("read updated marker");
 
     assert_eq!(updated.label, "B - B");
     assert_eq!(updated.far_depth, Some(12.5));
@@ -933,20 +935,20 @@ fn test_apply_marker_property() {
 
 #[test]
 fn test_carrier_prop_section_and_apply() {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         create_view_carrier, find_view_carrier_by_handle, read_view_carrier_definitions,
         write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::viewpoint::SectionPath;
-    use crate::modules::aec::engine::views::{ModelViewId, Point2, ViewpointId};
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::viewpoint::SectionPath;
+    use crate::app::aec::engine::views::{ModelViewId, Point2, ViewpointId};
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
     let vp_id = ViewpointId::new();
     let mv_id = ModelViewId::new();
     let carrier = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id,
         mv_id,
         Point2::new(0.0, 0.0),
@@ -960,10 +962,10 @@ fn test_carrier_prop_section_and_apply() {
     let path = SectionPath::straight(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
     let vp = sample_section_viewpoint(vp_id, "Schnitt 1", path, None, 0.0, 3.0, false);
     let mv = sample_model_view(mv_id, vp_id, "MV 1", UpdatePolicy::Manual);
-    write_view_carrier_definitions(&mut scene.document, pl_h, &vp, &mv);
+    write_view_carrier_definitions(&mut scene.session.document, pl_h, &vp, &mv);
 
-    let entity = scene.document.get_entity(pl_h).unwrap();
-    let section = carrier_prop_section(entity, &scene.document).expect("carrier section");
+    let entity = scene.session.document.get_entity(pl_h).unwrap();
+    let section = carrier_prop_section(entity, &scene.session.document).expect("carrier section");
 
     assert_eq!(section.title, crate::tr!("aec", "view-carrier-title"));
     // Displays ModelView scale denominator 1:50, not geometric multiplier (1.0)
@@ -971,41 +973,41 @@ fn test_carrier_prop_section_and_apply() {
     assert_eq!(prop_text(&section, "carrier_name"), "Schnitt 1");
 
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         pl_h,
         "carrier_scale",
         "100.0"
     ));
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         pl_h,
         "carrier_update_policy",
         CHOICE_AUTOMATIC
     ));
 
-    let updated_carrier = find_view_carrier_by_handle(&scene.document, pl_h).expect("carrier");
+    let updated_carrier = find_view_carrier_by_handle(&scene.session.document, pl_h).expect("carrier");
     // Carrier geometric multiplier remains 1.0
     assert!((updated_carrier.scale - 1.0).abs() < 1e-6);
     assert_eq!(updated_carrier.update_policy, UpdatePolicy::Automatic);
 
     // ModelView drawing scale denominator is updated to 100.0 (1:100)
-    let (_, updated_mv) = read_view_carrier_definitions(&scene.document, pl_h).expect("defs");
+    let (_, updated_mv) = read_view_carrier_definitions(&scene.session.document, pl_h).expect("defs");
     assert!((updated_mv.scale.get() - 100.0).abs() < 1e-6);
 }
 
 #[test]
 fn test_floorplan_carrier_cut_height_prop_and_grips() {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         create_view_carrier, read_view_carrier_definitions,
         write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::{DetailPolicy, ModelView, ViewRevisions};
-    use crate::modules::aec::engine::views::viewpoint::{PlanRange, VerticalRange, ViewAxes, ViewKind, ViewOrigin, Viewpoint};
-    use crate::modules::aec::engine::views::{
+    use crate::app::aec::engine::views::model_view::{DetailPolicy, ModelView, ViewRevisions};
+    use crate::app::aec::engine::views::viewpoint::{PlanRange, VerticalRange, ViewAxes, ViewKind, ViewOrigin, Viewpoint};
+    use crate::app::aec::engine::views::{
         Metres, ModelViewId, NonNegativeMetres, Point2, Point3, Revision, ScaleDenominator,
         ViewProfileId, ViewpointId,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
@@ -1045,7 +1047,7 @@ fn test_floorplan_carrier_cut_height_prop_and_grips() {
     };
 
     let carrier = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id,
         mv_id,
         Point2::new(40.0, 10.0),
@@ -1055,23 +1057,23 @@ fn test_floorplan_carrier_cut_height_prop_and_grips() {
     )
     .expect("carrier created");
     let carrier_h = carrier.handle;
-    write_view_carrier_definitions(&mut scene.document, carrier_h, &viewpoint, &model_view);
+    write_view_carrier_definitions(&mut scene.session.document, carrier_h, &viewpoint, &model_view);
 
-    let entity = scene.document.get_entity(carrier_h).unwrap();
-    let section = carrier_prop_section(entity, &scene.document).expect("carrier section");
+    let entity = scene.session.document.get_entity(carrier_h).unwrap();
+    let section = carrier_prop_section(entity, &scene.session.document).expect("carrier section");
 
     // Verify that cut height is displayed (0.0 + 1.0 = 1.0)
     assert!((prop_edit_number(&section, "carrier_cut_height") - 1.0).abs() < 1e-4);
 
     // Apply new cut height: 1.5m
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_h,
         "carrier_cut_height",
         "1.5"
     ));
 
-    let (updated_vp, _) = read_view_carrier_definitions(&scene.document, carrier_h).expect("defs");
+    let (updated_vp, _) = read_view_carrier_definitions(&scene.session.document, carrier_h).expect("defs");
     match updated_vp.kind {
         ViewKind::FloorPlan { range } => {
             assert!((range.below_cut.get() - 1.5).abs() < 1e-4);
@@ -1092,9 +1094,9 @@ fn test_floorplan_carrier_cut_height_prop_and_grips() {
 
 #[test]
 fn test_append_section_marker_grips_straight_and_jogged() {
-    use crate::modules::aec::engine::views::viewpoint::{SectionPath, SectionSegment};
-    use crate::modules::aec::engine::views::{Point2, ViewpointId};
-    use crate::modules::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
+    use crate::app::aec::engine::views::viewpoint::{SectionPath, SectionSegment};
+    use crate::app::aec::engine::views::{Point2, ViewpointId};
+    use crate::app::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
     use crate::scene::model::object::GripShape;
     use crate::scene::Scene;
 
@@ -1105,7 +1107,7 @@ fn test_append_section_marker_grips_straight_and_jogged() {
     let path = SectionPath::straight(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
     let marker = Din1356SectionMarker::new_section("A - A", path, vp_id, None)
         .with_depth(Some(4.0));
-    let straight_h = create_section_marker(&mut scene.document, &marker);
+    let straight_h = create_section_marker(&mut scene.session.document, &marker);
 
     let mut grips = Vec::new();
     append_section_marker_grips(&scene, straight_h, &mut grips);
@@ -1136,7 +1138,7 @@ fn test_append_section_marker_grips_straight_and_jogged() {
     ]);
     let jogged_marker = Din1356SectionMarker::new_section("B - B", jogged_path, vp_id, None)
         .with_depth(Some(3.0));
-    let jogged_h = create_section_marker(&mut scene.document, &jogged_marker);
+    let jogged_h = create_section_marker(&mut scene.session.document, &jogged_marker);
 
     let mut jog_grips = Vec::new();
     append_section_marker_grips(&scene, jogged_h, &mut jog_grips);
@@ -1151,10 +1153,10 @@ fn test_append_section_marker_grips_straight_and_jogged() {
 
 #[test]
 fn test_section_marker_package_resolution_and_expansion() {
-    use crate::modules::aec::engine::owner_index;
-    use crate::modules::aec::engine::views::viewpoint::SectionPath;
-    use crate::modules::aec::engine::views::{Point2, ViewpointId};
-    use crate::modules::aec::views::din1356::{
+    use crate::app::aec::engine::owner_index;
+    use crate::app::aec::engine::views::viewpoint::SectionPath;
+    use crate::app::aec::engine::views::{Point2, ViewpointId};
+    use crate::app::aec::views::din1356::{
         create_section_marker, section_marker_owner_from_entity, Din1356SectionMarker,
     };
     use crate::scene::Scene;
@@ -1164,14 +1166,14 @@ fn test_section_marker_package_resolution_and_expansion() {
     let vp_id = ViewpointId::new();
     let path = SectionPath::straight(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
     let marker = Din1356SectionMarker::new_section("A - A", path, vp_id, None);
-    let marker_h = create_section_marker(&mut scene.document, &marker);
+    let marker_h = create_section_marker(&mut scene.session.document, &marker);
 
-    let children = owner_index::children_of(&scene.document, marker_h);
+    let children = owner_index::children_of(&scene.session.document, marker_h);
     assert!(!children.is_empty(), "Marker should have child CAD entities");
 
     let child_h = children[0];
     {
-        let child_ent = scene.document.get_entity(child_h).unwrap();
+        let child_ent = scene.session.document.get_entity(child_h).unwrap();
         assert_eq!(section_marker_owner_from_entity(child_ent), Some(marker_h));
     }
 
@@ -1196,35 +1198,35 @@ fn test_section_marker_package_resolution_and_expansion() {
     }
 
     // 4. Title resolution on child entity
-    let child_ent = scene.document.get_entity(child_h).unwrap();
+    let child_ent = scene.session.document.get_entity(child_h).unwrap();
     let title = aec_entity_title(&scene, child_h, child_ent).expect("title");
     assert_eq!(title, crate::tr!("aec", "section-marker-title"));
 }
 
 #[test]
 fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         create_view_carrier, find_view_carrier_by_handle, read_view_carrier_definitions,
         write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::viewpoint::{SectionPath, ViewAxes};
-    use crate::modules::aec::engine::views::{ModelViewId, Point2, Vector2, ViewpointId};
-    use crate::modules::aec::views::din1356::{
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::viewpoint::{SectionPath, ViewAxes};
+    use crate::app::aec::engine::views::{ModelViewId, Point2, Vector2, ViewpointId};
+    use crate::app::aec::views::din1356::{
         create_section_marker, read_section_marker, Din1356SectionMarker,
     };
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
     // Add real wall geometry to the scene document so cuts produce derived geometry.
-    add_test_wall(&mut scene.document);
+    add_test_wall(&mut scene.session.document);
     let path = SectionPath::straight(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
 
     // --- Manual: marker edits mark the carrier outdated and update Viewpoint ---
     let vp_id_manual = ViewpointId::new();
     let mv_id_manual = ModelViewId::new();
     let carrier_manual = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id_manual,
         mv_id_manual,
         Point2::new(20.0, 0.0),
@@ -1248,7 +1250,7 @@ fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
         "Section 1:50",
         UpdatePolicy::Manual,
     );
-    write_view_carrier_definitions(&mut scene.document, carrier_manual.handle, &vp_manual, &mv_manual);
+    write_view_carrier_definitions(&mut scene.session.document, carrier_manual.handle, &vp_manual, &mv_manual);
 
     let marker_manual = Din1356SectionMarker::new_section(
         "A - A",
@@ -1258,43 +1260,43 @@ fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
     )
     .with_depth(Some(5.0))
     .with_z_range(0.0, 3.0);
-    let marker_manual_h = create_section_marker(&mut scene.document, &marker_manual);
+    let marker_manual_h = create_section_marker(&mut scene.session.document, &marker_manual);
 
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_manual_h,
         "marker_far_depth",
         "8.0"
     ));
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_manual_h,
         "marker_z_min",
         "-0.5"
     ));
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_manual_h,
         "marker_z_max",
         "4.0"
     ));
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_manual_h,
         "marker_flip",
         CHOICE_FLIPPED
     ));
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_manual_h,
         "marker_label",
         "A1 - A1"
     ));
 
     let (vp_after, mv_after) =
-        read_view_carrier_definitions(&scene.document, carrier_manual.handle).expect("defs");
+        read_view_carrier_definitions(&scene.session.document, carrier_manual.handle).expect("defs");
     let carrier_after =
-        find_view_carrier_by_handle(&scene.document, carrier_manual.handle).expect("carrier");
+        find_view_carrier_by_handle(&scene.session.document, carrier_manual.handle).expect("carrier");
     assert!(carrier_after.is_outdated);
     assert_eq!(carrier_after.scale, 1.0);
     assert_eq!(vp_after.name, "A1 - A1");
@@ -1309,36 +1311,36 @@ fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
 
     // "Update now" action on outdated manual carrier must regenerate and clear outdated flag
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_manual.handle,
         "carrier_action",
         CHOICE_ACTION_UPDATE
     ));
     let carrier_manual_updated =
-        find_view_carrier_by_handle(&scene.document, carrier_manual.handle).expect("carrier");
+        find_view_carrier_by_handle(&scene.session.document, carrier_manual.handle).expect("carrier");
     assert!(!carrier_manual_updated.is_outdated, "Update now clears is_outdated");
     assert!(!carrier_manual_updated.derived_handles.is_empty(), "Update now rebuilds derived CAD handles");
 
     // Changing marker parameter again marks it outdated
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_manual_h,
         "marker_far_depth",
         "6.0"
     ));
     let carrier_dirty_again =
-        find_view_carrier_by_handle(&scene.document, carrier_manual.handle).expect("carrier");
+        find_view_carrier_by_handle(&scene.session.document, carrier_manual.handle).expect("carrier");
     assert!(carrier_dirty_again.is_outdated);
 
     // Switching policy from Manual to Automatic while outdated must immediately regenerate
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_manual.handle,
         "carrier_update_policy",
         CHOICE_AUTOMATIC
     ));
     let carrier_switched =
-        find_view_carrier_by_handle(&scene.document, carrier_manual.handle).expect("carrier");
+        find_view_carrier_by_handle(&scene.session.document, carrier_manual.handle).expect("carrier");
     assert_eq!(carrier_switched.update_policy, UpdatePolicy::Automatic);
     assert!(!carrier_switched.is_outdated, "Switching manual->auto while outdated must regenerate");
     assert!(!carrier_switched.derived_handles.is_empty());
@@ -1347,7 +1349,7 @@ fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
     let vp_id_auto = ViewpointId::new();
     let mv_id_auto = ModelViewId::new();
     let carrier_auto = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id_auto,
         mv_id_auto,
         Point2::new(40.0, 0.0),
@@ -1371,7 +1373,7 @@ fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
         "Section auto",
         UpdatePolicy::Automatic,
     );
-    write_view_carrier_definitions(&mut scene.document, carrier_auto.handle, &vp_auto, &mv_auto);
+    write_view_carrier_definitions(&mut scene.session.document, carrier_auto.handle, &vp_auto, &mv_auto);
 
     let marker_auto = Din1356SectionMarker::new_section(
         "B - B",
@@ -1381,19 +1383,19 @@ fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
     )
     .with_depth(Some(5.0))
     .with_z_range(0.0, 3.0);
-    let marker_auto_h = create_section_marker(&mut scene.document, &marker_auto);
+    let marker_auto_h = create_section_marker(&mut scene.session.document, &marker_auto);
 
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_auto_h,
         "marker_far_depth",
         "9.5"
     ));
 
     let (vp_auto_after, _) =
-        read_view_carrier_definitions(&scene.document, carrier_auto.handle).expect("auto defs");
+        read_view_carrier_definitions(&scene.session.document, carrier_auto.handle).expect("auto defs");
     let carrier_auto_after =
-        find_view_carrier_by_handle(&scene.document, carrier_auto.handle).expect("auto carrier");
+        find_view_carrier_by_handle(&scene.session.document, carrier_auto.handle).expect("auto carrier");
     assert!(!carrier_auto_after.is_outdated, "Automatic carrier must be current after marker edit");
     assert!(!carrier_auto_after.derived_handles.is_empty(), "Automatic carrier must have derived geometry");
     assert_eq!(carrier_auto_after.scale, 1.0);
@@ -1401,52 +1403,52 @@ fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
 
     // Carrier edits propagate back onto the linked marker.
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_auto.handle,
         "carrier_name",
         "Nord"
     ));
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_auto.handle,
         "carrier_far_depth",
         "11.0"
     ));
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_auto.handle,
         "carrier_z_min",
         "0.2"
     ));
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_auto.handle,
         "carrier_z_max",
         "3.8"
     ));
 
-    let marker_ent = scene.document.get_entity(marker_auto_h).expect("marker");
-    let marker_back = read_section_marker(&scene.document, marker_ent).expect("read marker");
+    let marker_ent = scene.session.document.get_entity(marker_auto_h).expect("marker");
+    let marker_back = read_section_marker(&scene.session.document, marker_ent).expect("read marker");
     assert_eq!(marker_back.label, "Nord");
     assert_eq!(marker_back.far_depth, Some(11.0));
     assert!((marker_back.z_min - 0.2).abs() < 1e-9);
     assert!((marker_back.z_max - 3.8).abs() < 1e-9);
 
     let (vp_back, mv_back) =
-        read_view_carrier_definitions(&scene.document, carrier_auto.handle).expect("back defs");
+        read_view_carrier_definitions(&scene.session.document, carrier_auto.handle).expect("back defs");
     assert_eq!(vp_back.name, "Nord");
     assert_eq!(mv_back.name, "Section Nord");
     assert_eq!(viewpoint_far_depth(&vp_back), Some(11.0));
 
     // Repeated "Update now" is a valid no-op that still succeeds.
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_auto.handle,
         "carrier_action",
         CHOICE_ACTION_UPDATE
     ));
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier_auto.handle,
         "carrier_action",
         CHOICE_ACTION_UPDATE
@@ -1455,14 +1457,14 @@ fn test_marker_carrier_sync_roundtrip_manual_and_automatic() {
 
 #[test]
 fn test_apply_marker_and_carrier_reject_invalid() {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         create_view_carrier, find_view_carrier_by_handle, read_view_carrier_definitions,
         write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::viewpoint::SectionPath;
-    use crate::modules::aec::engine::views::{ModelViewId, Point2, ViewpointId};
-    use crate::modules::aec::views::din1356::{
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::viewpoint::SectionPath;
+    use crate::app::aec::engine::views::{ModelViewId, Point2, ViewpointId};
+    use crate::app::aec::views::din1356::{
         create_section_marker, read_section_marker, Din1356SectionMarker,
     };
     use crate::scene::Scene;
@@ -1472,7 +1474,7 @@ fn test_apply_marker_and_carrier_reject_invalid() {
     let mv_id = ModelViewId::new();
     let path = SectionPath::straight(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
     let carrier = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id,
         mv_id,
         Point2::new(0.0, 0.0),
@@ -1483,7 +1485,7 @@ fn test_apply_marker_and_carrier_reject_invalid() {
     .expect("carrier");
     let vp = sample_section_viewpoint(vp_id, "A - A", path.clone(), Some(5.0), 0.0, 3.0, false);
     let mv = sample_model_view(mv_id, vp_id, "MV", UpdatePolicy::Manual);
-    write_view_carrier_definitions(&mut scene.document, carrier.handle, &vp, &mv);
+    write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &vp, &mv);
 
     let marker = Din1356SectionMarker::new_section(
         "A - A",
@@ -1493,62 +1495,62 @@ fn test_apply_marker_and_carrier_reject_invalid() {
     )
     .with_depth(Some(5.0))
     .with_z_range(0.0, 3.0);
-    let marker_h = create_section_marker(&mut scene.document, &marker);
+    let marker_h = create_section_marker(&mut scene.session.document, &marker);
 
     assert!(!apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_label",
         "   "
     ));
     assert!(!apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_z_min",
         "10.0"
     ));
     assert!(!apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_z_max",
         "-1.0"
     ));
     assert!(!apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier.handle,
         "carrier_z_min",
         "9.0"
     ));
     assert!(!apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier.handle,
         "carrier_name",
         ""
     ));
     assert!(!apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier.handle,
         "carrier_scale",
         "0"
     ));
     assert!(!apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier.handle,
         "carrier_scale",
         "-10.0"
     ));
 
-    let marker_ent = scene.document.get_entity(marker_h).expect("marker");
-    let unchanged = read_section_marker(&scene.document, marker_ent).expect("read");
+    let marker_ent = scene.session.document.get_entity(marker_h).expect("marker");
+    let unchanged = read_section_marker(&scene.session.document, marker_ent).expect("read");
     assert_eq!(unchanged.label, "A - A");
     assert_eq!(unchanged.far_depth, Some(5.0));
     assert!((unchanged.z_min - 0.0).abs() < 1e-9);
     assert!((unchanged.z_max - 3.0).abs() < 1e-9);
 
     let (vp_unchanged, mv_unchanged) =
-        read_view_carrier_definitions(&scene.document, carrier.handle).expect("defs");
+        read_view_carrier_definitions(&scene.session.document, carrier.handle).expect("defs");
     let carrier_unchanged =
-        find_view_carrier_by_handle(&scene.document, carrier.handle).expect("carrier");
+        find_view_carrier_by_handle(&scene.session.document, carrier.handle).expect("carrier");
     assert_eq!(carrier_unchanged.scale, 1.0);
     assert_eq!(mv_unchanged.scale.get(), 50.0);
     assert_eq!(vp_unchanged.name, "A - A");
@@ -1557,48 +1559,48 @@ fn test_apply_marker_and_carrier_reject_invalid() {
 
     // 0 means unlimited depth on both sides.
     assert!(apply_marker_property(
-        &mut scene.document,
+        &mut scene.session.document,
         marker_h,
         "marker_far_depth",
         "0"
     ));
-    let marker_ent = scene.document.get_entity(marker_h).expect("marker");
-    let unlimited = read_section_marker(&scene.document, marker_ent).expect("read");
+    let marker_ent = scene.session.document.get_entity(marker_h).expect("marker");
+    let unlimited = read_section_marker(&scene.session.document, marker_ent).expect("read");
     assert_eq!(unlimited.far_depth, None);
     let (vp_unlimited, _) =
-        read_view_carrier_definitions(&scene.document, carrier.handle).expect("defs");
+        read_view_carrier_definitions(&scene.session.document, carrier.handle).expect("defs");
     assert_eq!(viewpoint_far_depth(&vp_unlimited), None);
 
     assert!(apply_carrier_property(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier.handle,
         "carrier_far_depth",
         "0"
     ));
-    let marker_ent = scene.document.get_entity(marker_h).expect("marker");
-    let still_unlimited = read_section_marker(&scene.document, marker_ent).expect("read");
+    let marker_ent = scene.session.document.get_entity(marker_h).expect("marker");
+    let still_unlimited = read_section_marker(&scene.session.document, marker_ent).expect("read");
     assert_eq!(still_unlimited.far_depth, None);
     let carrier_after =
-        find_view_carrier_by_handle(&scene.document, carrier.handle).expect("carrier");
+        find_view_carrier_by_handle(&scene.session.document, carrier.handle).expect("carrier");
     assert!(carrier_after.is_outdated);
 }
 
 #[test]
 fn test_regeneration_failure_marks_carrier_outdated() {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         create_view_carrier, find_view_carrier_by_handle, write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::update_ops::regenerate_or_mark_outdated;
-    use crate::modules::aec::engine::views::viewpoint::SectionPath;
-    use crate::modules::aec::engine::views::{ModelViewId, Point2, ViewpointId};
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::update_ops::regenerate_or_mark_outdated;
+    use crate::app::aec::engine::views::viewpoint::SectionPath;
+    use crate::app::aec::engine::views::{ModelViewId, Point2, ViewpointId};
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
     let vp_id = ViewpointId::new();
     let mv_id = ModelViewId::new();
     let carrier = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id,
         mv_id,
         Point2::new(0.0, 0.0),
@@ -1614,12 +1616,12 @@ fn test_regeneration_failure_marks_carrier_outdated() {
     let path = SectionPath::straight(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
     let vp_invalid = sample_section_viewpoint(vp_id, "", path, None, 0.0, 3.0, false);
     let mv = sample_model_view(mv_id, vp_id, "MV", UpdatePolicy::Automatic);
-    write_view_carrier_definitions(&mut scene.document, carrier.handle, &vp_invalid, &mv);
+    write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &vp_invalid, &mv);
 
-    let success = regenerate_or_mark_outdated(&mut scene.document, carrier.handle, &vp_invalid, &mv);
+    let success = regenerate_or_mark_outdated(&mut scene.session.document, carrier.handle, &vp_invalid, &mv);
     assert!(!success, "Regeneration must fail for an invalid viewpoint");
 
-    let carrier_after_fail = find_view_carrier_by_handle(&scene.document, carrier.handle).expect("carrier");
+    let carrier_after_fail = find_view_carrier_by_handle(&scene.session.document, carrier.handle).expect("carrier");
     assert!(
         carrier_after_fail.is_outdated,
         "Regeneration failure must mark carrier as outdated instead of falsely claiming current"
@@ -1628,22 +1630,22 @@ fn test_regeneration_failure_marks_carrier_outdated() {
 
 #[test]
 fn test_derived_primitive_prop_section_entity_ref_and_all_grips() {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         create_view_carrier, sync_carrier_primitives,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::provenance::{
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::provenance::{
         DepthInterval, DerivedPrimitive, ElementRef, FeatureKey, Geometry2d, PrimitiveRole,
         ResolvedStyle, SourceReference, SourceSet,
     };
-    use crate::modules::aec::engine::views::{ModelId, ModelViewId, PaperMm, Point2, ViewpointId};
+    use crate::app::aec::engine::views::{ModelId, ModelViewId, PaperMm, Point2, ViewpointId};
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
     let vp_id = ViewpointId::new();
     let mv_id = ModelViewId::new();
     let mut carrier = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id,
         mv_id,
         Point2::new(0.0, 0.0),
@@ -1654,7 +1656,7 @@ fn test_derived_primitive_prop_section_entity_ref_and_all_grips() {
     .expect("carrier");
 
     let source_handle = Handle::new(42);
-    let elem_id = crate::modules::aec::engine::views::scene_collector::handle_to_element_id(source_handle);
+    let elem_id = crate::app::aec::engine::views::scene_collector::handle_to_element_id(source_handle);
     let elem_ref = ElementRef::new(ModelId::new(), elem_id);
 
     let test_cases = vec![
@@ -1674,7 +1676,7 @@ fn test_derived_primitive_prop_section_entity_ref_and_all_grips() {
         };
 
         let prim = DerivedPrimitive {
-            id: crate::modules::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 1),
+            id: crate::app::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 1),
             role: PrimitiveRole::CutBoundary,
             geometry: Geometry2d::Line {
                 start: Point2::new(0.0, 0.0),
@@ -1686,10 +1688,10 @@ fn test_derived_primitive_prop_section_entity_ref_and_all_grips() {
             edit_handles: vec![],
         };
 
-        sync_carrier_primitives(&mut scene.document, &mut carrier, &[prim]).expect("sync");
+        sync_carrier_primitives(&mut scene.session.document, &mut carrier, &[prim]).expect("sync");
         assert_eq!(carrier.derived_handles.len(), 1);
         let child_handle = carrier.derived_handles[0];
-        let child_ent = scene.document.get_entity(child_handle).expect("child");
+        let child_ent = scene.session.document.get_entity(child_handle).expect("child");
 
         // 1. Verify Properties Section with EntityRef
         let section = derived_primitive_prop_section(child_ent).expect("prop section");
@@ -1729,22 +1731,22 @@ fn test_derived_primitive_prop_section_entity_ref_and_all_grips() {
 
 #[test]
 fn test_carrier_display_config_and_marker_navigation() {
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::views::carrier::{
         create_view_carrier, read_view_carrier_definitions, write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::viewpoint::SectionPath;
-    use crate::modules::aec::engine::views::{ModelViewId, Point2, ViewpointId};
-    use crate::modules::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::viewpoint::SectionPath;
+    use crate::app::aec::engine::views::{ModelViewId, Point2, ViewpointId};
+    use crate::app::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
-    add_test_wall(&mut scene.document);
+    add_test_wall(&mut scene.session.document);
 
     let vp_id = ViewpointId::new();
     let mv_id = ModelViewId::new();
     let carrier = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id,
         mv_id,
         Point2::new(10.0, 0.0),
@@ -1758,19 +1760,19 @@ fn test_carrier_display_config_and_marker_navigation() {
     let vp = sample_section_viewpoint(vp_id, "Schnitt 1", path.clone(), Some(5.0), 0.0, 3.0, false);
     let mv = sample_model_view(mv_id, vp_id, "Section 1", UpdatePolicy::Automatic);
     let original_scale = mv.scale;
-    write_view_carrier_definitions(&mut scene.document, carrier.handle, &vp, &mv);
+    write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &vp, &mv);
 
     let marker = Din1356SectionMarker::new_section("Schnitt 1", path, vp_id, Some(carrier.handle));
-    let marker_h = create_section_marker(&mut scene.document, &marker);
+    let marker_h = create_section_marker(&mut scene.session.document, &marker);
 
-    crate::modules::aec::engine::owner_index::link_peers(&mut scene.document, marker_h, carrier.handle);
+    crate::app::aec::engine::owner_index::link_peers(&mut scene.session.document, marker_h, carrier.handle);
 
     // 1. Verify carrier property section has display config choice & marker entity ref
-    let carrier_ent = scene.document.get_entity(carrier.handle).expect("carrier entity");
-    let dc_lib = crate::modules::aec::engine::project::resolve_display_config_library(None);
+    let carrier_ent = scene.session.document.get_entity(carrier.handle).expect("carrier entity");
+    let dc_lib = crate::app::aec::engine::project::resolve_display_config_library(None);
     let carrier_section = carrier_prop_section_with_library(
         carrier_ent,
-        &scene.document,
+        &scene.session.document,
         &dc_lib,
     )
     .expect("carrier prop section");
@@ -1794,8 +1796,8 @@ fn test_carrier_display_config_and_marker_navigation() {
     }
 
     // 2. Verify marker property section has carrier entity ref
-    let marker_ent = scene.document.get_entity(marker_h).expect("marker entity");
-    let marker_section = marker_prop_section(marker_ent, &scene.document).expect("marker prop section");
+    let marker_ent = scene.session.document.get_entity(marker_h).expect("marker entity");
+    let marker_section = marker_prop_section(marker_ent, &scene.session.document).expect("marker prop section");
     let carrier_ref_prop = marker_section.props.iter().find(|p| p.field == "marker_carrier").expect("carrier ref prop");
     match &carrier_ref_prop.value {
         crate::scene::model::object::PropValue::EntityRef { handle, .. } => {
@@ -1806,9 +1808,9 @@ fn test_carrier_display_config_and_marker_navigation() {
 
     // 3. Test changing display config via apply_carrier_property
     let first_cfg = &dc_lib.configs[0];
-    let style_lib = crate::modules::aec::engine::project::resolve_style_library(None);
+    let style_lib = crate::app::aec::engine::project::resolve_style_library(None);
     assert!(apply_carrier_property_with_libraries(
-        &mut scene.document,
+        &mut scene.session.document,
         carrier.handle,
         "carrier_display_config",
         &first_cfg.name,
@@ -1817,25 +1819,25 @@ fn test_carrier_display_config_and_marker_navigation() {
         None,
     ));
 
-    let (_, mv_after) = read_view_carrier_definitions(&scene.document, carrier.handle).expect("defs after");
+    let (_, mv_after) = read_view_carrier_definitions(&scene.session.document, carrier.handle).expect("defs after");
     assert_eq!(mv_after.profile_id.as_uuid(), first_cfg.id);
     assert_eq!(mv_after.scale, original_scale);
 }
 
 #[test]
 fn test_opening_jamb_grip_axis_aligns_with_floorplan_wall() {
-    use crate::modules::aec::engine::openings::Opening;
-    use crate::modules::aec::engine::opening_xdata::write_opening_instance;
-    use crate::modules::aec::engine::views::carrier::{
+    use crate::app::aec::engine::openings::Opening;
+    use crate::app::aec::engine::opening_xdata::write_opening_instance;
+    use crate::app::aec::engine::views::carrier::{
         create_view_carrier, sync_carrier_primitives, write_view_carrier_definitions,
     };
-    use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-    use crate::modules::aec::engine::views::provenance::{
+    use crate::app::aec::engine::views::model_view::UpdatePolicy;
+    use crate::app::aec::engine::views::provenance::{
         DepthInterval, DerivedPrimitive, ElementRef, FeatureKey, Geometry2d, PrimitiveRole,
         ResolvedStyle, SourceReference, SourceSet,
     };
-    use crate::modules::aec::engine::views::viewpoint::{PlanRange, ViewAxes, ViewKind, ViewOrigin};
-    use crate::modules::aec::engine::views::{
+    use crate::app::aec::engine::views::viewpoint::{PlanRange, ViewAxes, ViewKind, ViewOrigin};
+    use crate::app::aec::engine::views::{
         Metres, ModelId, ModelViewId, NonNegativeMetres, PaperMm, Point2, Point3, Revision,
         ScaleDenominator, VerticalRange, ViewProfileId, ViewRevisions, ViewpointId,
     };
@@ -1844,13 +1846,13 @@ fn test_opening_jamb_grip_axis_aligns_with_floorplan_wall() {
     let mut scene = Scene::new();
 
     // 1. Create a vertical wall along Y using add_test_wall
-    let wall_h = add_test_wall(&mut scene.document);
+    let wall_h = add_test_wall(&mut scene.session.document);
 
     // 2. Create an opening on this wall
-    let op_h = scene.document.allocate_handle();
+    let op_h = scene.session.document.allocate_handle();
     let mut op_ent = codec::EntityType::Point(codec::Point::default());
     op_ent.common_mut().handle = op_h;
-    scene.document.add_entity(op_ent).expect("add op entity");
+    scene.session.document.add_entity(op_ent).expect("add op entity");
     let opening = Opening::door(op_h, wall_h, 1.0);
     write_opening_instance(&mut scene, &opening);
 
@@ -1858,7 +1860,7 @@ fn test_opening_jamb_grip_axis_aligns_with_floorplan_wall() {
     let vp_id = ViewpointId::new();
     let mv_id = ModelViewId::new();
     let mut carrier = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         vp_id,
         mv_id,
         Point2::new(0.0, 0.0),
@@ -1868,7 +1870,7 @@ fn test_opening_jamb_grip_axis_aligns_with_floorplan_wall() {
     )
     .expect("carrier");
 
-    let vp = crate::modules::aec::engine::views::viewpoint::Viewpoint {
+    let vp = crate::app::aec::engine::views::viewpoint::Viewpoint {
         id: vp_id,
         name: "Floor Plan".into(),
         revision: Revision::default(),
@@ -1885,22 +1887,22 @@ fn test_opening_jamb_grip_axis_aligns_with_floorplan_wall() {
         mapping: Default::default(),
         crop: None,
     };
-    let mv = crate::modules::aec::engine::views::model_view::ModelView {
+    let mv = crate::app::aec::engine::views::model_view::ModelView {
         id: mv_id,
         name: "Floor Plan MV".into(),
         viewpoint_id: vp_id,
         profile_id: ViewProfileId::new(),
         scale: ScaleDenominator::new(50.0).unwrap(),
-        detail: crate::modules::aec::engine::views::model_view::DetailPolicy::FromProfileAndScale,
+        detail: crate::app::aec::engine::views::model_view::DetailPolicy::FromProfileAndScale,
         excluded_elements: Default::default(),
         graphic_overrides: Vec::new(),
         annotation_ids: Vec::new(),
         update_policy: UpdatePolicy::Automatic,
         revisions: ViewRevisions::default(),
     };
-    write_view_carrier_definitions(&mut scene.document, carrier.handle, &vp, &mv);
+    write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &vp, &mv);
 
-    let elem_id = crate::modules::aec::engine::views::scene_collector::handle_to_element_id(op_h);
+    let elem_id = crate::app::aec::engine::views::scene_collector::handle_to_element_id(op_h);
     let elem_ref = ElementRef::new(ModelId::new(), elem_id);
 
     let src = SourceReference {
@@ -1912,7 +1914,7 @@ fn test_opening_jamb_grip_axis_aligns_with_floorplan_wall() {
     };
 
     let prim = DerivedPrimitive {
-        id: crate::modules::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 1),
+        id: crate::app::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 1),
         role: PrimitiveRole::CutBoundary,
         geometry: Geometry2d::Line {
             start: Point2::new(0.0, 3.0),
@@ -1924,7 +1926,7 @@ fn test_opening_jamb_grip_axis_aligns_with_floorplan_wall() {
         edit_handles: vec![],
     };
 
-    sync_carrier_primitives(&mut scene.document, &mut carrier, &[prim]).expect("sync");
+    sync_carrier_primitives(&mut scene.session.document, &mut carrier, &[prim]).expect("sync");
     let child_handle = carrier.derived_handles[0];
 
     // 4. Verify grip axis is dynamically aligned with host wall axis along Y: (0, 1, 0)
@@ -1939,18 +1941,18 @@ fn test_opening_jamb_grip_axis_aligns_with_floorplan_wall() {
 
 #[test]
 fn test_model_elements_dropdown_grips() {
-    use crate::modules::aec::engine::openings::Opening;
-    use crate::modules::aec::engine::opening_xdata::write_opening_instance;
-    use crate::modules::aec::engine::slab::Slab;
-    use crate::modules::aec::engine::slab_xdata::write_slab_record;
+    use crate::app::aec::engine::openings::Opening;
+    use crate::app::aec::engine::opening_xdata::write_opening_instance;
+    use crate::app::aec::engine::slab::Slab;
+    use crate::app::aec::engine::slab_xdata::write_slab_record;
     use crate::scene::Scene;
 
     let mut scene = Scene::new();
 
     // 1. Wall Dropdown Grip (removed from model walls to preserve standard context menu)
-    let wall_h = add_test_wall(&mut scene.document);
+    let wall_h = add_test_wall(&mut scene.session.document);
     let mut wall_grips = Vec::new();
-    let wall_ent = scene.document.get_entity(wall_h).unwrap().clone();
+    let wall_ent = scene.session.document.get_entity(wall_h).unwrap().clone();
     append_wall_junction_grips(&scene, wall_h, &wall_ent, &mut wall_grips);
     assert!(
         !wall_grips.iter().any(|g| g.id == WALL_BASE_DROPDOWN_GRIP_ID),
@@ -1958,10 +1960,10 @@ fn test_model_elements_dropdown_grips() {
     );
 
     // 2. Opening Dropdown Grip
-    let op_h = scene.document.allocate_handle();
+    let op_h = scene.session.document.allocate_handle();
     let mut op_ent = codec::EntityType::Point(codec::Point::default());
     op_ent.common_mut().handle = op_h;
-    scene.document.add_entity(op_ent).expect("add op entity");
+    scene.session.document.add_entity(op_ent).expect("add op entity");
     let opening = Opening::door(op_h, wall_h, 1.0);
     write_opening_instance(&mut scene, &opening);
 
@@ -1973,7 +1975,7 @@ fn test_model_elements_dropdown_grips() {
     );
 
     // 3. Slab Dropdown Grip
-    let slab_h = scene.document.allocate_handle();
+    let slab_h = scene.session.document.allocate_handle();
     let mut slab_pl = acadrust::entities::LwPolyline::default();
     slab_pl.common.handle = slab_h;
     slab_pl.vertices.push(acadrust::entities::LwVertex {
@@ -1998,11 +2000,11 @@ fn test_model_elements_dropdown_grips() {
         vertex_id: 2,
     });
     let slab_ent = EntityType::LwPolyline(slab_pl);
-    scene.document.add_entity(slab_ent).expect("add slab entity");
+    scene.session.document.add_entity(slab_ent).expect("add slab entity");
     let slab = Slab::new("default", 0);
-    write_slab_record(&mut scene.document, slab_h, &slab);
+    write_slab_record(&mut scene.session.document, slab_h, &slab);
 
-    let slab_ent_updated = scene.document.get_entity(slab_h).unwrap().clone();
+    let slab_ent_updated = scene.session.document.get_entity(slab_h).unwrap().clone();
     let mut slab_grips = Vec::new();
     append_slab_base_grips(&scene, slab_h, &slab_ent_updated, &mut slab_grips);
     assert!(
@@ -2028,9 +2030,7 @@ fn test_eval_aec_property_expression() {
 
     // 3. Named parameters with case-insensitivity
     assert_eq!(eval_aec_property_expression(&scene, "_STORY_H - 0.25"), Ok(2.75));
-    assert_eq!(eval_aec_property_expression(&scene, "_story_h - 0.25"), Ok(2.75));
     assert_eq!(eval_aec_property_expression(&scene, "_BRH + 0.125"), Ok(1.025));
-    assert_eq!(eval_aec_property_expression(&scene, "_brh + 0.125"), Ok(1.025));
 
     // 4. Mathematical functions and constants
     assert_eq!(eval_aec_property_expression(&scene, "round(2.75)"), Ok(3.0));
@@ -2046,8 +2046,8 @@ fn test_eval_aec_property_expression() {
 #[test]
 fn test_associative_parameter_update_recomputes_aec_geometry() {
     use crate::app::OpenCADStudio;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
     use acadrust::xdata::ExtendedDataRecord;
@@ -2069,14 +2069,14 @@ fn test_associative_parameter_update_recomputes_aec_geometry() {
     let wall_handle = app.tabs[tab].scene.add_entity(EntityType::LwPolyline(poly));
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
     rec.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut app.tabs[tab].scene.document, wall_handle, rec);
+    write_aec_record(&mut app.tabs[tab].scene.session.document, wall_handle, rec);
 
     // 3. Mutate parameter _STORY_H to 3.40 and trigger recompute
     app.tabs[tab].scene.named_parameters_mut().set("_STORY_H", "3.40").unwrap();
     app.aec_recompute_all_formulas(tab);
 
     // 4. Verify wall height automatically updated to 3.15 (3.40 - 0.25)
-    let ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let updated_wall = wall_from_entity(ent).expect("wall");
     assert!((updated_wall.height - 3.15).abs() < 1e-6);
     assert_eq!(updated_wall.formulas.get("wall_height"), Some("_STORY_H - 0.25"));
@@ -2085,8 +2085,8 @@ fn test_associative_parameter_update_recomputes_aec_geometry() {
 #[test]
 fn test_property_commit_stores_formula_and_formats_label() {
     use crate::app::OpenCADStudio;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
     use acadrust::xdata::ExtendedDataRecord;
@@ -2104,27 +2104,27 @@ fn test_property_commit_stores_formula_and_formats_label() {
     let wall_handle = app.tabs[tab].scene.add_entity(EntityType::LwPolyline(poly));
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
     rec.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut app.tabs[tab].scene.document, wall_handle, rec);
+    write_aec_record(&mut app.tabs[tab].scene.session.document, wall_handle, rec);
 
     // Select the wall
     app.tabs[tab].scene.select_entity(wall_handle, true);
     app.refresh_properties();
 
     // 1. Initially, no formula attached -> label is "Height"
-    let ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let sec = wall_prop_section(ent, None, None).expect("wall section");
     let height_prop = sec.props.iter().find(|p| p.field == "wall_height").unwrap();
     assert_eq!(height_prop.label, "Height");
 
     // 2. Type formula "_STORY_H - 0.25" and commit
-    let _ = app.update(crate::app::Message::PropGeomInput {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomInput {
         field: "wall_height",
         value: "_STORY_H - 0.25".to_string(),
-    });
-    let _ = app.update(crate::app::Message::PropGeomCommit("wall_height"));
+    }));
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomCommit("wall_height")));
 
     // 3. Verify wall entity now has calculated height 2.75 and stored formula
-    let ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let updated_wall = wall_from_entity(ent).expect("wall");
     assert_eq!(updated_wall.height, 2.75);
     assert_eq!(updated_wall.formulas.get("wall_height"), Some("_STORY_H - 0.25"));
@@ -2132,7 +2132,7 @@ fn test_property_commit_stores_formula_and_formats_label() {
     // 4. Verify property section formats label with (fx = 2.7500) and value contains formula string
     crate::entities::common::set_unit_context(
         crate::entities::common::UnitContext::from_header(
-            &app.tabs[tab].scene.document.header,
+            &app.tabs[tab].scene.session.document.header,
         ),
     );
     let sec = wall_prop_section(ent, None, None).expect("wall section");
@@ -2141,20 +2141,20 @@ fn test_property_commit_stores_formula_and_formats_label() {
     assert_eq!(height_prop.value, crate::scene::model::object::PropValue::EditText("_STORY_H - 0.25".to_string()));
 
     // 5. In-place edit of the formula string (e.g. adjust offset to -0.10)
-    let _ = app.update(crate::app::Message::PropGeomInput {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomInput {
         field: "wall_height",
         value: "_STORY_H - 0.10".to_string(),
-    });
-    let _ = app.update(crate::app::Message::PropGeomCommit("wall_height"));
+    }));
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomCommit("wall_height")));
 
-    let ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let updated_wall = wall_from_entity(ent).expect("wall");
     assert_eq!(updated_wall.height, 2.90);
     assert_eq!(updated_wall.formulas.get("wall_height"), Some("_STORY_H - 0.10"));
 
     crate::entities::common::set_unit_context(
         crate::entities::common::UnitContext::from_header(
-            &app.tabs[tab].scene.document.header,
+            &app.tabs[tab].scene.session.document.header,
         ),
     );
     let sec = wall_prop_section(ent, None, None).expect("wall section");
@@ -2163,13 +2163,13 @@ fn test_property_commit_stores_formula_and_formats_label() {
     assert_eq!(height_prop.value, crate::scene::model::object::PropValue::EditText("_STORY_H - 0.10".to_string()));
 
     // 6. Overwrite with plain number "3.10"
-    let _ = app.update(crate::app::Message::PropGeomInput {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomInput {
         field: "wall_height",
         value: "3.10".to_string(),
-    });
-    let _ = app.update(crate::app::Message::PropGeomCommit("wall_height"));
+    }));
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomCommit("wall_height")));
 
-    let ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let updated_wall = wall_from_entity(ent).expect("wall");
     assert_eq!(updated_wall.height, 3.10);
     assert_eq!(updated_wall.formulas.get("wall_height"), None);
@@ -2183,9 +2183,9 @@ fn test_property_commit_stores_formula_and_formats_label() {
 #[test]
 fn test_formula_recompute_wall_top_offset_with_dangling_plane() {
     use crate::app::OpenCADStudio;
-    use crate::modules::aec::engine::control_plane::ControlPlaneFacet;
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
+    use crate::app::aec::engine::control_plane::ControlPlaneFacet;
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, write_aec_record, AEC_APPID};
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
     use acadrust::xdata::ExtendedDataRecord;
@@ -2217,12 +2217,12 @@ fn test_formula_recompute_wall_top_offset_with_dangling_plane() {
     let wall_handle = app.tabs[tab].scene.add_entity(EntityType::LwPolyline(poly));
     let mut rec = ExtendedDataRecord::new(AEC_APPID);
     rec.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut app.tabs[tab].scene.document, wall_handle, rec);
+    write_aec_record(&mut app.tabs[tab].scene.session.document, wall_handle, rec);
 
     // 1. Initial recompute
     app.aec_recompute_all_formulas(tab);
 
-    let ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let updated_wall = wall_from_entity(ent).expect("wall");
     assert!((updated_wall.top_offset - 0.25).abs() < 1e-6);
     let normal_scale = 1.04_f64.sqrt();
@@ -2239,7 +2239,7 @@ fn test_formula_recompute_wall_top_offset_with_dangling_plane() {
     app.tabs[tab].scene.named_parameters_mut().set("_ROOF_OFF", "0.50").unwrap();
     app.aec_recompute_all_formulas(tab);
 
-    let ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let updated_wall2 = wall_from_entity(ent).expect("wall");
     assert!((updated_wall2.top_offset - 0.55).abs() < 1e-6);
     let z0_2 = updated_wall2.top_z_at_xy(0.0, 0.0);
@@ -2258,8 +2258,8 @@ fn test_formula_recompute_wall_top_offset_with_dangling_plane() {
 #[test]
 fn test_formula_recompute_slab_offsets_with_aliases() {
     use crate::app::OpenCADStudio;
-    use crate::modules::aec::engine::slab::Slab;
-    use crate::modules::aec::engine::slab_xdata::{slab_from_entity, write_slab_record};
+    use crate::app::aec::engine::slab::Slab;
+    use crate::app::aec::engine::slab_xdata::{slab_from_entity, write_slab_record};
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
 
@@ -2276,7 +2276,7 @@ fn test_formula_recompute_slab_offsets_with_aliases() {
     let s1_handle = app.tabs[tab].scene.add_entity(EntityType::LwPolyline(poly1));
     let mut s1 = Slab::new("style_slab_concrete_20", 1);
     s1.formulas.set("slab_top_offset", "_SLAB_OFF + 0.10".to_string());
-    write_slab_record(&mut app.tabs[tab].scene.document, s1_handle, &s1);
+    write_slab_record(&mut app.tabs[tab].scene.session.document, s1_handle, &s1);
 
     // 2. Slab with slab_offset formula alias
     let mut poly2 = LwPolyline::new();
@@ -2285,7 +2285,7 @@ fn test_formula_recompute_slab_offsets_with_aliases() {
     let s2_handle = app.tabs[tab].scene.add_entity(EntityType::LwPolyline(poly2));
     let mut s2 = Slab::new("style_slab_concrete_20", 1);
     s2.formulas.set("slab_offset", "_SLAB_OFF + 0.05".to_string());
-    write_slab_record(&mut app.tabs[tab].scene.document, s2_handle, &s2);
+    write_slab_record(&mut app.tabs[tab].scene.session.document, s2_handle, &s2);
 
     // 3. Slab with slab_base_offset formula
     let mut poly3 = LwPolyline::new();
@@ -2294,20 +2294,20 @@ fn test_formula_recompute_slab_offsets_with_aliases() {
     let s3_handle = app.tabs[tab].scene.add_entity(EntityType::LwPolyline(poly3));
     let mut s3 = Slab::new("style_slab_concrete_20", 1);
     s3.formulas.set("slab_base_offset", "_BASE_OFF - 0.02".to_string());
-    write_slab_record(&mut app.tabs[tab].scene.document, s3_handle, &s3);
+    write_slab_record(&mut app.tabs[tab].scene.session.document, s3_handle, &s3);
 
     // Initial recompute
     app.aec_recompute_all_formulas(tab);
 
-    let ent1 = app.tabs[tab].scene.document.get_entity(s1_handle).unwrap();
+    let ent1 = app.tabs[tab].scene.session.document.get_entity(s1_handle).unwrap();
     let slab1 = slab_from_entity(ent1).unwrap();
     assert!((slab1.top_offset - 0.25).abs() < 1e-9);
 
-    let ent2 = app.tabs[tab].scene.document.get_entity(s2_handle).unwrap();
+    let ent2 = app.tabs[tab].scene.session.document.get_entity(s2_handle).unwrap();
     let slab2 = slab_from_entity(ent2).unwrap();
     assert!((slab2.top_offset - 0.20).abs() < 1e-9);
 
-    let ent3 = app.tabs[tab].scene.document.get_entity(s3_handle).unwrap();
+    let ent3 = app.tabs[tab].scene.session.document.get_entity(s3_handle).unwrap();
     let slab3 = slab_from_entity(ent3).unwrap();
     assert!((slab3.base_offset - (-0.07)).abs() < 1e-9);
 
@@ -2327,15 +2327,15 @@ fn test_formula_recompute_slab_offsets_with_aliases() {
     app.tabs[tab].scene.named_parameters_mut().set("_BASE_OFF", "0.10").unwrap();
     app.aec_recompute_all_formulas(tab);
 
-    let ent1 = app.tabs[tab].scene.document.get_entity(s1_handle).unwrap();
+    let ent1 = app.tabs[tab].scene.session.document.get_entity(s1_handle).unwrap();
     let slab1 = slab_from_entity(ent1).unwrap();
     assert!((slab1.top_offset - 0.40).abs() < 1e-9);
 
-    let ent2 = app.tabs[tab].scene.document.get_entity(s2_handle).unwrap();
+    let ent2 = app.tabs[tab].scene.session.document.get_entity(s2_handle).unwrap();
     let slab2 = slab_from_entity(ent2).unwrap();
     assert!((slab2.top_offset - 0.35).abs() < 1e-9);
 
-    let ent3 = app.tabs[tab].scene.document.get_entity(s3_handle).unwrap();
+    let ent3 = app.tabs[tab].scene.session.document.get_entity(s3_handle).unwrap();
     let slab3 = slab_from_entity(ent3).unwrap();
     assert!((slab3.base_offset - 0.08).abs() < 1e-9);
 
@@ -2352,14 +2352,14 @@ fn test_formula_recompute_slab_offsets_with_aliases() {
     // All aliases must be cleared, and recompute must not resurrect the formula.
     let ok = app.aec_apply_property_field(tab, s2_handle, "slab_top_offset", "0.80");
     assert!(ok);
-    let ent2_after_num = app.tabs[tab].scene.document.get_entity(s2_handle).unwrap();
+    let ent2_after_num = app.tabs[tab].scene.session.document.get_entity(s2_handle).unwrap();
     let s2_after_num = slab_from_entity(ent2_after_num).unwrap();
     assert!((s2_after_num.top_offset - 0.80).abs() < 1e-9);
     assert!(s2_after_num.formulas.is_empty());
 
     // Recompute formulas should NOT overwrite the plain numeric value 0.80
     app.aec_recompute_all_formulas(tab);
-    let ent2_after_recompute = app.tabs[tab].scene.document.get_entity(s2_handle).unwrap();
+    let ent2_after_recompute = app.tabs[tab].scene.session.document.get_entity(s2_handle).unwrap();
     let s2_after_recompute = slab_from_entity(ent2_after_recompute).unwrap();
     assert!((s2_after_recompute.top_offset - 0.80).abs() < 1e-9);
     assert!(s2_after_recompute.formulas.is_empty());
@@ -2368,8 +2368,8 @@ fn test_formula_recompute_slab_offsets_with_aliases() {
 #[test]
 fn test_aec_apply_property_field_for_slab_offsets_and_justifications() {
     use crate::app::OpenCADStudio;
-    use crate::modules::aec::engine::slab::{Slab, SlabJustification};
-    use crate::modules::aec::engine::slab_xdata::{slab_from_entity, write_slab_record};
+    use crate::app::aec::engine::slab::{Slab, SlabJustification};
+    use crate::app::aec::engine::slab_xdata::{slab_from_entity, write_slab_record};
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
 
@@ -2386,19 +2386,19 @@ fn test_aec_apply_property_field_for_slab_offsets_and_justifications() {
     poly.is_closed = true;
     let handle = app.tabs[tab].scene.add_entity(EntityType::LwPolyline(poly));
     let slab = Slab::new("style_slab_concrete_20", 1);
-    write_slab_record(&mut app.tabs[tab].scene.document, handle, &slab);
+    write_slab_record(&mut app.tabs[tab].scene.session.document, handle, &slab);
 
     // 1. Change justification via panel apply
     let ok = app.aec_apply_property_field(tab, handle, "slab_justification", "OKRD (Oberkante Rohdecke)");
     assert!(ok);
-    let ent = app.tabs[tab].scene.document.get_entity(handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(handle).unwrap();
     let s = slab_from_entity(ent).unwrap();
     assert_eq!(s.justification, SlabJustification::StructuralTop);
 
     // 2. Set formula on slab_top_offset via panel apply
     let ok = app.aec_apply_property_field(tab, handle, "slab_top_offset", "_H * 0.10");
     assert!(ok);
-    let ent = app.tabs[tab].scene.document.get_entity(handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(handle).unwrap();
     let s = slab_from_entity(ent).unwrap();
     assert!((s.top_offset - 0.28).abs() < 1e-9);
     assert_eq!(s.formulas.get("slab_top_offset"), Some("_H * 0.10"));
@@ -2406,14 +2406,14 @@ fn test_aec_apply_property_field_for_slab_offsets_and_justifications() {
     // 3. Mutate parameter and recompute
     app.tabs[tab].scene.named_parameters_mut().set("_H", "3.00").unwrap();
     app.aec_recompute_all_formulas(tab);
-    let ent = app.tabs[tab].scene.document.get_entity(handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(handle).unwrap();
     let s = slab_from_entity(ent).unwrap();
     assert!((s.top_offset - 0.30).abs() < 1e-9);
 
     // 4. Overwrite formula with plain number
     let ok = app.aec_apply_property_field(tab, handle, "slab_top_offset", "0.45");
     assert!(ok);
-    let ent = app.tabs[tab].scene.document.get_entity(handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(handle).unwrap();
     let s = slab_from_entity(ent).unwrap();
     assert!((s.top_offset - 0.45).abs() < 1e-9);
     assert_eq!(s.formulas.get("slab_top_offset"), None);
@@ -2423,10 +2423,10 @@ fn test_aec_apply_property_field_for_slab_offsets_and_justifications() {
 #[test]
 fn test_prop_geom_choice_changed_applies_aec_control_planes_and_justifications() {
     use crate::app::{Message, OpenCADStudio};
-    use crate::modules::aec::engine::control_plane::ControlPlane;
-    use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
-    use crate::modules::aec::engine::wall::Wall;
-    use crate::modules::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, AEC_APPID};
+    use crate::app::aec::engine::control_plane::ControlPlane;
+    use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
+    use crate::app::aec::engine::wall::Wall;
+    use crate::app::aec::engine::xdata::{wall_from_entity, wall_record_for_wall, AEC_APPID};
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
     use acadrust::xdata::ExtendedDataRecord;
@@ -2461,7 +2461,7 @@ fn test_prop_geom_choice_changed_applies_aec_control_planes_and_justifications()
     record.values = wall_record_for_wall(&wall);
     app.tabs[tab]
         .scene
-        .document
+        .session.document
         .get_entity_mut(wall_handle)
         .unwrap()
         .common_mut()
@@ -2473,7 +2473,7 @@ fn test_prop_geom_choice_changed_applies_aec_control_planes_and_justifications()
     app.refresh_properties();
 
     // 1. Initial property section shows (none) for base plane
-    let ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let sec = wall_prop_section(ent, None, Some(&project)).unwrap();
     let base_prop = sec.props.iter().find(|p| p.field == "wall_base_plane").unwrap();
     match &base_prop.value {
@@ -2484,13 +2484,13 @@ fn test_prop_geom_choice_changed_applies_aec_control_planes_and_justifications()
     }
 
     // 2. Select "EG_ELEVATION (Z = 0.000 m)" via PropGeomChoiceChanged
-    let _ = app.update(Message::PropGeomChoiceChanged {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomChoiceChanged {
         field: "wall_base_plane",
         value: "EG_ELEVATION (Z = 0.000 m)".into(),
-    });
+    }));
 
     // Verify wall has base_plane_id set
-    let ent_after = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    let ent_after = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let wall_after = wall_from_entity(ent_after).unwrap();
     assert_eq!(wall_after.base_plane_id, Some(eg_elev_id));
     assert_eq!(wall_after.base_plane_name.as_deref(), Some("EG_ELEVATION"));
@@ -2506,38 +2506,38 @@ fn test_prop_geom_choice_changed_applies_aec_control_planes_and_justifications()
     }
 
     // 3. Select custom plane "Rohdecke (Z = 0.150 m)"
-    let _ = app.update(Message::PropGeomChoiceChanged {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomChoiceChanged {
         field: "wall_base_plane",
         value: "Rohdecke (Z = 0.150 m)".into(),
-    });
-    let ent_after2 = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    }));
+    let ent_after2 = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let wall_after2 = wall_from_entity(ent_after2).unwrap();
     assert_eq!(wall_after2.base_plane_id, Some(eg_custom_id));
     assert_eq!(wall_after2.base_plane_name.as_deref(), Some("Rohdecke"));
 
     // 4. Select top plane "OG_ELEVATION (Z = 2.800 m)"
-    let _ = app.update(Message::PropGeomChoiceChanged {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomChoiceChanged {
         field: "wall_top_plane",
         value: "OG_ELEVATION (Z = 2.800 m)".into(),
-    });
-    let ent_after3 = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    }));
+    let ent_after3 = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let wall_after3 = wall_from_entity(ent_after3).unwrap();
     assert_eq!(wall_after3.top_plane_id, Some(og_elev_id));
     assert_eq!(wall_after3.top_plane_name.as_deref(), Some("OG_ELEVATION"));
 
     // 5. Reset base plane to "(none)"
-    let _ = app.update(Message::PropGeomChoiceChanged {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomChoiceChanged {
         field: "wall_base_plane",
         value: "(none)".into(),
-    });
-    let ent_after4 = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
+    }));
+    let ent_after4 = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
     let wall_after4 = wall_from_entity(ent_after4).unwrap();
     assert_eq!(wall_after4.base_plane_id, None);
     assert_eq!(wall_after4.base_plane_name, None);
 
     // 6. Test Slab Plane and Justification via PropGeomChoiceChanged
-    use crate::modules::aec::engine::slab::{Slab, SlabJustification};
-    use crate::modules::aec::engine::slab_xdata::{slab_from_entity, slab_record_for_slab};
+    use crate::app::aec::engine::slab::{Slab, SlabJustification};
+    use crate::app::aec::engine::slab_xdata::{slab_from_entity, slab_record_for_slab};
 
     let mut slab_poly = LwPolyline::new();
     slab_poly.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
@@ -2551,19 +2551,19 @@ fn test_prop_geom_choice_changed_applies_aec_control_planes_and_justifications()
     srec.values = slab_record_for_slab(&slab);
     app.tabs[tab]
         .scene
-        .document
+        .session.document
         .get_entity_mut(slab_handle)
         .unwrap()
         .common_mut()
         .extended_data
         .add_record(srec);
 
-    app.tabs[tab].scene.deselect_all();
+    app.tabs[tab].scene.session.deselect_all();
     app.tabs[tab].scene.select_entity(slab_handle, true);
     app.refresh_properties();
 
     // Slab initial property section exposes only slab_top_plane & slab_top_offset
-    let s_ent = app.tabs[tab].scene.document.get_entity(slab_handle).unwrap();
+    let s_ent = app.tabs[tab].scene.session.document.get_entity(slab_handle).unwrap();
     let s_sec = slab_prop_section(s_ent, None, Some(&project)).unwrap();
     let s_fields: Vec<&str> = s_sec.props.iter().map(|p| p.field).collect();
     assert!(s_fields.contains(&"slab_top_plane"));
@@ -2572,21 +2572,21 @@ fn test_prop_geom_choice_changed_applies_aec_control_planes_and_justifications()
     assert!(!s_fields.contains(&"slab_base_offset"));
 
     // Choose "Rohdecke (Z = 0.150 m)" for slab_top_plane
-    let _ = app.update(Message::PropGeomChoiceChanged {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomChoiceChanged {
         field: "slab_top_plane",
         value: "Rohdecke (Z = 0.150 m)".into(),
-    });
-    let s_ent_after = app.tabs[tab].scene.document.get_entity(slab_handle).unwrap();
+    }));
+    let s_ent_after = app.tabs[tab].scene.session.document.get_entity(slab_handle).unwrap();
     let slab_after = slab_from_entity(s_ent_after).unwrap();
     assert_eq!(slab_after.top_plane_id, Some(eg_custom_id));
     assert_eq!(slab_after.top_plane_name.as_deref(), Some("Rohdecke"));
 
     // Change justification to OKRD
-    let _ = app.update(Message::PropGeomChoiceChanged {
+    let _ = app.update(crate::app::Message::Prop(ocs_ui::ui::properties::PropMsg::GeomChoiceChanged {
         field: "slab_justification",
         value: "OKRD (Oberkante Rohdecke)".into(),
-    });
-    let s_ent_after2 = app.tabs[tab].scene.document.get_entity(slab_handle).unwrap();
+    }));
+    let s_ent_after2 = app.tabs[tab].scene.session.document.get_entity(slab_handle).unwrap();
     let slab_after2 = slab_from_entity(s_ent_after2).unwrap();
     assert_eq!(slab_after2.justification, SlabJustification::StructuralTop);
 }

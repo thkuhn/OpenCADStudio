@@ -3,7 +3,7 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_storey_settings(&mut self, msg: AecMessage) -> Task<Message> {
@@ -40,13 +40,13 @@ impl OpenCADStudio {
                     }
                     self.aec.aec_storey_settings_facet_z = facet_z_map;
                 }
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StoreySettings));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::StoreySettings));
                 Task::none()
             }
             AecMessage::AecStoreySettingsClose => {
                 self.aec_reset_control_plane_highlights();
                 self.aec.aec_storey_settings_target = None;
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::ProjectExplorer));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::ProjectExplorer));
                 Task::none()
             }
             AecMessage::AecStoreySettingsSave(bid, sid) => {
@@ -172,7 +172,7 @@ impl OpenCADStudio {
                     let rel = rel.unwrap_or(0.0);
                     let z = s.derived_elevation() + rel;
                     let plane =
-                        crate::modules::aec::engine::control_plane::ControlPlane::horizontal(
+                        crate::app::aec::engine::control_plane::ControlPlane::horizontal(
                             name, z,
                         );
                     added_id = Some(plane.id);
@@ -194,10 +194,10 @@ impl OpenCADStudio {
                 let tab = self.active_tab;
                 let mut deleted = false;
                 self.with_storey_mut(bid, sid, |s| {
-                    deleted = crate::modules::aec::project::wall_planes::delete_control_plane_from_storey(s, pid);
+                    deleted = crate::app::aec::project::wall_planes::delete_control_plane_from_storey(s, pid);
                 });
                 if deleted {
-                    crate::modules::aec::project::preview::erase_plane_previews_if_tagged(
+                    crate::app::aec::project::preview::erase_plane_previews_if_tagged(
                         &mut self.tabs[tab].scene,
                         pid,
                     );
@@ -279,7 +279,7 @@ impl OpenCADStudio {
                 self.commit_storey_settings_buffers(bid, sid);
                 self.aec_project_explorer_persist_if_pathed();
                 self.active_modal = None;
-                let cmd = crate::modules::aec::project::plane_facet::PlaneFacetCommand::with_target(bid, sid, pid);
+                let cmd = crate::app::aec::project::plane_facet::PlaneFacetCommand::with_target(bid, sid, pid);
                 self.command_line.push_info(&cmd.prompt());
                 let tab = self.active_tab;
                 self.tabs[tab].active_cmd = Some(Box::new(cmd));
@@ -289,7 +289,7 @@ impl OpenCADStudio {
                 self.commit_storey_settings_buffers(bid, sid);
                 self.aec_project_explorer_persist_if_pathed();
                 self.active_modal = None;
-                let cmd = crate::modules::aec::project::plane_assign::PlaneAssignCommand::with_target(bid, sid, pid);
+                let cmd = crate::app::aec::project::plane_assign::PlaneAssignCommand::with_target(bid, sid, pid);
                 self.command_line.push_info(&cmd.prompt());
                 let tab = self.active_tab;
                 self.tabs[tab].active_cmd = Some(Box::new(cmd));
@@ -305,7 +305,7 @@ impl OpenCADStudio {
                     if let Some(p) = storey.plane(pid) {
                         plane_name = p.name.clone();
                     }
-                    let touched = crate::modules::aec::project::preview::highlight_control_plane(
+                    let touched = crate::app::aec::project::preview::highlight_control_plane(
                         &mut self.tabs[tab].scene,
                         &storey,
                         pid,
@@ -330,7 +330,7 @@ impl OpenCADStudio {
                         std::thread::sleep(std::time::Duration::from_millis(2000));
                         epoch
                     },
-                    |e| Message::Aec(AecMessage::AecResetControlPlaneHighlights(e)),
+                    |e| crate::app::aec::msg(AecMessage::AecResetControlPlaneHighlights(e)),
                 )
             }
             AecMessage::AecStoreySettingsFacetName(bid, sid, pid, f_idx, name) => {
@@ -363,7 +363,7 @@ impl OpenCADStudio {
                     }
                 });
                 if let Some(h) = removed_handle {
-                    crate::modules::aec::project::preview::erase_facet_preview_if_tagged(
+                    crate::app::aec::project::preview::erase_facet_preview_if_tagged(
                         &mut self.tabs[tab].scene,
                         pid,
                         h,
@@ -385,7 +385,7 @@ impl OpenCADStudio {
                             facet_name = f.name.clone();
                         }
                     }
-                    let touched = crate::modules::aec::project::preview::highlight_control_plane_facet(
+                    let touched = crate::app::aec::project::preview::highlight_control_plane_facet(
                         &mut self.tabs[tab].scene,
                         &storey,
                         pid,
@@ -411,7 +411,7 @@ impl OpenCADStudio {
                         std::thread::sleep(std::time::Duration::from_millis(2000));
                         epoch
                     },
-                    |e| Message::Aec(AecMessage::AecResetControlPlaneHighlights(e)),
+                    |e| crate::app::aec::msg(AecMessage::AecResetControlPlaneHighlights(e)),
                 )
             }
             AecMessage::AecResetControlPlaneHighlights(epoch) => {

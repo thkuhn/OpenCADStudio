@@ -119,15 +119,15 @@ pub fn regenerate_carrier(
     viewpoints: &[Viewpoint],
     model_views: &[ModelView],
     scene: &SceneGeometryCollector,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> Result<usize, ValidationError> {
     let mut carrier = find_view_carrier_by_handle(doc, carrier_handle).ok_or_else(|| {
         ValidationError(format!("carrier handle {:?} not found", carrier_handle))
     })?;
 
-    let embedded_defs = crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(doc, carrier_handle);
+    let embedded_defs = crate::app::aec::engine::views::carrier::read_view_carrier_definitions(doc, carrier_handle);
 
     let vp_found = viewpoints
         .iter()
@@ -150,10 +150,10 @@ pub fn regenerate_carrier(
     })?;
 
     let target_view_type = match &vp.kind {
-        ViewKind::Section { .. } => crate::modules::aec::engine::plan_view::ViewType::Section,
-        ViewKind::Elevation { .. } => crate::modules::aec::engine::plan_view::ViewType::Elevation,
+        ViewKind::Section { .. } => crate::app::aec::engine::plan_view::ViewType::Section,
+        ViewKind::Elevation { .. } => crate::app::aec::engine::plan_view::ViewType::Elevation,
         ViewKind::FloorPlan { .. } | ViewKind::ReflectedCeilingPlan { .. } => {
-            crate::modules::aec::engine::plan_view::ViewType::FloorPlan
+            crate::app::aec::engine::plan_view::ViewType::FloorPlan
         }
     };
     // A generated view keeps the plan art stored on it. Switching the drawing's
@@ -206,7 +206,7 @@ pub fn regenerate_carrier(
         }
     };
 
-    crate::modules::aec::engine::views::carrier::write_view_carrier_definitions(doc, carrier_handle, &vp, &mv);
+    crate::app::aec::engine::views::carrier::write_view_carrier_definitions(doc, carrier_handle, &vp, &mv);
     sync_carrier_primitives(doc, &mut carrier, &primitives)?;
 
     Ok(1)
@@ -222,8 +222,8 @@ pub fn regenerate_or_mark_outdated(
     vp: &Viewpoint,
     mv: &ModelView,
 ) -> bool {
-    let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     regenerate_or_mark_outdated_with_libraries(
         doc,
         carrier_handle,
@@ -240,8 +240,8 @@ pub fn regenerate_or_mark_outdated_with_libraries(
     carrier_handle: Handle,
     vp: &Viewpoint,
     mv: &ModelView,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> bool {
     let collector = SceneGeometryCollector::collect_from_document(doc, ModelId::new());
@@ -273,8 +273,8 @@ pub fn update_carrier_by_id(
     viewpoints: &[Viewpoint],
     model_views: &[ModelView],
     scene: &SceneGeometryCollector,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> Result<usize, ValidationError> {
     let carriers = find_view_carriers_for_model_view(doc, model_view_id);
@@ -303,8 +303,8 @@ pub fn update_outdated_automatic_carriers(
     model_views: &[ModelView],
     scene: &SceneGeometryCollector,
 ) -> Result<usize, ValidationError> {
-    let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-    let style_library = crate::modules::aec::engine::library::seed_default_library();
+    let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+    let style_library = crate::app::aec::engine::library::seed_default_library();
     update_outdated_automatic_carriers_with_libraries(
         doc,
         viewpoints,
@@ -321,8 +321,8 @@ pub fn update_outdated_automatic_carriers_with_libraries(
     viewpoints: &[Viewpoint],
     model_views: &[ModelView],
     scene: &SceneGeometryCollector,
-    display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-    style_library: &crate::modules::aec::engine::library::StyleLibrary,
+    display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+    style_library: &crate::app::aec::engine::library::StyleLibrary,
     active_name: Option<&str>,
 ) -> Result<usize, ValidationError> {
     let carriers = all_view_carriers(doc);
@@ -351,13 +351,13 @@ pub fn update_outdated_automatic_carriers_with_libraries(
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
-    use crate::modules::aec::engine::plan_view::PlanPhase;
-    use crate::modules::aec::engine::views::carrier::create_view_carrier;
-    use crate::modules::aec::engine::views::model_view::{DetailPolicy, ViewRevisions};
-    use crate::modules::aec::engine::views::scene_collector::CollectedWall;
-    use crate::modules::aec::engine::views::viewpoint::{SectionPath, VerticalRange, ViewAxes, ViewOrigin};
-    use crate::modules::aec::engine::views::{ElementId, Metres, ModelId, ModelViewId, Point2, Point3, Revision, ScaleDenominator, Vector2, ViewpointId, ViewProfileId};
-    use crate::modules::aec::engine::wall::WallJustification;
+    use crate::app::aec::engine::plan_view::PlanPhase;
+    use crate::app::aec::engine::views::carrier::create_view_carrier;
+    use crate::app::aec::engine::views::model_view::{DetailPolicy, ViewRevisions};
+    use crate::app::aec::engine::views::scene_collector::CollectedWall;
+    use crate::app::aec::engine::views::viewpoint::{SectionPath, VerticalRange, ViewAxes, ViewOrigin};
+    use crate::app::aec::engine::views::{ElementId, Metres, ModelId, ModelViewId, Point2, Point3, Revision, ScaleDenominator, Vector2, ViewpointId, ViewProfileId};
+    use crate::app::aec::engine::wall::WallJustification;
 
     #[test]
     fn test_mark_dirty_and_update_automatic_carrier() {
@@ -420,7 +420,7 @@ mod tests {
         legacy_dimension.common_mut().handle = legacy_dimension_handle;
         legacy_dimension.common_mut().layer = "AEC_VIEW_DIM".to_string();
         doc.add_entity(legacy_dimension).unwrap();
-        crate::modules::aec::engine::owner_index::add_child(
+        crate::app::aec::engine::owner_index::add_child(
             &mut doc,
             carrier.handle,
             legacy_dimension_handle,
@@ -429,7 +429,7 @@ mod tests {
         assert!(!carrier.is_outdated);
 
         let elem = ElementRef::new(ModelId::new(), ElementId::new());
-        let layer = crate::modules::aec::engine::views::scene_collector::CollectedWallLayer {
+        let layer = crate::app::aec::engine::views::scene_collector::CollectedWallLayer {
             material: "Concrete".into(),
             thickness: 0.24,
             function: "Structural".into(),
@@ -438,7 +438,7 @@ mod tests {
             top_offset: 0.0,
             hatch_override: None,
             layer_id: uuid::Uuid::new_v4(),
-            component_id: crate::modules::aec::engine::views::ComponentId::new(),
+            component_id: crate::app::aec::engine::views::ComponentId::new(),
             is_structural: true,
         };
         let wall = CollectedWall {
@@ -485,9 +485,9 @@ mod tests {
 
     #[test]
     fn regenerate_keeps_the_stored_plan_when_the_drawing_plan_changes() {
-        use crate::modules::aec::engine::library::DisplayConfigLibrary;
-        use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
-        use crate::modules::aec::engine::views::carrier::{
+        use crate::app::aec::engine::library::DisplayConfigLibrary;
+        use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+        use crate::app::aec::engine::views::carrier::{
             read_view_carrier_definitions, write_view_carrier_definitions,
         };
 
@@ -550,7 +550,7 @@ mod tests {
         .expect("carrier");
         write_view_carrier_definitions(&mut doc, carrier.handle, &vp, &mv);
         let scene = SceneGeometryCollector::default();
-        let styles = crate::modules::aec::engine::library::seed_default_library();
+        let styles = crate::app::aec::engine::library::seed_default_library();
         regenerate_carrier(
             &mut doc,
             carrier.handle,

@@ -23,7 +23,7 @@ pub fn aec_entity_title(
     }
     if let Some(owner) = slab_package::slab_opening_owner_if_any(scene, handle) {
         if scene
-            .document
+            .session.document
             .get_entity(owner)
             .and_then(slab_xdata::slab_opening_from_entity)
             .is_some()
@@ -33,7 +33,7 @@ pub fn aec_entity_title(
     }
     if slab_package::is_slab_derived(scene, handle)
         && scene
-            .document
+            .session.document
             .get_entity(slab_package::resolve_slab_package(scene, handle))
             .and_then(slab_xdata::slab_from_entity)
             .is_some()
@@ -49,7 +49,7 @@ pub fn aec_entity_title(
         return Some(name);
     }
     if let Some(owner) = opening_display::opening_owner_if_any(scene, handle) {
-        if let Some(owner_ent) = scene.document.get_entity(owner) {
+        if let Some(owner_ent) = scene.session.document.get_entity(owner) {
             if let Some(opening) = opening_xdata::opening_from_entity(owner_ent, owner) {
                 let name = match opening.kind {
                     OpeningKind::Window => crate::tr!("aec", "window-title"),
@@ -63,15 +63,15 @@ pub fn aec_entity_title(
     if storey_xdata::storey_from_entity(entity).is_some() {
         return Some(crate::tr!("aec", "storey-title"));
     }
-    if crate::modules::aec::project::preview::control_plane_from_entity(entity).is_some() {
+    if crate::app::aec::project::preview::control_plane_from_entity(entity).is_some() {
         return Some(crate::tr!("aec", "control-plane"));
     }
-    if crate::modules::aec::engine::views::carrier::read_view_carrier(&scene.document, entity).is_some()
-        || crate::modules::aec::engine::views::carrier::badge_carrier_handle(entity).is_some()
+    if crate::app::aec::engine::views::carrier::read_view_carrier(&scene.session.document, entity).is_some()
+        || crate::app::aec::engine::views::carrier::badge_carrier_handle(entity).is_some()
     {
         return Some(crate::tr!("aec", "view-carrier-title"));
     }
-    if let Some(marker) = crate::modules::aec::views::din1356::read_section_marker(&scene.document, entity) {
+    if let Some(marker) = crate::app::aec::views::din1356::read_section_marker(&scene.session.document, entity) {
         return Some(if marker.is_elevation {
             crate::tr!("aec", "elevation-marker-title")
         } else {
@@ -80,8 +80,8 @@ pub fn aec_entity_title(
     }
     if let Some(marker_owner) = resolve_section_marker_package(scene, handle) {
         if marker_owner != handle {
-            if let Some(owner_ent) = scene.document.get_entity(marker_owner) {
-                if let Some(marker) = crate::modules::aec::views::din1356::read_section_marker(&scene.document, owner_ent) {
+            if let Some(owner_ent) = scene.session.document.get_entity(marker_owner) {
+                if let Some(marker) = crate::app::aec::views::din1356::read_section_marker(&scene.session.document, owner_ent) {
                     return Some(if marker.is_elevation {
                         crate::tr!("aec", "elevation-marker-title")
                     } else {
@@ -92,8 +92,8 @@ pub fn aec_entity_title(
         }
     }
     if entity.common().extended_data.records().iter().any(|r| {
-        r.application_name == crate::modules::aec::engine::xdata::AEC_APPID
-            && matches!(r.values.first(), Some(acadrust::xdata::XDataValue::String(s)) if s == crate::modules::aec::engine::views::carrier::DERIVED_PRIMITIVE_TAG)
+        r.application_name == crate::app::aec::engine::xdata::AEC_APPID
+            && matches!(r.values.first(), Some(acadrust::xdata::XDataValue::String(s)) if s == crate::app::aec::engine::views::carrier::DERIVED_PRIMITIVE_TAG)
     }) {
         return Some("AEC Assoziiertes Bauteil".to_string());
     }
@@ -120,7 +120,7 @@ pub fn collapse_selection_to_aec_package<'a>(
     for (handle, entity) in selected {
         let owner_handle = resolve_aec_package(scene, handle);
         if seen.insert(owner_handle) {
-            if let Some(owner_entity) = scene.document.get_entity(owner_handle) {
+            if let Some(owner_entity) = scene.session.document.get_entity(owner_handle) {
                 collapsed.push((owner_handle, owner_entity));
             } else {
                 collapsed.push((handle, entity));
@@ -177,11 +177,11 @@ pub fn collapse_selection_to_aec_package<'a>(
 
 pub fn session_styles_for_scene(
     scene: &crate::scene::Scene,
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> Option<StyleLibrary> {
     let extracted = xdata::extract_style_library_from_scene(scene);
     let session =
-        crate::modules::aec::engine::library::session_library_excluding_existing(&extracted, project);
+        crate::app::aec::engine::library::session_library_excluding_existing(&extracted, project);
     if session.materials.is_empty()
         && session.wall_styles.is_empty()
         && session.opening_styles.is_empty()
@@ -195,13 +195,13 @@ pub fn session_styles_for_scene(
 
 pub fn on_document_loaded(
     scene: &crate::scene::Scene,
-    project: Option<&crate::modules::aec::engine::project::ProjectFile>,
+    project: Option<&crate::app::aec::engine::project::ProjectFile>,
 ) -> (
-    crate::modules::aec::engine::library::DisplayConfigLibrary,
+    crate::app::aec::engine::library::DisplayConfigLibrary,
     Option<StyleLibrary>,
 ) {
     let plan_library =
-        crate::modules::aec::engine::project::resolve_display_config_library(project);
+        crate::app::aec::engine::project::resolve_display_config_library(project);
     (plan_library, session_styles_for_scene(scene, project))
 }
 
@@ -210,16 +210,16 @@ pub fn is_wall_derived_non_axis(scene: &crate::scene::Scene, handle: Handle) -> 
 }
 
 pub fn resolve_section_marker_package(scene: &crate::scene::Scene, handle: Handle) -> Option<Handle> {
-    let ent = scene.document.get_entity(handle)?;
-    if crate::modules::aec::views::din1356::read_section_marker(&scene.document, ent).is_some() {
+    let ent = scene.session.document.get_entity(handle)?;
+    if crate::app::aec::views::din1356::read_section_marker(&scene.session.document, ent).is_some() {
         return Some(handle);
     }
-    let owner = crate::modules::aec::views::din1356::section_marker_owner_from_entity(ent)?;
+    let owner = crate::app::aec::views::din1356::section_marker_owner_from_entity(ent)?;
     if scene
-        .document
+        .session.document
         .get_entity(owner)
         .is_some_and(|owner_ent| {
-            crate::modules::aec::views::din1356::read_section_marker(&scene.document, owner_ent)
+            crate::app::aec::views::din1356::read_section_marker(&scene.session.document, owner_ent)
                 .is_some()
         })
     {
@@ -244,8 +244,8 @@ pub fn expand_handles_for_section_marker_packages(
             if seen.insert(owner) {
                 out.push(owner);
             }
-            for child in crate::modules::aec::engine::owner_index::children_of(&scene.document, owner) {
-                if scene.document.get_entity(child).is_some() && seen.insert(child) {
+            for child in crate::app::aec::engine::owner_index::children_of(&scene.session.document, owner) {
+                if scene.session.document.get_entity(child).is_some() && seen.insert(child) {
                     out.push(child);
                 }
             }
@@ -257,8 +257,8 @@ pub fn expand_handles_for_section_marker_packages(
 }
 
 pub fn is_aec_derived_non_carrier(scene: &crate::scene::Scene, handle: Handle) -> bool {
-    if let Some(ent) = scene.document.get_entity(handle) {
-        if crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(ent).is_some() {
+    if let Some(ent) = scene.session.document.get_entity(handle) {
+        if crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(ent).is_some() {
             return false;
         }
     }
@@ -266,7 +266,7 @@ pub fn is_aec_derived_non_carrier(scene: &crate::scene::Scene, handle: Handle) -
         || slab_package::is_slab_derived(scene, handle)
         || slab_package::slab_opening_owner_if_any(scene, handle).is_some_and(|owner| owner != handle)
         || opening_display::opening_owner_if_any(scene, handle).is_some_and(|owner| owner != handle)
-        || scene.document.get_entity(handle).map(room_package::is_room_derived).unwrap_or(false)
+        || scene.session.document.get_entity(handle).map(room_package::is_room_derived).unwrap_or(false)
         || is_section_marker_derived(scene, handle)
 }
 
@@ -282,11 +282,11 @@ pub fn expand_handles_for_aec_packages(scene: &crate::scene::Scene, handles: &[H
 }
 
 pub fn resolve_aec_package(scene: &crate::scene::Scene, handle: Handle) -> Handle {
-    if let Some(ent) = scene.document.get_entity(handle) {
-        if let Some(owner) = crate::modules::aec::engine::views::carrier::badge_carrier_handle(ent) {
+    if let Some(ent) = scene.session.document.get_entity(handle) {
+        if let Some(owner) = crate::app::aec::engine::views::carrier::badge_carrier_handle(ent) {
             return owner;
         }
-        if crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(ent).is_some() {
+        if crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(ent).is_some() {
             return handle;
         }
     }
@@ -296,7 +296,7 @@ pub fn resolve_aec_package(scene: &crate::scene::Scene, handle: Handle) -> Handl
     if let Some(slab_opening_owner) = slab_package::slab_opening_owner_if_any(scene, handle) {
         return slab_opening_owner;
     }
-    if let Some(ent) = scene.document.get_entity(handle) {
+    if let Some(ent) = scene.session.document.get_entity(handle) {
         if let Some(room_owner) = room_package::resolve_room_package(ent) {
             return room_owner;
         }
@@ -330,7 +330,7 @@ pub fn single_selected_package(
     owners.first().copied().filter(|owner| {
         !owner.is_null()
             && owners.iter().all(|h| h == owner)
-            && scene.document.get_entity(*owner).is_some_and(|e| {
+            && scene.session.document.get_entity(*owner).is_some_and(|e| {
                 wall_from_entity(e)
                     || slab_from_entity(e)
                     || slab_opening_from_entity(e)
@@ -342,7 +342,7 @@ pub fn single_selected_package(
 /// Expands an erase selection with derived AEC handles and unregisters
 /// erased walls from their storeys.
 pub fn prepare_erase_handles(scene: &mut crate::scene::Scene, handles: &mut Vec<Handle>) {
-    use crate::modules::aec::engine::{room_package, slab_package, storey_xdata, wall_package};
+    use crate::app::aec::engine::{room_package, slab_package, storey_xdata, wall_package};
     wall_package::expand_with_wall_derived_handles(scene, handles);
     slab_package::expand_with_slab_derived_handles(scene, handles);
     room_package::expand_with_room_derived_handles(scene, handles);
@@ -377,7 +377,7 @@ pub fn selection_is_all_walls(
     for h in handles {
         any = true;
         let resolved = wall_package::resolve_wall_package(scene, h);
-        let Some(entity) = scene.document.get_entity(resolved) else {
+        let Some(entity) = scene.session.document.get_entity(resolved) else {
             return false;
         };
         if xdata::wall_from_entity(entity).is_none() {

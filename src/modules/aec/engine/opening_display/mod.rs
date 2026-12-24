@@ -11,12 +11,12 @@ use acadrust::xdata::{ExtendedDataRecord, XDataValue};
 use acadrust::{EntityType, Handle};
 use glam::DVec3;
 
-use crate::modules::aec::engine::display_component::{ComponentRuleSet, OpeningComponentSlot};
-use crate::modules::aec::engine::opening_shape::OpeningShape;
-use crate::modules::aec::engine::construction_grid::{
+use crate::app::aec::engine::display_component::{ComponentRuleSet, OpeningComponentSlot};
+use crate::app::aec::engine::opening_shape::OpeningShape;
+use crate::app::aec::engine::construction_grid::{
     omits_threshold, resolve_grid, BarAxis, ConstructionGrid, ResolvedGrid, TrackEnd, TrackMeeting,
 };
-use crate::modules::aec::engine::opening_style::{
+use crate::app::aec::engine::opening_style::{
     apply_plan_visibility, construction_from_division, default_slots_for_kind,
     default_style_for_kind, effective_slots_for_plan, project_division_sized, BlockPlacementMode,
     DivisionGrid, DivisionLevel,
@@ -25,18 +25,18 @@ use crate::modules::aec::engine::opening_style::{
     OpeningGenerator, OpeningStyle, SlotGeometry, LeafOperation, DEFAULT_FRAME_THICKNESS,
     DEFAULT_OPENING_ANGLE_DEG,
 };
-use crate::modules::aec::engine::section_profile::{resolve_section, ResolvedSection};
-use crate::modules::aec::engine::opening_xdata::{
+use crate::app::aec::engine::section_profile::{resolve_section, ResolvedSection};
+use crate::app::aec::engine::opening_xdata::{
     opening_from_entity, openings_for_host_wall, write_opening_instance,
 };
-use crate::modules::aec::engine::openings::{
+use crate::app::aec::engine::openings::{
     point_and_tangent_at_distance, Opening, OpeningKind, SwingSide,
 };
-use crate::modules::aec::engine::wall_package::resolve_wall_package;
-use crate::modules::aec::engine::xdata::{
+use crate::app::aec::engine::wall_package::resolve_wall_package;
+use crate::app::aec::engine::xdata::{
     get_wall_vertices, wall_from_entity, write_aec_record, AEC_APPID,
 };
-use crate::modules::aec::engine::{self, StyleLibrary};
+use crate::app::aec::engine::{self, StyleLibrary};
 use crate::scene::model::hatch_model::{HatchModel, HatchPattern};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;

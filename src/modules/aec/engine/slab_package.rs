@@ -86,7 +86,7 @@ pub fn write_slab_display_tag(
     record.add_value(XDataValue::String("SLAB_REP".to_string()));
     record.add_value(XDataValue::Handle(slab_handle));
     record.add_value(XDataValue::String(role.to_string()));
-    write_aec_record(&mut scene.document, handle, record);
+    write_aec_record(&mut scene.session.document, handle, record);
 }
 
 /// Tag `handle` as a display child of the opening at `opening_handle` (`SLAB_OPENING_REP` + owner handle + role).
@@ -100,7 +100,7 @@ pub fn write_slab_opening_display_tag(
     record.add_value(XDataValue::String("SLAB_OPENING_REP".to_string()));
     record.add_value(XDataValue::Handle(opening_handle));
     record.add_value(XDataValue::String(role.to_string()));
-    write_aec_record(&mut scene.document, handle, record);
+    write_aec_record(&mut scene.session.document, handle, record);
 }
 
 /// Collects all derived display child handles for a slab carrier entity.
@@ -109,16 +109,16 @@ pub fn write_slab_opening_display_tag(
 /// that slab regeneration does not erase associative openings.
 pub fn collect_slab_display_children(scene: &Scene, owner: Handle) -> Vec<Handle> {
     let mut out = Vec::new();
-    if let Some(entity) = scene.document.get_entity(owner) {
+    if let Some(entity) = scene.session.document.get_entity(owner) {
         if let Some(slab) = slab_from_entity(entity) {
             out.extend(slab.derived_handles);
         }
     }
-    for h in owner_index::children_of(&scene.document, owner) {
+    for h in owner_index::children_of(&scene.session.document, owner) {
         if out.contains(&h) {
             continue;
         }
-        if let Some(entity) = scene.document.get_entity(h) {
+        if let Some(entity) = scene.session.document.get_entity(h) {
             // Keep opening entities and opening display children intact
             if slab_opening_from_entity(entity).is_some()
                 || slab_opening_rep_owner_from_entity(entity).is_some()
@@ -128,7 +128,7 @@ pub fn collect_slab_display_children(scene: &Scene, owner: Handle) -> Vec<Handle
         }
         out.push(h);
     }
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let handle = entity.common().handle;
         if handle == owner {
             continue;
@@ -143,17 +143,17 @@ pub fn collect_slab_display_children(scene: &Scene, owner: Handle) -> Vec<Handle
 /// Collects all derived display child handles for a slab opening entity.
 pub fn collect_slab_opening_display_children(scene: &Scene, opening_handle: Handle) -> Vec<Handle> {
     let mut out = Vec::new();
-    if let Some(entity) = scene.document.get_entity(opening_handle) {
+    if let Some(entity) = scene.session.document.get_entity(opening_handle) {
         if let Some(opening) = slab_opening_from_entity(entity) {
             out.extend(opening.derived_handles);
         }
     }
-    for h in owner_index::children_of(&scene.document, opening_handle) {
+    for h in owner_index::children_of(&scene.session.document, opening_handle) {
         if !out.contains(&h) {
             out.push(h);
         }
     }
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let handle = entity.common().handle;
         if handle == opening_handle {
             continue;
@@ -175,10 +175,10 @@ pub fn reuse_or_add_slab_contour(
     owner_handle: Option<Handle>,
 ) -> Handle {
     while let Some(handle) = reusable.pop() {
-        if scene.document.get_entity(handle).is_none() {
+        if scene.session.document.get_entity(handle).is_none() {
             continue;
         }
-        if let Some(EntityType::LwPolyline(dst)) = scene.document.get_entity_mut(handle) {
+        if let Some(EntityType::LwPolyline(dst)) = scene.session.document.get_entity_mut(handle) {
             dst.vertices = pl.vertices;
             dst.is_closed = pl.is_closed;
             dst.elevation = pl.elevation;
@@ -191,7 +191,7 @@ pub fn reuse_or_add_slab_contour(
     }
     let mut entity = EntityType::LwPolyline(pl);
     if let Some(owner) = owner_handle {
-        if !owner.is_null() && owner != scene.document.header.model_space_block_handle {
+        if !owner.is_null() && owner != scene.session.document.header.model_space_block_handle {
             entity.common_mut().owner_handle = owner;
         }
     }
@@ -200,7 +200,7 @@ pub fn reuse_or_add_slab_contour(
 
 /// Resolves a clicked entity to its carrier slab owner handle if it is a derived slab entity.
 pub fn resolve_slab_package(scene: &Scene, clicked: Handle) -> Handle {
-    let Some(entity) = scene.document.get_entity(clicked) else {
+    let Some(entity) = scene.session.document.get_entity(clicked) else {
         return clicked;
     };
     if slab_opening_from_entity(entity).is_some()
@@ -212,22 +212,22 @@ pub fn resolve_slab_package(scene: &Scene, clicked: Handle) -> Handle {
         return clicked;
     }
     if let Some(owner) = slab_rep_owner_from_entity(entity) {
-        if scene.document.get_entity(owner).is_some() {
+        if scene.session.document.get_entity(owner).is_some() {
             return owner;
         }
     }
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let owner = entity.common().handle;
         if let Some(slab) = slab_from_entity(entity) {
             if slab.derived_handles.iter().any(|h| *h == clicked) {
                 return owner;
             }
         }
-        if owner_index::children_of(&scene.document, owner)
+        if owner_index::children_of(&scene.session.document, owner)
             .iter()
             .any(|h| *h == clicked)
             && slab_from_entity(entity).is_some()
-            && slab_opening_from_entity(scene.document.get_entity(clicked).unwrap_or(entity))
+            && slab_opening_from_entity(scene.session.document.get_entity(clicked).unwrap_or(entity))
                 .is_none()
         {
             return owner;
@@ -272,7 +272,7 @@ pub fn expand_handles_for_slab_packages(scene: &Scene, handles: &[Handle]) -> Ve
             continue;
         }
         let owner = resolve_slab_package(scene, handle);
-        if scene.document.get_entity(owner).is_some_and(is_slab_carrier_entity) {
+        if scene.session.document.get_entity(owner).is_some_and(is_slab_carrier_entity) {
             for package in slab_package_handles(scene, owner) {
                 if seen.insert(package) {
                     out.push(package);
@@ -293,12 +293,12 @@ pub fn is_slab_derived(scene: &Scene, handle: Handle) -> bool {
 /// Returns the block owner handle and layer prefix for a slab carrier entity.
 /// If the slab is contained within an XREF block, returns that block's handle and the prefix (e.g. "EG|").
 pub fn slab_owner_and_layer_prefix(scene: &Scene, host_handle: Handle) -> (Handle, Option<String>) {
-    let Some(entity) = scene.document.get_entity(host_handle) else {
+    let Some(entity) = scene.session.document.get_entity(host_handle) else {
         return (Handle::NULL, None);
     };
     let owner = entity.common().owner_handle;
-    if !owner.is_null() && owner != scene.document.header.model_space_block_handle {
-        if let Some(br) = scene.document.block_records.iter().find(|br| br.handle == owner) {
+    if !owner.is_null() && owner != scene.session.document.header.model_space_block_handle {
+        if let Some(br) = scene.session.document.block_records.iter().find(|br| br.handle == owner) {
             if !br.name.is_empty() {
                 return (owner, Some(format!("{}|", br.name)));
             }
@@ -324,7 +324,7 @@ pub fn is_slab_opening_carrier_entity(entity: &EntityType) -> bool {
 /// Collect every slab carrier handle in the document (excluding derived geometry).
 pub fn all_slab_carrier_handles(scene: &Scene) -> Vec<Handle> {
     scene
-        .document
+        .session.document
         .entities()
         .filter(|e| is_slab_carrier_entity(e))
         .map(|e| e.common().handle)
@@ -334,13 +334,13 @@ pub fn all_slab_carrier_handles(scene: &Scene) -> Vec<Handle> {
 /// Returns the slab-opening owner handle when `handle` is an opening carrier
 /// or one of its derived representation children.
 pub fn slab_opening_owner_if_any(scene: &Scene, handle: Handle) -> Option<Handle> {
-    let entity = scene.document.get_entity(handle)?;
+    let entity = scene.session.document.get_entity(handle)?;
     if slab_opening_from_entity(entity).is_some() {
         return Some(handle);
     }
     if let Some(owner) = slab_opening_rep_owner_from_entity(entity) {
         if scene
-            .document
+            .session.document
             .get_entity(owner)
             .is_some_and(is_slab_opening_carrier_entity)
         {
@@ -357,12 +357,12 @@ pub fn expand_with_slab_derived_handles(scene: &Scene, handles: &mut Vec<Handle>
     for handle in handles.iter() {
         let owner = resolve_slab_package(scene, *handle);
         extra.push(owner);
-        let Some(entity) = scene.document.get_entity(owner) else {
+        let Some(entity) = scene.session.document.get_entity(owner) else {
             continue;
         };
         if let Some(slab) = slab_from_entity(entity) {
             extra.extend(slab.derived_handles.iter().copied());
-            for child in owner_index::children_of(&scene.document, owner) {
+            for child in owner_index::children_of(&scene.session.document, owner) {
                 extra.push(child);
             }
             for op in &slab.opening_handles {
@@ -372,13 +372,13 @@ pub fn expand_with_slab_derived_handles(scene: &Scene, handles: &mut Vec<Handle>
         }
         if let Some(opening) = slab_opening_from_entity(entity) {
             extra.extend(opening.derived_handles.iter().copied());
-            for child in owner_index::children_of(&scene.document, *handle) {
+            for child in owner_index::children_of(&scene.session.document, *handle) {
                 extra.push(child);
             }
         }
     }
     for h in extra {
-        if !handles.contains(&h) && scene.document.get_entity(h).is_some() {
+        if !handles.contains(&h) && scene.session.document.get_entity(h).is_some() {
             handles.push(h);
         }
     }

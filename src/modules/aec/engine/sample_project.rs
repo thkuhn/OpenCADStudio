@@ -15,42 +15,42 @@ use codec::{DxfVersion, EntityType};
 use glam::DVec3;
 
 use crate::io::save_as_version;
-use crate::modules::aec::engine::display_component::RepresentationMode;
-use crate::modules::aec::engine::library::{
+use crate::app::aec::engine::display_component::RepresentationMode;
+use crate::app::aec::engine::library::{
     seed_default_library, DisplayConfigLibrary, StyleLibrary, PRESET_ENTWURF_100,
     PRESET_WERKPLAN_50,
 };
-use crate::modules::aec::engine::opening_xdata::place_wall_opening;
-use crate::modules::aec::engine::openings::OpeningKind;
-use crate::modules::aec::engine::plan_view::{
+use crate::app::aec::engine::opening_xdata::place_wall_opening;
+use crate::app::aec::engine::openings::OpeningKind;
+use crate::app::aec::engine::plan_view::{
     DisplayConfig, LayerDetail, PlanningStage, ViewType,
 };
-use crate::modules::aec::engine::project::{Building, ProjectFile, StoreyRef};
-use crate::modules::aec::engine::room::{Room, RoomFinish, RoomFunction};
-use crate::modules::aec::engine::room_regen::regenerate_room_representation;
-use crate::modules::aec::engine::room_xdata::write_room_record;
-use crate::modules::aec::engine::slab::{Slab, SlabJustification, SlabLayer};
-use crate::modules::aec::engine::slab_regen::regenerate_slab_representation;
-use crate::modules::aec::engine::slab_xdata::slab_record_for_slab;
-use crate::modules::aec::engine::views::carrier::{
+use crate::app::aec::engine::project::{Building, ProjectFile, StoreyRef};
+use crate::app::aec::engine::room::{Room, RoomFinish, RoomFunction};
+use crate::app::aec::engine::room_regen::regenerate_room_representation;
+use crate::app::aec::engine::room_xdata::write_room_record;
+use crate::app::aec::engine::slab::{Slab, SlabJustification, SlabLayer};
+use crate::app::aec::engine::slab_regen::regenerate_slab_representation;
+use crate::app::aec::engine::slab_xdata::slab_record_for_slab;
+use crate::app::aec::engine::views::carrier::{
     create_view_carrier, sync_carrier_primitives, write_view_carrier_definitions,
 };
-use crate::modules::aec::engine::views::cut_engine::{derive_section_view, CutEngineOptions};
-use crate::modules::aec::engine::views::elevation_engine::{
+use crate::app::aec::engine::views::cut_engine::{derive_section_view, CutEngineOptions};
+use crate::app::aec::engine::views::elevation_engine::{
     derive_elevation_view, ElevationEngineOptions,
 };
-use crate::modules::aec::engine::views::floorplan_engine::{
+use crate::app::aec::engine::views::floorplan_engine::{
     derive_floorplan_view, FloorPlanEngineOptions,
 };
-use crate::modules::aec::engine::views::model_view::DetailLevel;
-use crate::modules::aec::engine::views::scene_collector::SceneGeometryCollector;
-use crate::modules::aec::engine::views::Vector3 as ViewVector3;
-use crate::modules::aec::engine::views::*;
-use crate::modules::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
-use crate::modules::aec::engine::wall::{Wall, WallJustification, WallLayer};
-use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-use crate::modules::aec::engine::wall_style::LayerFunction;
-use crate::modules::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
+use crate::app::aec::engine::views::model_view::DetailLevel;
+use crate::app::aec::engine::views::scene_collector::SceneGeometryCollector;
+use crate::app::aec::engine::views::Vector3 as ViewVector3;
+use crate::app::aec::engine::views::*;
+use crate::app::aec::views::din1356::{create_section_marker, Din1356SectionMarker};
+use crate::app::aec::engine::wall::{Wall, WallJustification, WallLayer};
+use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+use crate::app::aec::engine::wall_style::LayerFunction;
+use crate::app::aec::engine::xdata::{wall_record_for_wall, AEC_APPID};
 use crate::scene::Scene;
 
 fn wl(name: &str, thick: f64, role: &str) -> WallLayer {
@@ -134,8 +134,8 @@ fn save_drawing_variants(scene: &Scene, base_path: &Path) -> Result<(), Box<dyn 
     let dwg_path = base_path.with_extension("dwg");
     let dxf_path = base_path.with_extension("dxf");
 
-    save_as_version(&scene.document, &dwg_path, DxfVersion::AC1032)?;
-    save_as_version(&scene.document, &dxf_path, DxfVersion::AC1032)?;
+    save_as_version(&scene.session.document, &dwg_path, DxfVersion::AC1032)?;
+    save_as_version(&scene.session.document, &dxf_path, DxfVersion::AC1032)?;
 
     Ok(())
 }
@@ -302,7 +302,7 @@ fn add_room(
         .with_number(number)
         .with_function(function);
     room.floor_finish = Some(vec![RoomFinish::new(floor_finish_mat, 0.015)]);
-    write_room_record(&mut scene.document, h, &room);
+    write_room_record(&mut scene.session.document, h, &room);
     let _ = regenerate_room_representation(scene, h, None);
     h
 }
@@ -950,7 +950,7 @@ fn build_dg_geometry(scene: &mut Scene, library: &StyleLibrary) {
 }
 
 fn plan_art(library: &DisplayConfigLibrary, view_type: ViewType, name: &str) -> DisplayConfig {
-    crate::modules::aec::engine::views::style_resolver::resolve_view_display_config(
+    crate::app::aec::engine::views::style_resolver::resolve_view_display_config(
         library,
         view_type,
         None,
@@ -980,8 +980,8 @@ fn build_master_geometry(
         let mut br = BlockRecord::new(name);
         br.flags.is_xref = true;
         br.xref_path = path.to_string();
-        br.handle = scene.document.allocate_handle();
-        let _ = scene.document.block_records.add(br);
+        br.handle = scene.session.document.allocate_handle();
+        let _ = scene.session.document.block_records.add(br);
 
         let insert = Insert::new(name, CadVector3::new(0.0, 0.0, z_offset));
         let mut ent = EntityType::Insert(insert);
@@ -990,7 +990,7 @@ fn build_master_geometry(
     }
 
     // Resolve XREFs from the project directory so all entities of UG, EG, OG, DG are in the block records
-    let _ = crate::io::xref::resolve_xrefs(&mut scene.document, project_dir);
+    let _ = crate::io::xref::resolve_xrefs(&mut scene.session.document, project_dir);
 
     // Add also native ground / terrain slab
     add_slab(
@@ -1003,7 +1003,7 @@ fn build_master_geometry(
     );
 
     // Generate Pre-configured Derived 2D Views
-    let collector = SceneGeometryCollector::collect_from_document(&scene.document, ModelId::new());
+    let collector = SceneGeometryCollector::collect_from_document(&scene.session.document, ModelId::new());
 
     // 1. Schnitt A-A (Längsschnitt / Treppenschnitt über alle Geschosse 1:50 Ausführungsplanung)
     let section_a_vp = Viewpoint {
@@ -1062,7 +1062,7 @@ fn build_master_geometry(
     .unwrap_or_default();
 
     if let Ok(mut carrier) = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         section_a_vp.id,
         section_a_mv.id,
         Point2::new(18.0, 0.0),
@@ -1070,8 +1070,8 @@ fn build_master_geometry(
         0.0,
         UpdatePolicy::Automatic,
     ) {
-        let _ = sync_carrier_primitives(&mut scene.document, &mut carrier, &section_a_prims);
-        write_view_carrier_definitions(&mut scene.document, carrier.handle, &section_a_vp, &section_a_mv);
+        let _ = sync_carrier_primitives(&mut scene.session.document, &mut carrier, &section_a_prims);
+        write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &section_a_vp, &section_a_mv);
 
         let section_marker = Din1356SectionMarker::new_section(
             "A - A",
@@ -1083,10 +1083,10 @@ fn build_master_geometry(
             Some(carrier.handle),
         )
         .with_depth(Some(12.0));
-        let marker_h = create_section_marker(&mut scene.document, &section_marker);
-        crate::modules::aec::engine::owner_index::link_peers(&mut scene.document, marker_h, carrier.handle);
+        let marker_h = create_section_marker(&mut scene.session.document, &section_marker);
+        crate::app::aec::engine::owner_index::link_peers(&mut scene.session.document, marker_h, carrier.handle);
         carrier.marker_handle = Some(marker_h);
-        crate::modules::aec::engine::views::carrier::write_view_carrier(&mut scene.document, &carrier);
+        crate::app::aec::engine::views::carrier::write_view_carrier(&mut scene.session.document, &carrier);
     }
 
     // 2. Schnitt B-B (Querschnitt über alle Geschosse 1:100 Genehmigungsplanung)
@@ -1146,7 +1146,7 @@ fn build_master_geometry(
     .unwrap_or_default();
 
     if let Ok(mut carrier) = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         section_b_vp.id,
         section_b_mv.id,
         Point2::new(36.0, 0.0),
@@ -1154,8 +1154,8 @@ fn build_master_geometry(
         0.0,
         UpdatePolicy::Automatic,
     ) {
-        let _ = sync_carrier_primitives(&mut scene.document, &mut carrier, &section_b_prims);
-        write_view_carrier_definitions(&mut scene.document, carrier.handle, &section_b_vp, &section_b_mv);
+        let _ = sync_carrier_primitives(&mut scene.session.document, &mut carrier, &section_b_prims);
+        write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &section_b_vp, &section_b_mv);
 
         let section_marker = Din1356SectionMarker::new_section(
             "B - B",
@@ -1167,10 +1167,10 @@ fn build_master_geometry(
             Some(carrier.handle),
         )
         .with_depth(Some(12.0));
-        let marker_h = create_section_marker(&mut scene.document, &section_marker);
-        crate::modules::aec::engine::owner_index::link_peers(&mut scene.document, marker_h, carrier.handle);
+        let marker_h = create_section_marker(&mut scene.session.document, &section_marker);
+        crate::app::aec::engine::owner_index::link_peers(&mut scene.session.document, marker_h, carrier.handle);
         carrier.marker_handle = Some(marker_h);
-        crate::modules::aec::engine::views::carrier::write_view_carrier(&mut scene.document, &carrier);
+        crate::app::aec::engine::views::carrier::write_view_carrier(&mut scene.session.document, &carrier);
     }
 
     // 3. Südfassade (Elevation 1:100 Genehmigungsplanung)
@@ -1225,7 +1225,7 @@ fn build_master_geometry(
     .unwrap_or_default();
 
     if let Ok(mut carrier) = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         elev_s_vp.id,
         elev_s_mv.id,
         Point2::new(18.0, 16.0),
@@ -1233,8 +1233,8 @@ fn build_master_geometry(
         0.0,
         UpdatePolicy::Automatic,
     ) {
-        let _ = sync_carrier_primitives(&mut scene.document, &mut carrier, &elev_s_prims);
-        write_view_carrier_definitions(&mut scene.document, carrier.handle, &elev_s_vp, &elev_s_mv);
+        let _ = sync_carrier_primitives(&mut scene.session.document, &mut carrier, &elev_s_prims);
+        write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &elev_s_vp, &elev_s_mv);
 
         let elev_marker = Din1356SectionMarker::new_elevation(
             "Südfassade",
@@ -1244,10 +1244,10 @@ fn build_master_geometry(
             Some(carrier.handle),
         )
         .with_depth(Some(15.0));
-        let marker_h = create_section_marker(&mut scene.document, &elev_marker);
-        crate::modules::aec::engine::owner_index::link_peers(&mut scene.document, marker_h, carrier.handle);
+        let marker_h = create_section_marker(&mut scene.session.document, &elev_marker);
+        crate::app::aec::engine::owner_index::link_peers(&mut scene.session.document, marker_h, carrier.handle);
         carrier.marker_handle = Some(marker_h);
-        crate::modules::aec::engine::views::carrier::write_view_carrier(&mut scene.document, &carrier);
+        crate::app::aec::engine::views::carrier::write_view_carrier(&mut scene.session.document, &carrier);
     }
 
     // 4. Nordfassade (Elevation 1:100 Genehmigungsplanung)
@@ -1302,7 +1302,7 @@ fn build_master_geometry(
     .unwrap_or_default();
 
     if let Ok(mut carrier) = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         elev_n_vp.id,
         elev_n_mv.id,
         Point2::new(36.0, 16.0),
@@ -1310,8 +1310,8 @@ fn build_master_geometry(
         0.0,
         UpdatePolicy::Automatic,
     ) {
-        let _ = sync_carrier_primitives(&mut scene.document, &mut carrier, &elev_n_prims);
-        write_view_carrier_definitions(&mut scene.document, carrier.handle, &elev_n_vp, &elev_n_mv);
+        let _ = sync_carrier_primitives(&mut scene.session.document, &mut carrier, &elev_n_prims);
+        write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &elev_n_vp, &elev_n_mv);
 
         let elev_marker = Din1356SectionMarker::new_elevation(
             "Nordfassade",
@@ -1321,10 +1321,10 @@ fn build_master_geometry(
             Some(carrier.handle),
         )
         .with_depth(Some(15.0));
-        let marker_h = create_section_marker(&mut scene.document, &elev_marker);
-        crate::modules::aec::engine::owner_index::link_peers(&mut scene.document, marker_h, carrier.handle);
+        let marker_h = create_section_marker(&mut scene.session.document, &elev_marker);
+        crate::app::aec::engine::owner_index::link_peers(&mut scene.session.document, marker_h, carrier.handle);
         carrier.marker_handle = Some(marker_h);
-        crate::modules::aec::engine::views::carrier::write_view_carrier(&mut scene.document, &carrier);
+        crate::app::aec::engine::views::carrier::write_view_carrier(&mut scene.session.document, &carrier);
     }
 
     // 5. EG Grundriss (Ausführungsplanung 1:50)
@@ -1376,7 +1376,7 @@ fn build_master_geometry(
     .unwrap_or_default();
 
     if let Ok(mut carrier) = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         fp_exec_vp.id,
         fp_exec_mv.id,
         Point2::new(18.0, 32.0),
@@ -1384,8 +1384,8 @@ fn build_master_geometry(
         0.0,
         UpdatePolicy::Automatic,
     ) {
-        let _ = sync_carrier_primitives(&mut scene.document, &mut carrier, &fp_exec_prims);
-        write_view_carrier_definitions(&mut scene.document, carrier.handle, &fp_exec_vp, &fp_exec_mv);
+        let _ = sync_carrier_primitives(&mut scene.session.document, &mut carrier, &fp_exec_prims);
+        write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &fp_exec_vp, &fp_exec_mv);
     }
 
     // 6. EG Grundriss (Genehmigungsplanung 1:100)
@@ -1437,7 +1437,7 @@ fn build_master_geometry(
     .unwrap_or_default();
 
     if let Ok(mut carrier) = create_view_carrier(
-        &mut scene.document,
+        &mut scene.session.document,
         fp_perm_vp.id,
         fp_perm_mv.id,
         Point2::new(36.0, 32.0),
@@ -1445,8 +1445,8 @@ fn build_master_geometry(
         0.0,
         UpdatePolicy::Automatic,
     ) {
-        let _ = sync_carrier_primitives(&mut scene.document, &mut carrier, &fp_perm_prims);
-        write_view_carrier_definitions(&mut scene.document, carrier.handle, &fp_perm_vp, &fp_perm_mv);
+        let _ = sync_carrier_primitives(&mut scene.session.document, &mut carrier, &fp_perm_prims);
+        write_view_carrier_definitions(&mut scene.session.document, carrier.handle, &fp_perm_vp, &fp_perm_mv);
     }
 
     Ok(())
@@ -1455,8 +1455,8 @@ fn build_master_geometry(
 fn build_sample_library() -> StyleLibrary {
     let mut library = seed_default_library();
 
-    let win_style = crate::modules::aec::engine::opening_style::OpeningStyle::standard_window();
-    let door_style = crate::modules::aec::engine::opening_style::OpeningStyle::standard_door();
+    let win_style = crate::app::aec::engine::opening_style::OpeningStyle::standard_window();
+    let door_style = crate::app::aec::engine::opening_style::OpeningStyle::standard_door();
     library.upsert_opening_style(win_style);
     library.upsert_opening_style(door_style);
 
@@ -1478,7 +1478,7 @@ fn build_sample_display_library() -> DisplayConfigLibrary {
     permit_100.detail.hatches = true;
     permit_100.detail.layers = LayerDetail::StructuralOnly;
     permit_100.detail.representation = RepresentationMode::TwoD;
-    permit_100.opening_levels = crate::modules::aec::engine::opening_style::OpeningLevelOverride::coarse();
+    permit_100.opening_levels = crate::app::aec::engine::opening_style::OpeningLevelOverride::coarse();
     lib.upsert(permit_100);
 
     // 2. Ausführungsplanung 1:50 (FloorPlan)
@@ -1493,7 +1493,7 @@ fn build_sample_display_library() -> DisplayConfigLibrary {
     exec_50.detail.hatches = true;
     exec_50.detail.layers = LayerDetail::All;
     exec_50.detail.representation = RepresentationMode::TwoD;
-    exec_50.opening_levels = crate::modules::aec::engine::opening_style::OpeningLevelOverride::detail();
+    exec_50.opening_levels = crate::app::aec::engine::opening_style::OpeningLevelOverride::detail();
     lib.upsert(exec_50);
 
     // 3. Genehmigungsplanung Schnitt 1:100
@@ -1505,7 +1505,7 @@ fn build_sample_display_library() -> DisplayConfigLibrary {
     );
     permit_sec_100.scale = Some(100.0);
     permit_sec_100.opening_levels =
-        crate::modules::aec::engine::opening_style::OpeningLevelOverride::coarse();
+        crate::app::aec::engine::opening_style::OpeningLevelOverride::coarse();
     lib.upsert(permit_sec_100);
 
     // 4. Ausführungsplanung Schnitt 1:50
@@ -1517,7 +1517,7 @@ fn build_sample_display_library() -> DisplayConfigLibrary {
     );
     exec_sec_50.scale = Some(50.0);
     exec_sec_50.opening_levels =
-        crate::modules::aec::engine::opening_style::OpeningLevelOverride::detail();
+        crate::app::aec::engine::opening_style::OpeningLevelOverride::detail();
     lib.upsert(exec_sec_50);
 
     // 5. Genehmigungsplanung Ansichten 1:100
@@ -1530,7 +1530,7 @@ fn build_sample_display_library() -> DisplayConfigLibrary {
     permit_elev_100.scale = Some(100.0);
     permit_elev_100.detail.representation = RepresentationMode::TwoD;
     permit_elev_100.opening_levels =
-        crate::modules::aec::engine::opening_style::OpeningLevelOverride::elevation();
+        crate::app::aec::engine::opening_style::OpeningLevelOverride::elevation();
     lib.upsert(permit_elev_100);
 
     lib
@@ -1660,8 +1660,8 @@ mod tests {
         // Check carriers in Haus_Gesamt
         let mut scene = crate::scene::Scene::new();
         let doc = crate::io::load_file(&repo_folder.join("Haus_Gesamt.dxf")).unwrap();
-        scene.document = doc;
-        let carriers = crate::modules::aec::engine::views::carrier::all_view_carriers(&scene.document);
+        scene.session.document = doc;
+        let carriers = crate::app::aec::engine::views::carrier::all_view_carriers(&scene.session.document);
         println!("SAMPLE PROJECT: CARRIERS COUNT = {}", carriers.len());
         assert!(carriers.len() >= 6, "Expected at least 6 carriers (sections, elevations, floorplans), found {}", carriers.len());
     }

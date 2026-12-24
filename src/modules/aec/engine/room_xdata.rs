@@ -251,7 +251,7 @@ pub fn room_from_entity(entity: &EntityType) -> Option<Room> {
         };
         let volume = area * factor * clear_height;
 
-        let mut formulas = crate::modules::aec::engine::formulas::AecFormulas::default();
+        let mut formulas = crate::app::aec::engine::formulas::AecFormulas::default();
         if let Some(pos) = record
             .values
             .iter()
@@ -309,7 +309,7 @@ mod tests {
             finish_style_id: Some("finish_floor_tiles_80".to_string()),
             floor_finish: Some(vec![RoomFinish::new("Tiles", 0.015).with_hatch("SQUARE")]),
             ceiling_finish: Some(vec![RoomFinish::new("Plaster", 0.015)]),
-            formulas: crate::modules::aec::engine::formulas::AecFormulas::default(),
+            formulas: crate::app::aec::engine::formulas::AecFormulas::default(),
         };
 
         let values = room_record(&room);
@@ -345,7 +345,7 @@ mod tests {
             finish_style_id: None,
             floor_finish: None,
             ceiling_finish: None,
-            formulas: crate::modules::aec::engine::formulas::AecFormulas::default(),
+            formulas: crate::app::aec::engine::formulas::AecFormulas::default(),
         };
         room.formulas.set("clear_height", "_STORY_H - 0.20".to_string());
         room.formulas.set("factor", "1.0 / 2.0".to_string());

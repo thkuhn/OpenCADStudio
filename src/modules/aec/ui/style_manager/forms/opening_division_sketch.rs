@@ -5,11 +5,11 @@ use iced::{Color, Element, Fill, Point, Rectangle, Size, Theme};
 use std::time::{Duration, Instant};
 
 use crate::app::Message;
-use crate::modules::aec::engine::construction_grid::{
+use crate::app::aec::engine::construction_grid::{
     resolve_grid, CellFill, ConstructionGrid, LeafOperation, TrackEnd,
 };
-use crate::modules::aec::engine::openings::OpeningKind;
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::engine::openings::OpeningKind;
+use crate::app::aec::message::AecMessage;
 
 #[derive(Clone, Copy)]
 enum DividerAxis {
@@ -80,7 +80,7 @@ impl OpeningDivisionCanvas {
         (x, z)
     }
 
-    fn resolved(&self) -> crate::modules::aec::engine::construction_grid::ResolvedGrid {
+    fn resolved(&self) -> crate::app::aec::engine::construction_grid::ResolvedGrid {
         resolve_grid(&self.grid, self.width, self.height)
     }
 
@@ -142,7 +142,7 @@ impl Program<Message> for OpeningDivisionCanvas {
                         DividerAxis::Horizontal => ("horizontal", z),
                     };
                     return Some(
-                        canvas::Action::publish(Message::Aec(
+                        canvas::Action::publish(crate::app::aec::msg(
                             AecMessage::AecOpeningStyleManagerGridDivider(
                                 axis.to_string(),
                                 drag.index,
@@ -197,7 +197,7 @@ impl Program<Message> for OpeningDivisionCanvas {
                     index,
                 });
                 state.last_cell_click = None;
-                return Some(canvas::Action::publish(Message::Aec(
+                return Some(canvas::Action::publish(crate::app::aec::msg(
                     AecMessage::AecOpeningStyleManagerGridEdgeSelect(
                         "vertical".to_string(),
                         index,
@@ -229,7 +229,7 @@ impl Program<Message> for OpeningDivisionCanvas {
                     index,
                 });
                 state.last_cell_click = None;
-                return Some(canvas::Action::publish(Message::Aec(
+                return Some(canvas::Action::publish(crate::app::aec::msg(
                     AecMessage::AecOpeningStyleManagerGridEdgeSelect(
                         "horizontal".to_string(),
                         index,
@@ -246,7 +246,7 @@ impl Program<Message> for OpeningDivisionCanvas {
                 || (point.y - canvas_bottom).abs() <= tolerance
             {
                 return Some(
-                    canvas::Action::publish(Message::Aec(AecMessage::AecOpeningStyleManagerGridInsert(
+                    canvas::Action::publish(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerGridInsert(
                         "vertical".to_string(),
                         format!("{x:.6}"),
                     )))
@@ -257,7 +257,7 @@ impl Program<Message> for OpeningDivisionCanvas {
                 || (point.x - canvas_right).abs() <= tolerance
             {
                 return Some(
-                    canvas::Action::publish(Message::Aec(AecMessage::AecOpeningStyleManagerGridInsert(
+                    canvas::Action::publish(crate::app::aec::msg(AecMessage::AecOpeningStyleManagerGridInsert(
                         "horizontal".to_string(),
                         format!("{z:.6}"),
                     )))
@@ -277,7 +277,7 @@ impl Program<Message> for OpeningDivisionCanvas {
         } else {
             AecMessage::AecOpeningStyleManagerCellSelect(index)
         };
-        Some(canvas::Action::publish(Message::Aec(message)).and_capture())
+        Some(canvas::Action::publish(crate::app::aec::msg(message)).and_capture())
     }
 
     fn mouse_interaction(
@@ -401,7 +401,7 @@ fn cell_color(fill: &CellFill, theme: &Theme) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::construction_grid::{insert_axis_division, move_axis_division};
+    use crate::app::aec::engine::construction_grid::{insert_axis_division, move_axis_division};
 
     #[test]
     fn inserting_and_dragging_a_post_keeps_two_columns() {

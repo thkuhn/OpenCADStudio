@@ -163,7 +163,7 @@ impl ModelView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::views::{ElementId, ModelId};
+    use crate::app::aec::engine::views::{ElementId, ModelId};
 
     #[test]
     fn test_model_view_validation_and_exclusion() {

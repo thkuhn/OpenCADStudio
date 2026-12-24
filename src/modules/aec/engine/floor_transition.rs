@@ -69,7 +69,7 @@ pub fn find_floor_transitions_for_room(
 
     let mut transitions = Vec::new();
 
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         let Some(wall) = wall_from_entity(entity) else {
             continue;
         };

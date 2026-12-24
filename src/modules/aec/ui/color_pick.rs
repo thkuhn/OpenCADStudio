@@ -1,8 +1,8 @@
 //! Nested AEC colour-pick targets. Core keeps a single `ColorPickTarget::Aec` arm.
 
 use crate::app::Message;
-use crate::modules::aec::message::AecMessage;
-use crate::modules::aec::ui::aec_ui_util::acad_color_to_editor_string;
+use crate::app::aec::message::AecMessage;
+use crate::app::aec::ui::aec_ui_util::acad_color_to_editor_string;
 
 /// AEC palette destinations. New colour fields add variants here, not on Core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,11 +18,24 @@ pub enum AecColorPickTarget {
     WallStyleSlotLineColor,
     WallStyleSlotHatchColor,
     WallStyleSlotFillColor,
-    OpeningComponent(crate::modules::aec::engine::opening_style::OpeningLookRole),
+    OpeningComponent(crate::app::aec::engine::opening_style::OpeningLookRole),
     PlanOverlayLineColor,
     PlanOverlayHatchColor,
     PlanOverlayFillColor,
     PlanContourHatchColor,
+}
+
+/// The core colour target that stands for `target`.
+pub fn color_target(target: AecColorPickTarget) -> crate::app::ColorPickTarget {
+    crate::app::ColorPickTarget::Module(ocs_ui::ui::message::ExtMsg::new(target))
+}
+
+/// The AEC target behind a core colour target, if it is one of ours.
+pub fn from_color_target(target: &crate::app::ColorPickTarget) -> Option<AecColorPickTarget> {
+    match target {
+        crate::app::ColorPickTarget::Module(m) => m.downcast_ref::<AecColorPickTarget>().copied(),
+        _ => None,
+    }
 }
 
 pub fn message_for(
@@ -31,7 +44,7 @@ pub fn message_for(
 ) -> Option<Message> {
     match target {
         AecColorPickTarget::Material => {
-            Some(Message::Aec(AecMessage::AecStyleManagerMaterialColorPicked(color)))
+            Some(crate::app::aec::msg(AecMessage::AecStyleManagerMaterialColorPicked(color)))
         }
         AecColorPickTarget::MaterialHatch => {
             // Material hatch colour is still stored as a u32 buffer for the
@@ -47,71 +60,71 @@ pub fn message_for(
                 }
                 _ => 0xFFFFFF,
             };
-            Some(Message::Aec(AecMessage::AecStyleManagerMaterialHatchColorChanged(
+            Some(crate::app::aec::msg(AecMessage::AecStyleManagerMaterialHatchColorChanged(
                 value,
             )))
         }
-        AecColorPickTarget::PlanDemolitionLineColor => Some(Message::Aec(
+        AecColorPickTarget::PlanDemolitionLineColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerDemolitionStyleLineColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::PlanDemolitionHatchColor => Some(Message::Aec(
+        AecColorPickTarget::PlanDemolitionHatchColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerDemolitionStyleHatchColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::PlanDemolitionFillColor => Some(Message::Aec(
+        AecColorPickTarget::PlanDemolitionFillColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerDemolitionStyleFillColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::PlanExistingLineColor => Some(Message::Aec(
+        AecColorPickTarget::PlanExistingLineColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerExistingStyleLineColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::PlanExistingHatchColor => Some(Message::Aec(
+        AecColorPickTarget::PlanExistingHatchColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerExistingStyleHatchColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::PlanExistingFillColor => Some(Message::Aec(
+        AecColorPickTarget::PlanExistingFillColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerExistingStyleFillColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::WallStyleSlotLineColor => Some(Message::Aec(
+        AecColorPickTarget::WallStyleSlotLineColor => Some(crate::app::aec::msg(
             AecMessage::AecStyleManagerProfileSlotStyleLineColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::WallStyleSlotHatchColor => Some(Message::Aec(
+        AecColorPickTarget::WallStyleSlotHatchColor => Some(crate::app::aec::msg(
             AecMessage::AecStyleManagerProfileSlotStyleHatchColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::WallStyleSlotFillColor => Some(Message::Aec(
+        AecColorPickTarget::WallStyleSlotFillColor => Some(crate::app::aec::msg(
             AecMessage::AecStyleManagerProfileSlotStyleFillColorChanged(
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::OpeningComponent(role) => Some(Message::Aec(
+        AecColorPickTarget::OpeningComponent(role) => Some(crate::app::aec::msg(
             AecMessage::AecOpeningStyleManagerLookLineColorChanged(
                 role,
                 acad_color_to_editor_string(color),
             ),
         )),
-        AecColorPickTarget::PlanOverlayLineColor => Some(Message::Aec(
+        AecColorPickTarget::PlanOverlayLineColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerOverlayLineColorChanged(acad_color_to_editor_string(color)),
         )),
-        AecColorPickTarget::PlanOverlayHatchColor => Some(Message::Aec(
+        AecColorPickTarget::PlanOverlayHatchColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerOverlayHatchColorChanged(acad_color_to_editor_string(color)),
         )),
-        AecColorPickTarget::PlanOverlayFillColor => Some(Message::Aec(
+        AecColorPickTarget::PlanOverlayFillColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerOverlayFillColorChanged(acad_color_to_editor_string(color)),
         )),
-        AecColorPickTarget::PlanContourHatchColor => Some(Message::Aec(
+        AecColorPickTarget::PlanContourHatchColor => Some(crate::app::aec::msg(
             AecMessage::AecPlanManagerContourHatchColorChanged(acad_color_to_editor_string(color)),
         )),
     }
@@ -128,10 +141,12 @@ mod tests {
             g: 20,
             b: 30,
         };
-        match message_for(AecColorPickTarget::Material, color) {
-            Some(Message::Aec(AecMessage::AecStyleManagerMaterialColorPicked(c))) => {
-                assert_eq!(c, color);
-            }
+        let m = message_for(AecColorPickTarget::Material, color);
+        match m {
+            Some(crate::app::Message::Ext(ext)) => match ext.downcast_ref::<AecMessage>() {
+                Some(AecMessage::AecStyleManagerMaterialColorPicked(c)) => assert_eq!(*c, color),
+                _ => panic!("unexpected ext message"),
+            },
             other => panic!("unexpected {other:?}"),
         }
     }

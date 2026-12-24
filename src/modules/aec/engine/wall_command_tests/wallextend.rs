@@ -24,11 +24,11 @@ fn aec_wallextend_do_extends_to_an_explicit_point() {
     // Both the 2D (contour/hatch) and 3D (solid) derived representation
     // must reflect the new, extended axis length — not just the axis
     // polyline itself.
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap()).unwrap();
     let mut max_x_2d: f64 = 0.0;
     let mut max_x_3d: f64 = 0.0;
     for h in &wall.derived_handles {
-        match scene.document.get_entity(*h).unwrap() {
+        match scene.session.document.get_entity(*h).unwrap() {
             EntityType::LwPolyline(pl) => {
                 for v in &pl.vertices {
                     max_x_2d = max_x_2d.max(v.location.x);
@@ -207,8 +207,8 @@ fn aec_wallextend_do_links_peers_with_target_wall() {
         &format!("{}|WALL|{}", wall_a.value(), wall_b.value()), 
     None,  None,  None);
 
-    let peers_a = engine::owner_index::peers_of(&scene.document, wall_a);
-    let peers_b = engine::owner_index::peers_of(&scene.document, wall_b);
+    let peers_a = engine::owner_index::peers_of(&scene.session.document, wall_a);
+    let peers_b = engine::owner_index::peers_of(&scene.session.document, wall_b);
     assert_eq!(
         peers_a,
         vec![wall_b],
@@ -276,10 +276,10 @@ fn regenerate_after_axis_shorten_matches_new_length() {
         &[DVec3::new(0.0, 0.0, 0.0), DVec3::new(3.0, 0.0, 0.0)],
     );
     let _ = regenerate_wall_representation(&mut scene, wall, None);
-    let rec = wall_from_entity(scene.document.get_entity(wall).unwrap()).unwrap();
+    let rec = wall_from_entity(scene.session.document.get_entity(wall).unwrap()).unwrap();
     let mut max_x = 0.0_f64;
     for h in rec.derived_handles {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(h) {
             for v in &pl.vertices {
                 max_x = max_x.max(v.location.x);
             }
@@ -297,12 +297,12 @@ fn regenerate_rewrites_existing_contour_polyline() {
     let mut scene = Scene::new();
     let wall = add_multi_layer_wall(&mut scene);
     let _ = regenerate_wall_representation(&mut scene, wall, None);
-    let rec = wall_from_entity(scene.document.get_entity(wall).unwrap()).unwrap();
+    let rec = wall_from_entity(scene.session.document.get_entity(wall).unwrap()).unwrap();
     let contour_h = rec
         .derived_handles
         .iter()
         .copied()
-        .find(|&h| matches!(scene.document.get_entity(h), Some(EntityType::LwPolyline(_))))
+        .find(|&h| matches!(scene.session.document.get_entity(h), Some(EntityType::LwPolyline(_))))
         .expect("contour");
 
     update_wall_vertices(
@@ -312,12 +312,12 @@ fn regenerate_rewrites_existing_contour_polyline() {
     );
     let _ = regenerate_wall_representation(&mut scene, wall, None);
 
-    let rec = wall_from_entity(scene.document.get_entity(wall).unwrap()).unwrap();
+    let rec = wall_from_entity(scene.session.document.get_entity(wall).unwrap()).unwrap();
     assert!(
         rec.derived_handles.contains(&contour_h),
         "contour handle must be reused so tessellation can retessellate it"
     );
-    let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(contour_h) else {
+    let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(contour_h) else {
         panic!("contour still a polyline");
     };
     let max_x = pl
@@ -359,15 +359,15 @@ fn erase_wall_live_preview_companions_drops_untagged_draw_contour() {
     erase_wall_live_preview_companions(&mut scene, wall, &[preview_h, tagged_h]);
 
     assert!(
-        scene.document.get_entity(preview_h).is_none(),
+        scene.session.document.get_entity(preview_h).is_none(),
         "untagged live preview contour must be erased on wall finish"
     );
     assert!(
-        scene.document.get_entity(tagged_h).is_some(),
+        scene.session.document.get_entity(tagged_h).is_some(),
         "WALL_REP children must not be erased by preview cleanup"
     );
     assert!(
-        scene.document.get_entity(wall).is_some(),
+        scene.session.document.get_entity(wall).is_some(),
         "wall axis must remain"
     );
 }
@@ -396,7 +396,7 @@ fn regenerate_erases_orphan_wall_rep_contour() {
 
     // Orphan handle may be reused as the new contour; it must not keep
     // the old 9-unit rectangle either way.
-    if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(orphan_h) {
+    if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(orphan_h) {
         let max_x = pl
             .vertices
             .iter()
@@ -407,10 +407,10 @@ fn regenerate_erases_orphan_wall_rep_contour() {
             "reused leftover contour must follow shortened axis, max_x={max_x}"
         );
     }
-    let rec = wall_from_entity(scene.document.get_entity(wall).unwrap()).unwrap();
+    let rec = wall_from_entity(scene.session.document.get_entity(wall).unwrap()).unwrap();
     let mut max_x = 0.0_f64;
     for h in rec.derived_handles {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(h) {
             for v in &pl.vertices {
                 max_x = max_x.max(v.location.x);
             }
@@ -432,7 +432,7 @@ fn change_wall_justification_shifts_axis_by_expected_distance() {
         WallJustification::Interior,
     None));
 
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap()).unwrap();
     assert_eq!(wall.justification, WallJustification::Interior);
 
     let axis_after = get_wall_vertices(&scene, wall_handle);
@@ -516,7 +516,7 @@ fn regenerate_wall_representation_returns_axis_and_derived_handles() {
         touched.contains(&wall_handle),
         "returned set must include the axis handle"
     );
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap()).unwrap();
     assert!(
         !wall.derived_handles.is_empty(),
         "regeneration should create derived entities"
@@ -624,7 +624,7 @@ fn stretching_only_the_contour_is_reverted_by_regen_but_stretching_the_axis_stic
         .find(|&&h| {
             h != wall_handle
                 && matches!(
-                    scene.document.get_entity(h),
+                    scene.session.document.get_entity(h),
                     Some(EntityType::LwPolyline(pl)) if pl.is_closed
                 )
         })
@@ -633,7 +633,7 @@ fn stretching_only_the_contour_is_reverted_by_regen_but_stretching_the_axis_stic
     // --- Buggy path: mutate only the visible contour's vertices in
     // place (what STRETCH's generic LwPolyline branch used to do for a
     // wall's contour handle before the fix), then regenerate.
-    let mut contour_before = match scene.document.get_entity(contour_handle) {
+    let mut contour_before = match scene.session.document.get_entity(contour_handle) {
         Some(EntityType::LwPolyline(pl)) => pl.clone(),
         _ => panic!("expected contour LwPolyline"),
     };
@@ -641,7 +641,7 @@ fn stretching_only_the_contour_is_reverted_by_regen_but_stretching_the_axis_stic
         v.location.x += 495.0;
     }
     update_wall_vertices(&mut scene, contour_handle, &[]); // no-op guard; contour isn't the axis
-    if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity_mut(contour_handle) {
+    if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity_mut(contour_handle) {
         *pl = contour_before;
     }
     let reverted = refresh_wall_after_axis_edit(&mut scene,  wall_handle,  None,  None,  None);
@@ -658,11 +658,11 @@ fn stretching_only_the_contour_is_reverted_by_regen_but_stretching_the_axis_stic
         .iter()
         .find(|&&h| {
             matches!(
-                scene.document.get_entity(h),
+                scene.session.document.get_entity(h),
                 Some(EntityType::LwPolyline(pl)) if pl.is_closed
             )
         })
-        .and_then(|&h| match scene.document.get_entity(h) {
+        .and_then(|&h| match scene.session.document.get_entity(h) {
             Some(EntityType::LwPolyline(pl)) => Some(pl.clone()),
             _ => None,
         })
@@ -697,7 +697,7 @@ fn stretching_only_the_contour_is_reverted_by_regen_but_stretching_the_axis_stic
     );
     let contour_moved = touched_after_fix
         .iter()
-        .filter_map(|&h| match scene.document.get_entity(h) {
+        .filter_map(|&h| match scene.session.document.get_entity(h) {
             Some(EntityType::LwPolyline(pl)) if pl.is_closed => Some(pl.clone()),
             _ => None,
         })
@@ -757,10 +757,10 @@ fn join_l_corner_layer_footprints_share_miter_boundary() {
 
     // Collect closed contour polylines (layer footprints) for both walls.
     let contours = |scene: &Scene, h: Handle| -> Vec<Vec<(f64, f64)>> {
-        let wall = wall_from_entity(scene.document.get_entity(h).unwrap()).unwrap();
+        let wall = wall_from_entity(scene.session.document.get_entity(h).unwrap()).unwrap();
         wall.derived_handles
             .iter()
-            .filter_map(|dh| match scene.document.get_entity(*dh) {
+            .filter_map(|dh| match scene.session.document.get_entity(*dh) {
                 Some(EntityType::LwPolyline(pl)) => Some(
                     pl.vertices
                         .iter()
@@ -827,10 +827,10 @@ fn join_t_corner_stem_footprint_reaches_through_wall_face() {
         "stem axis should end on the through wall axis, got {axis_a:?}"
     );
 
-    let wall_a_v2 = wall_from_entity(scene.document.get_entity(wall_a).unwrap()).unwrap();
+    let wall_a_v2 = wall_from_entity(scene.session.document.get_entity(wall_a).unwrap()).unwrap();
     let mut max_abs_y_near_join = 0.0_f64;
     for h in &wall_a_v2.derived_handles {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*h) {
             for v in &pl.vertices {
                 if (v.location.x - 5.0).abs() < 0.15 {
                     max_abs_y_near_join = max_abs_y_near_join.max(v.location.y.abs());
@@ -927,12 +927,12 @@ fn join_junction_honors_display_rules_on_both_walls() {
     join_junction_in_document(&mut scene, &[a, b], None, None, Some(&rules), None)
         .expect("L junction");
     for h in [a, b] {
-        let derived = wall_from_entity(scene.document.get_entity(h).unwrap())
+        let derived = wall_from_entity(scene.session.document.get_entity(h).unwrap())
             .expect("WALL")
             .derived_handles;
         let solids = derived
             .iter()
-            .filter(|handle| matches!(scene.document.get_entity(**handle), Some(EntityType::Solid3D(_))))
+            .filter(|handle| matches!(scene.session.document.get_entity(**handle), Some(EntityType::Solid3D(_))))
             .count();
         assert_eq!(
             solids, 0,
@@ -973,12 +973,12 @@ fn refresh_after_axis_edit_honors_display_rules_on_joined_walls() {
     update_wall_vertices(&mut scene, a, &axis);
     refresh_wall_after_axis_edit(&mut scene, a, None, Some(&rules), None);
     for h in [a, b] {
-        let derived = wall_from_entity(scene.document.get_entity(h).unwrap())
+        let derived = wall_from_entity(scene.session.document.get_entity(h).unwrap())
             .expect("WALL")
             .derived_handles;
         let solids = derived
             .iter()
-            .filter(|handle| matches!(scene.document.get_entity(**handle), Some(EntityType::Solid3D(_))))
+            .filter(|handle| matches!(scene.session.document.get_entity(**handle), Some(EntityType::Solid3D(_))))
             .count();
         assert_eq!(
             solids, 0,
@@ -1085,8 +1085,8 @@ fn aec_wallextend_to_target_wall_matches_join_wall_axes_intersection() {
     // Full join rebuilds both walls' representations (miter/T stem). For
     // this T configuration the through-wall axis vertices stay put, but
     // the stem must still land on x=8 and both walls keep derived handles.
-    let wall_a_v2 = wall_from_entity(scene.document.get_entity(wall_a).unwrap()).unwrap();
-    let wall_b_v2 = wall_from_entity(scene.document.get_entity(wall_b).unwrap()).unwrap();
+    let wall_a_v2 = wall_from_entity(scene.session.document.get_entity(wall_a).unwrap()).unwrap();
+    let wall_b_v2 = wall_from_entity(scene.session.document.get_entity(wall_b).unwrap()).unwrap();
     assert!(
         !wall_a_v2.derived_handles.is_empty() && !wall_b_v2.derived_handles.is_empty(),
         "both walls should have regenerated derived handles after extend-join"

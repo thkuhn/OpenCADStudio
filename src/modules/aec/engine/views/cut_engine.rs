@@ -22,11 +22,11 @@ use super::viewpoint::{SectionSegment, ViewKind, Viewpoint};
 use super::{
     PaperMm, Point2, ValidationError, Vector2,
 };
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::engine::opening_style::{project_division_sized, OpeningLookRole};
-use crate::modules::aec::engine::openings::OpeningKind;
-use crate::modules::aec::engine::plan_view::DisplayConfig;
-use crate::modules::aec::engine::section_profile::{resolve_section, ResolvedSection};
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::engine::opening_style::{project_division_sized, OpeningLookRole};
+use crate::app::aec::engine::openings::OpeningKind;
+use crate::app::aec::engine::plan_view::DisplayConfig;
+use crate::app::aec::engine::section_profile::{resolve_section, ResolvedSection};
 
 const EPS: f64 = 1e-6;
 
@@ -87,7 +87,7 @@ pub fn derive_section_view(
     let style_library = if let Some(lib) = options.style_library.as_ref() {
         lib
     } else {
-        default_style_lib = crate::modules::aec::engine::library::seed_default_library();
+        default_style_lib = crate::app::aec::engine::library::seed_default_library();
         &default_style_lib
     };
 
@@ -160,7 +160,7 @@ pub fn derive_section_view(
         _ => 100.0,
     };
 
-    let elev_opts = crate::modules::aec::engine::views::elevation_engine::ElevationEngineOptions {
+    let elev_opts = crate::app::aec::engine::views::elevation_engine::ElevationEngineOptions {
         show_hidden_edges: options.emit_hidden_lines,
         include_opening_symbols: options.include_openings,
         detail_level: options.detail_level,
@@ -179,7 +179,7 @@ pub fn derive_section_view(
         if wall.top_z < z_min || wall.base_z > z_max {
             continue;
         }
-        let _ = crate::modules::aec::engine::views::elevation_engine::project_wall_elevation_with_footprints(
+        let _ = crate::app::aec::engine::views::elevation_engine::project_wall_elevation_with_footprints(
             wall,
             viewpoint,
             0.05,
@@ -204,7 +204,7 @@ pub fn derive_section_view(
         if slab_z_max < z_min || slab_z_min > z_max {
             continue;
         }
-        let _ = crate::modules::aec::engine::views::elevation_engine::project_slab_elevation(
+        let _ = crate::app::aec::engine::views::elevation_engine::project_slab_elevation(
             slab,
             viewpoint,
             0.05,
@@ -420,7 +420,7 @@ fn cut_wall_with_segment(
             if let Some(op) = intersecting_opening {
                 let style = resolve_opening_style(ctx, op);
                 let grid = project_division_sized(
-                    &crate::modules::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side),
+                    &crate::app::aec::engine::openings::oriented_grid_for(op.division_override.as_ref(), &style, op.hinge, op.swing_side),
                     op.width,
                     op.height,
                 );
@@ -483,7 +483,7 @@ fn cut_wall_with_segment(
                     .is_ok_and(|cells| {
                         cells.iter().any(|cell| {
                             cell.cell.kind
-                                == crate::modules::aec::engine::opening_style::OpeningCellKind::DoorLeaf
+                                == crate::app::aec::engine::opening_style::OpeningCellKind::DoorLeaf
                                 && local_x >= cell.left + op.width * 0.5 - EPS
                                 && local_x <= cell.right + op.width * 0.5 + EPS
                         })
@@ -518,7 +518,7 @@ fn cut_wall_with_segment(
                                 .filter(|cell| {
                                     (cell.cell.hinge.is_some()
                                         || cell.cell.kind
-                                            == crate::modules::aec::engine::opening_style::OpeningCellKind::DoorLeaf)
+                                            == crate::app::aec::engine::opening_style::OpeningCellKind::DoorLeaf)
                                         && local_x >= cell.left + op.width * 0.5 - EPS
                                         && local_x <= cell.right + op.width * 0.5 + EPS
                                 })
@@ -1013,7 +1013,7 @@ fn emit_opening_leaf_cut(
     op: &CollectedOpening,
     wall: &CollectedWall,
     leaf_intervals: &[(f64, f64)],
-    parts: &crate::modules::aec::engine::opening_style::OpeningParts,
+    parts: &crate::app::aec::engine::opening_style::OpeningParts,
     opening_center_u: f64,
     exterior_u: f64,
     interior_u: f64,
@@ -1089,7 +1089,7 @@ fn emit_opening_cut_details(
     op: &CollectedOpening,
     wall: &CollectedWall,
     cell_intervals: &[(f64, f64)],
-    parts: &crate::modules::aec::engine::opening_style::OpeningParts,
+    parts: &crate::app::aec::engine::opening_style::OpeningParts,
     has_door_cell: bool,
     opening_center_u: f64,
     exterior_u: f64,
@@ -1279,7 +1279,7 @@ fn emit_opening_cut_details(
                     exterior_sill_style.clone(),
                 )?;
                 if let Some((gap_lo, gap_hi)) =
-                    crate::modules::aec::engine::opening_display::sill_profile_gap(
+                    crate::app::aec::engine::opening_display::sill_profile_gap(
                         profile_outer,
                         requested_outer,
                         -inward,
@@ -1320,7 +1320,7 @@ fn emit_opening_cut_details(
                     exterior_sill_style.clone(),
                 )?;
                 if exterior_sill.upstand > 0.0 {
-                    let (upstand_lo, upstand_hi) = crate::modules::aec::engine::opening_display::sill_upstand_interval(
+                    let (upstand_lo, upstand_hi) = crate::app::aec::engine::opening_display::sill_upstand_interval(
                         frame_outer,
                         -inward,
                         exterior_sill_section.depth,
@@ -1383,7 +1383,7 @@ fn emit_opening_cut_details(
                     interior_board_style.clone(),
                 )?;
                 if let Some((gap_lo, gap_hi)) =
-                    crate::modules::aec::engine::opening_display::sill_profile_gap(
+                    crate::app::aec::engine::opening_display::sill_profile_gap(
                         profile_end,
                         requested_inner,
                         inward,
@@ -1424,7 +1424,7 @@ fn emit_opening_cut_details(
                     interior_board_style.clone(),
                 )?;
                 if interior_board.upstand > 0.0 {
-                    let (upstand_lo, upstand_hi) = crate::modules::aec::engine::opening_display::sill_upstand_interval(
+                    let (upstand_lo, upstand_hi) = crate::app::aec::engine::opening_display::sill_upstand_interval(
                         frame_inner,
                         inward,
                         interior_board_section.depth,
@@ -1482,7 +1482,7 @@ fn emit_opening_cut_details(
         && shutter_section.depth > EPS
     {
         let u0 = exterior_u + inward * shutter.installation_depth.max(0.0);
-        let z0 = crate::modules::aec::engine::opening_display::accessory_bottom(
+        let z0 = crate::app::aec::engine::opening_display::accessory_bottom(
             head_z,
             shutter.seat_above_frame,
         );
@@ -1764,14 +1764,14 @@ fn line_segment_intersection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::plan_view::PlanPhase;
-    use crate::modules::aec::engine::views::{
+    use crate::app::aec::engine::plan_view::PlanPhase;
+    use crate::app::aec::engine::views::{
         CollectedWallLayer, ComponentId, DetailPolicy, ElementId, ElementRef, Geometry2d, Metres,
         ModelId, ModelView, ModelViewId, Point2, Point3, PrimitiveRole, ProjectionMapping, Revision,
         ScaleDenominator, SectionPath, UpdatePolicy, Vector2, VerticalRange, ViewAxes, ViewKind,
         ViewOrigin, ViewProfileId, ViewRevisions, Viewpoint, ViewpointId,
     };
-    use crate::modules::aec::engine::wall::WallJustification;
+    use crate::app::aec::engine::wall::WallJustification;
     use std::collections::BTreeSet;
 
     fn layer(material: &str, thickness: f64, axis_offset: f64, structural: bool) -> CollectedWallLayer {
@@ -1791,17 +1791,17 @@ mod tests {
 
     #[test]
     fn section_cut_uses_heterogeneous_cell_heights() {
-        use crate::modules::aec::engine::opening_style::{
+        use crate::app::aec::engine::opening_style::{
             DivisionGrid, LeafOperation, OpeningCell, OpeningCellKind, OpeningStyle,
             construction_from_division,
         };
-        use crate::modules::aec::engine::openings::{
+        use crate::app::aec::engine::openings::{
             OpeningKind, OpeningReferenceSide, SwingSide,
         };
-        use crate::modules::aec::engine::views::scene_collector::{
+        use crate::app::aec::engine::views::scene_collector::{
             CollectedOpening, CollectedWall,
         };
-        use crate::modules::aec::engine::views::SectionSegment;
+        use crate::app::aec::engine::views::SectionSegment;
 
         let mut style = OpeningStyle::standard_window();
         style.style.id = "door_window_combo".into();
@@ -1842,7 +1842,7 @@ mod tests {
             height: 2.2,
             sill_height: 0.0,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
             hinge: LeafOperation::left(),
             swing_side: SwingSide::Exterior,
             reference_side: OpeningReferenceSide::Center,
@@ -1994,15 +1994,15 @@ mod tests {
 
     #[test]
     fn opening_section_parts_keep_absolute_sizes_and_lintel_material() {
-        use crate::modules::aec::engine::library::StyleLibrary;
-        use crate::modules::aec::engine::material::Material;
-        use crate::modules::aec::engine::opening_style::{
+        use crate::app::aec::engine::library::StyleLibrary;
+        use crate::app::aec::engine::material::Material;
+        use crate::app::aec::engine::opening_style::{
             LeafOperation, LintelDimensions, OpeningStyle, ShutterBoxDimensions, SillDimensions,
         };
-        use crate::modules::aec::engine::openings::{
+        use crate::app::aec::engine::openings::{
             OpeningKind, OpeningReferenceSide, SwingSide,
         };
-        use crate::modules::aec::engine::views::scene_collector::{
+        use crate::app::aec::engine::views::scene_collector::{
             CollectedOpening, CollectedWall,
         };
 
@@ -2087,7 +2087,7 @@ mod tests {
             height: 1.4,
             sill_height: 0.8,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
             hinge: LeafOperation::left(),
             swing_side: SwingSide::Exterior,
             reference_side: OpeningReferenceSide::Center,
@@ -2204,10 +2204,10 @@ mod tests {
         triangle_style.parts.fixed_frame.wall_depth = 0.0;
         triangle_library.opening_styles[0] = triangle_style.clone();
         assert!(triangle_library.upsert_section_profile(
-            crate::modules::aec::engine::section_profile::SectionProfile::new(
+            crate::app::aec::engine::section_profile::SectionProfile::new(
                 "section_triangle",
                 "Section triangle",
-                crate::modules::aec::engine::section_profile::SectionShape::Triangle {
+                crate::app::aec::engine::section_profile::SectionShape::Triangle {
                     base: 0.07,
                     height: 0.05,
                 },
@@ -2285,10 +2285,10 @@ mod tests {
         sill_profile_style.parts.exterior_sill.profile_id = Some("sill_section_triangle".into());
         let mut sill_profile_library = library.clone();
         assert!(sill_profile_library.upsert_section_profile(
-            crate::modules::aec::engine::section_profile::SectionProfile::new(
+            crate::app::aec::engine::section_profile::SectionProfile::new(
                 "sill_section_triangle",
                 "Sill section triangle",
-                crate::modules::aec::engine::section_profile::SectionShape::Triangle {
+                crate::app::aec::engine::section_profile::SectionShape::Triangle {
                     base: 0.07,
                     height: 0.05,
                 },
@@ -2336,10 +2336,10 @@ mod tests {
 
     #[test]
     fn section_and_elevation_place_slab_layers_on_the_live_top() {
-        use crate::modules::aec::engine::slab::{Slab, SlabJustification, SlabLayer};
-        use crate::modules::aec::engine::slab_xdata::slab_record_for_slab;
-        use crate::modules::aec::engine::wall_style::LayerFunction;
-        use crate::modules::aec::engine::xdata::AEC_APPID;
+        use crate::app::aec::engine::slab::{Slab, SlabJustification, SlabLayer};
+        use crate::app::aec::engine::slab_xdata::slab_record_for_slab;
+        use crate::app::aec::engine::wall_style::LayerFunction;
+        use crate::app::aec::engine::xdata::AEC_APPID;
         use crate::scene::Scene;
         use acadrust::entities::{LwPolyline, LwVertex};
         use acadrust::types::Vector2 as AcadVector2;
@@ -2367,7 +2367,7 @@ mod tests {
         let mut scene = Scene::new();
         scene.add_entity(entity);
 
-        let collector = SceneGeometryCollector::collect_from_document(&scene.document, ModelId::new());
+        let collector = SceneGeometryCollector::collect_from_document(&scene.session.document, ModelId::new());
         let expected = slab.layer_z_ranges(2.80);
         assert!(
             (collector.slabs[0].layer_z_ranges()[0].0 - 2.80).abs() < 1e-9,
@@ -2428,14 +2428,14 @@ mod tests {
 
         let mut elevation = Vec::new();
         let mut counter = 0;
-        crate::modules::aec::engine::views::elevation_engine::project_slab_elevation(
+        crate::app::aec::engine::views::elevation_engine::project_slab_elevation(
             &collector.slabs[0],
             &viewpoint,
             0.0,
             f64::INFINITY,
             &model_view,
-            &crate::modules::aec::engine::views::elevation_engine::ElevationEngineOptions::default(),
-            &crate::modules::aec::engine::views::style_resolver::ViewStyleContext::new(
+            &crate::app::aec::engine::views::elevation_engine::ElevationEngineOptions::default(),
+            &crate::app::aec::engine::views::style_resolver::ViewStyleContext::new(
                 &model_view,
                 None,
                 None,

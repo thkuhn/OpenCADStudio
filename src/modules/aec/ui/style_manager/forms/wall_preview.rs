@@ -8,8 +8,8 @@ use iced::widget::{button, column, container, row, text, Space};
 use iced::{Border, Color, Element, Fill, Point, Rectangle, Theme};
 
 use crate::app::{AecLayerBuffer, AecMessage, Message};
-use crate::modules::aec::state::AecWallPreviewMode;
-use crate::modules::aec::ui::aec_ui_util::muted;
+use crate::app::aec::state::AecWallPreviewMode;
+use crate::app::aec::ui::aec_ui_util::muted;
 use crate::t;
 
 /// Default thickness (cm) for layers whose thickness is a formula or empty.
@@ -304,7 +304,7 @@ impl Program<Message> for WallPreviewCanvas {
         let local = Rectangle { x: 0.0, y: 0.0, width: bounds.width, height: bounds.height };
         let index = layer_at(&self.layers, self.mode, local, pos)?;
         Some(
-            canvas::Action::publish(Message::Aec(AecMessage::AecWallStyleManagerPreviewLayerSelect(
+            canvas::Action::publish(crate::app::aec::msg(AecMessage::AecWallStyleManagerPreviewLayerSelect(
                 index,
             )))
             .and_capture(),
@@ -546,13 +546,13 @@ pub fn view<'a>(
         button(text(t!("2D layer buildup")).size(10))
             .style(if is_2d { button::primary } else { button::secondary })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecWallStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecWallStyleManagerSetPreviewMode(
                 AecWallPreviewMode::CrossSection2D,
             ))),
         button(text(t!("3D")).size(10))
             .style(if is_3d { button::primary } else { button::secondary })
             .padding([2, 8])
-            .on_press(Message::Aec(AecMessage::AecWallStyleManagerSetPreviewMode(
+            .on_press(crate::app::aec::msg(AecMessage::AecWallStyleManagerSetPreviewMode(
                 AecWallPreviewMode::Model3D,
             ))),
     ]

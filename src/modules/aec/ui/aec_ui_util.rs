@@ -211,7 +211,7 @@ pub fn style_editor_form<'a>(
                     crate::ui::color_select::ColorExtras::default(),
                     move |c| on_line_color(acad_color_to_editor_string(c)),
                     on_line_color_toggle,
-                    Message::OpenColorWindow(line_color_more_target, line_acad_color),
+                    Message::ColorWindow(crate::ui::messages::ColorWindowMsg::OpenColorWindow(line_color_more_target, line_acad_color)),
                 ))
                 .width(180),
             ]
@@ -235,7 +235,7 @@ pub fn style_editor_form<'a>(
                     crate::ui::color_select::ColorExtras::default(),
                     move |c| on_hatch_color(acad_color_to_editor_string(c)),
                     on_hatch_color_toggle,
-                    Message::OpenColorWindow(hatch_color_more_target, hatch_acad_color),
+                    Message::ColorWindow(crate::ui::messages::ColorWindowMsg::OpenColorWindow(hatch_color_more_target, hatch_acad_color)),
                 ))
                 .width(180),
             ]
@@ -248,7 +248,7 @@ pub fn style_editor_form<'a>(
                     crate::ui::color_select::ColorExtras::default(),
                     move |c| on_fill_color(acad_color_to_editor_string(c)),
                     on_fill_color_toggle,
-                    Message::OpenColorWindow(fill_color_more_target, fill_acad_color),
+                    Message::ColorWindow(crate::ui::messages::ColorWindowMsg::OpenColorWindow(fill_color_more_target, fill_acad_color)),
                 ))
                 .width(180),
             ]

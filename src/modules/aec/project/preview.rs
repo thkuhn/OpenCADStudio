@@ -6,9 +6,9 @@ use acadrust::xdata::{ExtendedDataRecord, XDataValue};
 use acadrust::Handle;
 use uuid::Uuid;
 
-use crate::modules::aec::engine::wall_regen::{ensure_controlplanes_layer, AEC_CONTROLPLANES_LAYER};
-use crate::modules::aec::engine::xdata::{read_aec_record, write_aec_record, AEC_APPID};
-use crate::modules::aec::engine::project::StoreyRef;
+use crate::app::aec::engine::wall_regen::{ensure_controlplanes_layer, AEC_CONTROLPLANES_LAYER};
+use crate::app::aec::engine::xdata::{read_aec_record, write_aec_record, AEC_APPID};
+use crate::app::aec::engine::project::StoreyRef;
 use crate::scene::Scene;
 
 pub const CONTROLPLANE_TAG: &str = "CONTROLPLANE";
@@ -39,7 +39,7 @@ pub fn highlight_control_plane(scene: &mut Scene, storey: &StoreyRef, plane_id: 
         for facet in &plane.facets {
             if let Some(h) = facet.preview_handle {
                 let handle = Handle::new(h);
-                if let Some(e) = scene.document.get_entity_mut(handle) {
+                if let Some(e) = scene.session.document.get_entity_mut(handle) {
                     if let Some((pid, _, _)) = control_plane_facet_from_entity(e) {
                         if pid == plane.id {
                             e.as_entity_mut().set_color(acadrust::types::Color::from_index(color));
@@ -79,7 +79,7 @@ pub fn highlight_control_plane_facet(
             };
             if let Some(h) = facet.preview_handle {
                 let handle = Handle::new(h);
-                if let Some(e) = scene.document.get_entity_mut(handle) {
+                if let Some(e) = scene.session.document.get_entity_mut(handle) {
                     if let Some((pid, _, _)) = control_plane_facet_from_entity(e) {
                         if pid == plane.id {
                             e.as_entity_mut().set_color(acadrust::types::Color::from_index(color));
@@ -107,7 +107,7 @@ pub fn reset_control_plane_preview_colors(scene: &mut Scene, storey: &StoreyRef)
         for facet in &plane.facets {
             if let Some(h) = facet.preview_handle {
                 let handle = Handle::new(h);
-                if let Some(e) = scene.document.get_entity_mut(handle) {
+                if let Some(e) = scene.session.document.get_entity_mut(handle) {
                     if let Some((pid, _, _)) = control_plane_facet_from_entity(e) {
                         if pid == plane.id {
                             e.as_entity_mut().set_color(acadrust::types::Color::from_index(default_color));
@@ -139,7 +139,7 @@ pub fn write_control_plane_tag_with_facet(
     if let Some(idx) = facet_idx {
         record.add_value(XDataValue::Integer32(idx as i32));
     }
-    write_aec_record(&mut scene.document, handle, record);
+    write_aec_record(&mut scene.session.document, handle, record);
 }
 
 pub fn control_plane_from_entity(entity: &EntityType) -> Option<(Uuid, String)> {
@@ -174,7 +174,7 @@ pub fn control_plane_facet_from_entity(entity: &EntityType) -> Option<(Uuid, Str
 pub fn regenerate_control_plane_previews(scene: &mut Scene, storey: &mut StoreyRef) {
     ensure_controlplanes_layer(scene);
     let mut stale = Vec::new();
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         if let Some((pid, _, _)) = control_plane_facet_from_entity(entity) {
             if storey.plane(pid).is_some() {
                 let h = entity.as_entity().handle();
@@ -213,7 +213,7 @@ pub fn regenerate_control_plane_previews(scene: &mut Scene, storey: &mut StoreyR
             let mut poly = acadrust::entities::Polyline3D::from_points(pts);
             poly.flags.closed = true;
             let handle = scene.add_entity(EntityType::Polyline3D(poly));
-            if let Some(e) = scene.document.get_entity_mut(handle) {
+            if let Some(e) = scene.session.document.get_entity_mut(handle) {
                 let ent = e.as_entity_mut();
                 ent.set_layer(AEC_CONTROLPLANES_LAYER.to_string());
                 ent.set_color(acadrust::types::Color::from_index(aci));
@@ -233,7 +233,7 @@ pub fn regenerate_control_plane_previews(scene: &mut Scene, storey: &mut StoreyR
 pub fn erase_facet_preview_if_tagged(scene: &mut Scene, plane_id: Uuid, handle: u64) -> bool {
     let h = Handle::new(handle);
     let owned = scene
-        .document
+        .session.document
         .get_entity(h)
         .and_then(control_plane_facet_from_entity)
         .is_some_and(|(pid, _, _)| pid == plane_id);
@@ -247,7 +247,7 @@ pub fn erase_facet_preview_if_tagged(scene: &mut Scene, plane_id: Uuid, handle: 
 /// `CONTROLPLANE` tag matching `plane_id`. Entity handles are verified to prevent foreign document collisions.
 pub fn erase_plane_previews_if_tagged(scene: &mut Scene, plane_id: Uuid) -> usize {
     let mut to_erase = Vec::new();
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         if let Some((pid, _, _)) = control_plane_facet_from_entity(entity) {
             if pid == plane_id {
                 let h = entity.as_entity().handle();
@@ -277,7 +277,7 @@ pub fn erase_control_plane_facets_for_storey(
         let mut indices_to_remove = Vec::new();
         for &h in handles {
             // Require matching active entity in scene with AEC XDATA matching this plane's UUID
-            let Some(entity) = scene.document.get_entity(h) else {
+            let Some(entity) = scene.session.document.get_entity(h) else {
                 continue;
             };
             let Some((tagged_pid, tagged_name, tagged_facet_idx)) =
@@ -331,7 +331,7 @@ pub fn erase_control_plane_facets_for_storey(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::project::StoreyRef;
+    use crate::app::aec::engine::project::StoreyRef;
 
     #[test]
     fn preview_default_size_and_name_tag() {
@@ -342,7 +342,7 @@ mod tests {
         assert!((floor.origin[0] + 5.0).abs() < 1e-9);
         assert!((floor.origin[1] + 5.0).abs() < 1e-9);
         let h = Handle::new(floor.preview_handle.unwrap());
-        let ent = scene.document.get_entity(h).unwrap();
+        let ent = scene.session.document.get_entity(h).unwrap();
         let (id, name) = control_plane_from_entity(ent).expect("tag");
         assert_eq!(id, floor.id);
         assert!(name.ends_with("_ELEVATION"));
@@ -357,7 +357,7 @@ mod tests {
         }
         let ceil = storey.plane(storey.ceiling_plane_id).unwrap();
         let ch = Handle::new(ceil.preview_handle.unwrap());
-        let cent = scene.document.get_entity(ch).unwrap();
+        let cent = scene.session.document.get_entity(ch).unwrap();
         assert_eq!(cent.as_entity().color().index(), Some(PREVIEW_COLOR_OTHER as u16));
     }
 
@@ -365,7 +365,7 @@ mod tests {
     fn preview_sloped_control_plane() {
         let mut scene = Scene::new();
         let mut storey = StoreyRef::new("DG", 5.0, "dg.dwg");
-        let roof_plane = crate::modules::aec::engine::control_plane::ControlPlane::from_slope(
+        let roof_plane = crate::app::aec::engine::control_plane::ControlPlane::from_slope(
             "RoofSlope",
             [0.0, 0.0, 6.0],
             25.0,
@@ -376,7 +376,7 @@ mod tests {
 
         let p = storey.control_planes.iter().find(|p| p.name == "RoofSlope").unwrap();
         let h = Handle::new(p.preview_handle.unwrap());
-        let ent = scene.document.get_entity(h).unwrap();
+        let ent = scene.session.document.get_entity(h).unwrap();
         if let EntityType::Polyline3D(pl) = ent {
             assert!((pl.vertices[0].position.z - 6.0).abs() > 0.01 || (pl.vertices[2].position.z - 6.0).abs() > 0.01);
         } else {
@@ -394,22 +394,22 @@ mod tests {
         let floor_handle = Handle::new(storey.plane(storey.floor_plane_id).unwrap().preview_handle.unwrap());
         let ceiling_handle = Handle::new(storey.plane(ceiling_id).unwrap().preview_handle.unwrap());
 
-        assert_eq!(scene.document.get_entity(floor_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_MAIN as u16));
-        assert_eq!(scene.document.get_entity(ceiling_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_OTHER as u16));
+        assert_eq!(scene.session.document.get_entity(floor_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_MAIN as u16));
+        assert_eq!(scene.session.document.get_entity(ceiling_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_OTHER as u16));
 
         let touched = highlight_control_plane(&mut scene, &storey, ceiling_id);
         assert!(touched.contains(&ceiling_handle));
-        assert_eq!(scene.document.get_entity(ceiling_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_HIGHLIGHT as u16));
-        assert_eq!(scene.document.get_entity(floor_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_MAIN as u16));
+        assert_eq!(scene.session.document.get_entity(ceiling_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_HIGHLIGHT as u16));
+        assert_eq!(scene.session.document.get_entity(floor_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_MAIN as u16));
 
         let reset = reset_control_plane_preview_colors(&mut scene, &storey);
         assert!(reset.contains(&ceiling_handle));
-        assert_eq!(scene.document.get_entity(ceiling_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_OTHER as u16));
+        assert_eq!(scene.session.document.get_entity(ceiling_handle).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_OTHER as u16));
     }
 
     #[test]
     fn highlight_control_plane_facet_only_highlights_specific_facet() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
         let mut scene = Scene::new();
         let mut storey = StoreyRef::new("EG", 0.0, "eg.dwg");
         let f1 = ControlPlaneFacet::new("Shed_1", vec![[0.0, 0.0, 3.0], [5.0, 0.0, 4.0], [5.0, 5.0, 4.0], [0.0, 5.0, 3.0]]);
@@ -425,8 +425,8 @@ mod tests {
 
         let touched = highlight_control_plane_facet(&mut scene, &storey, cp_id, 1);
         assert!(touched.contains(&h2));
-        assert_eq!(scene.document.get_entity(h2).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_HIGHLIGHT as u16));
-        assert_eq!(scene.document.get_entity(h1).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_OTHER as u16));
+        assert_eq!(scene.session.document.get_entity(h2).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_HIGHLIGHT as u16));
+        assert_eq!(scene.session.document.get_entity(h1).unwrap().as_entity().color().index(), Some(PREVIEW_COLOR_OTHER as u16));
     }
 
     #[test]
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn erase_preview_for_multi_facet_plane_removes_exact_facet_and_updates_normal() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
         let mut scene = Scene::new();
         let mut storey = StoreyRef::new("DG", 3.0, "dg.dwg");
         let f1 = ControlPlaneFacet::new(
@@ -494,7 +494,7 @@ mod tests {
 
     #[test]
     fn erase_both_previews_at_once_keeps_last_facet() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
         let mut scene = Scene::new();
         let mut storey = StoreyRef::new("DG", 3.0, "dg.dwg");
         let f1 = ControlPlaneFacet::new(
@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     fn erase_untagged_ordinary_entity_with_colliding_handle_does_not_delete_facet() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
         use acadrust::entities::Line;
         use acadrust::types::Vector3;
 
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn erase_other_plane_tagged_entity_with_colliding_handle_does_not_delete_facet() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
         use acadrust::entities::Polyline3D;
         use acadrust::types::Vector3;
 
@@ -614,7 +614,7 @@ mod tests {
         write_control_plane_tag_with_facet(&mut scene, h, plane_id, "F", Some(0));
 
         assert!(erase_facet_preview_if_tagged(&mut scene, plane_id, h.value()));
-        assert!(scene.document.get_entity(h).is_none());
+        assert!(scene.session.document.get_entity(h).is_none());
     }
 
     #[test]
@@ -628,7 +628,7 @@ mod tests {
         let h = scene.add_entity(EntityType::Line(line));
 
         assert!(!erase_facet_preview_if_tagged(&mut scene, Uuid::new_v4(), h.value()));
-        assert!(scene.document.get_entity(h).is_some());
+        assert!(scene.session.document.get_entity(h).is_some());
     }
 
     #[test]
@@ -642,7 +642,7 @@ mod tests {
         write_control_plane_tag_with_facet(&mut scene, h, other_plane, "F", Some(0));
 
         assert!(!erase_facet_preview_if_tagged(&mut scene, Uuid::new_v4(), h.value()));
-        assert!(scene.document.get_entity(h).is_some());
+        assert!(scene.session.document.get_entity(h).is_some());
     }
 
     #[test]
@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn erase_stale_tag_index_matches_by_facet_name() {
-        use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+        use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
         use acadrust::entities::Polyline3D;
         use acadrust::types::Vector3;
 
@@ -705,7 +705,7 @@ mod tests {
         regenerate_control_plane_previews(&mut scene, &mut storey);
 
         // The untagged entity must NOT have been erased!
-        assert!(scene.document.get_entity(untagged_handle).is_some(), "Untagged entity must not be erased");
+        assert!(scene.session.document.get_entity(untagged_handle).is_some(), "Untagged entity must not be erased");
     }
 
     #[test]
@@ -730,8 +730,8 @@ mod tests {
 
         let erased = erase_plane_previews_if_tagged(&mut scene, target_plane);
         assert_eq!(erased, 2);
-        assert!(scene.document.get_entity(h1).is_none());
-        assert!(scene.document.get_entity(h2).is_none());
-        assert!(scene.document.get_entity(h_other).is_some());
+        assert!(scene.session.document.get_entity(h1).is_none());
+        assert!(scene.session.document.get_entity(h2).is_none());
+        assert!(scene.session.document.get_entity(h_other).is_some());
     }
 }

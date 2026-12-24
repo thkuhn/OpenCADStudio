@@ -1,14 +1,14 @@
 //! Unified UI state of the `AEC_STYLES` window: selected tree node, filters,
 //! selections and the per-kind form buffers.
 
-use crate::modules::aec::state::*;
+use crate::app::aec::state::*;
 
 #[derive(Debug)]
 pub struct AecStylesUiState {
     /// Filter text applied to both the material and wall-style master lists.
     pub filter: String,
     /// Selected tree node of `AEC_STYLES`.
-    pub node: crate::modules::aec::ui::style_manager::StylesNode,
+    pub node: crate::app::aec::ui::style_manager::StylesNode,
     /// Currently selected material id (if any), by `Material::id`.
     pub selected_material: Option<String>,
     /// Currently selected wall style id (if any), by `Style::id`.
@@ -48,7 +48,7 @@ pub struct AecStylesUiState {
     /// an existing wall style (`None` while composing a new/unsaved one).
     pub wall_style_editing_id: Option<String>,
     /// Style default profile carried into an unsaved Duplicate.
-    pub wall_duplicate_default_profile: Option<crate::modules::aec::engine::display_component::ComponentRuleSet>,
+    pub wall_duplicate_default_profile: Option<crate::app::aec::engine::display_component::ComponentRuleSet>,
     /// Whether the wall style edit form is visible.
     pub wall_style_form_open: bool,
     /// Edit-buffer fields for the wall style form (name/parent/layers).
@@ -92,12 +92,12 @@ pub struct AecStylesUiState {
     /// Layer-Filter-UI: edit-buffer of explicitly selected layers for
     /// `Contour2D`, only relevant while the above is `true`.
     pub profile_contour_selection:
-        Vec<crate::modules::aec::engine::join::LayerRef>,
+        Vec<crate::app::aec::engine::join::LayerRef>,
     /// Same as `..._contour_explicit`, but for the `Solid3D` slot.
     pub profile_solid_explicit: bool,
     /// Same as `..._contour_selection`, but for the `Solid3D` slot.
     pub profile_solid_selection:
-        Vec<crate::modules::aec::engine::join::LayerRef>,
+        Vec<crate::app::aec::engine::join::LayerRef>,
     /// Hatch-angle override text field ("Relativ zur Wand" + Winkel) for
     /// the currently edited profile (empty = no override).
     pub profile_hatch_angle: String,
@@ -107,14 +107,14 @@ pub struct AecStylesUiState {
     /// Visibility checkboxes for each `WallComponentSlot` in the currently
     /// edited profile (Step 4). Absent keys mean visible (default).
     pub profile_slot_visibility:
-        std::collections::HashMap<crate::modules::aec::engine::display_component::WallComponentSlot, bool>,
+        std::collections::HashMap<crate::app::aec::engine::display_component::WallComponentSlot, bool>,
     /// Slot currently open in the per-slot style override editor.
     pub profile_editing_slot:
-        Option<crate::modules::aec::engine::display_component::WallComponentSlot>,
+        Option<crate::app::aec::engine::display_component::WallComponentSlot>,
     /// Pending per-slot style overrides for the selected display profile.
     pub profile_slot_overrides: std::collections::HashMap<
-        crate::modules::aec::engine::display_component::WallComponentSlot,
-        crate::modules::aec::engine::display_component::ComponentStyleOverride,
+        crate::app::aec::engine::display_component::WallComponentSlot,
+        crate::app::aec::engine::display_component::ComponentStyleOverride,
     >,
     pub profile_slot_style_line_type: String,
     pub profile_slot_style_line_color: String,
@@ -139,25 +139,25 @@ pub struct AecStylesUiState {
     pub opening_preview_pan_x: f64,
     pub opening_preview_pan_y: f64,
     pub opening_preview_model_cache: std::cell::RefCell<
-        crate::modules::aec::styles::opening_style_manager::OpeningPreviewModelCache,
+        crate::app::aec::styles::opening_style_manager::OpeningPreviewModelCache,
     >,
-    pub opening_editor_tab: crate::modules::aec::engine::opening_style::OpeningEditorGroup,
+    pub opening_editor_tab: crate::app::aec::engine::opening_style::OpeningEditorGroup,
     pub opening_component_enabled:
-        std::collections::HashMap<crate::modules::aec::engine::opening_style::OpeningEditorGroup, bool>,
+        std::collections::HashMap<crate::app::aec::engine::opening_style::OpeningEditorGroup, bool>,
     /// Profile id buffers for opening components and division axes.
     pub opening_profile_ids:
-        std::collections::HashMap<crate::modules::aec::engine::opening_style::OpeningProfilePart, String>,
+        std::collections::HashMap<crate::app::aec::engine::opening_style::OpeningProfilePart, String>,
     pub opening_look_buffers: std::collections::HashMap<
-        crate::modules::aec::engine::opening_style::OpeningLookRole,
-        crate::modules::aec::state::AecOpeningLookBuffer,
+        crate::app::aec::engine::opening_style::OpeningLookRole,
+        crate::app::aec::state::AecOpeningLookBuffer,
     >,
     pub opening_look_color_picker_role:
-        Option<crate::modules::aec::engine::opening_style::OpeningLookRole>,
+        Option<crate::app::aec::engine::opening_style::OpeningLookRole>,
     pub opening_selected_look_role:
-        Option<crate::modules::aec::engine::opening_style::OpeningLookRole>,
+        Option<crate::app::aec::engine::opening_style::OpeningLookRole>,
     pub opening_name: String,
     pub opening_parent: Option<String>,
-    pub opening_kind: crate::modules::aec::engine::openings::OpeningKind,
+    pub opening_kind: crate::app::aec::engine::openings::OpeningKind,
     pub opening_width: String,
     pub opening_height: String,
     pub opening_sill: String,
@@ -194,44 +194,44 @@ pub struct AecStylesUiState {
     pub opening_horizontal: String,
     pub opening_vertical_muntins: String,
     pub opening_horizontal_muntins: String,
-    pub opening_cells: Vec<crate::modules::aec::state::AecOpeningCellBuffer>,
+    pub opening_cells: Vec<crate::app::aec::state::AecOpeningCellBuffer>,
     pub opening_selected_cell: Option<usize>,
     pub opening_vertical_positions: Vec<String>,
     pub opening_horizontal_positions: Vec<String>,
     pub opening_vertical_muntin_positions: Vec<String>,
     pub opening_horizontal_muntin_positions: Vec<String>,
     /// Axes and cells written by a division template. Not a stored preset name.
-    pub opening_authored_grid: Option<crate::modules::aec::engine::construction_grid::ConstructionGrid>,
+    pub opening_authored_grid: Option<crate::app::aec::engine::construction_grid::ConstructionGrid>,
     /// Column and row of each nested cell from the root to the edited level.
     pub opening_grid_path: Vec<(u32, u32)>,
     /// Axis (`true` = vertical) and split index of the selected grid edge.
     pub opening_selected_grid_edge: Option<(bool, usize)>,
     pub opening_grid_measure: Option<String>,
     pub opening_plan_block: String,
-    pub opening_plan_placement: crate::modules::aec::engine::opening_style::FamilyPlacement,
+    pub opening_plan_placement: crate::app::aec::engine::opening_style::FamilyPlacement,
     pub opening_section_block: String,
-    pub opening_section_placement: crate::modules::aec::engine::opening_style::FamilyPlacement,
+    pub opening_section_placement: crate::app::aec::engine::opening_style::FamilyPlacement,
     pub opening_elevation_block: String,
-    pub opening_elevation_placement: crate::modules::aec::engine::opening_style::FamilyPlacement,
+    pub opening_elevation_placement: crate::app::aec::engine::opening_style::FamilyPlacement,
     pub opening_angle: String,
     pub opening_spring: String,
-    pub opening_hinge: crate::modules::aec::engine::opening_style::LeafOperation,
-    pub opening_swing_side: crate::modules::aec::engine::openings::SwingSide,
-    pub opening_shape: crate::modules::aec::engine::opening_shape::OpeningShape,
+    pub opening_hinge: crate::app::aec::engine::opening_style::LeafOperation,
+    pub opening_swing_side: crate::app::aec::engine::openings::SwingSide,
+    pub opening_shape: crate::app::aec::engine::opening_shape::OpeningShape,
     pub opening_slots: Vec<AecOpeningSlotBuffer>,
     /// Active plan-type name while editing slot overrides (`None` = default).
     pub opening_profile_selected: Option<String>,
     /// Default slot map (not plan-specific) while the form is open.
     pub opening_default_slots:
-        std::collections::HashMap<crate::modules::aec::engine::display_component::OpeningComponentSlot, crate::modules::aec::engine::opening_style::SlotGeometry>,
+        std::collections::HashMap<crate::app::aec::engine::display_component::OpeningComponentSlot, crate::app::aec::engine::opening_style::SlotGeometry>,
     /// Plan-kind slot overrides of the edited style while the form is open,
     /// keyed by plan name (UI buffer only; persisted into the plan's
     /// `DisplayConfig::style_overrides`, never into the style).
     pub opening_display_profiles:
-        std::collections::HashMap<String, crate::modules::aec::engine::opening_style::OpeningDisplayProfile>,
+        std::collections::HashMap<String, crate::app::aec::engine::opening_style::OpeningDisplayProfile>,
     /// Name-independent default display profile of the edited style.
     pub opening_default_profile:
-        Option<crate::modules::aec::engine::opening_style::OpeningDisplayProfile>,
+        Option<crate::app::aec::engine::opening_style::OpeningDisplayProfile>,
     // ── AEC Slab Style Manager (`AEC_SLABSTYLEMANAGER`) ───────────────────
     pub slab_filter: String,
     pub slab_selected: Option<String>,
@@ -239,7 +239,7 @@ pub struct AecStylesUiState {
     pub slab_form_open: bool,
     pub slab_preview_mode: AecSlabPreviewMode,
     /// Wall style form preview: 2D layer buildup or 3D block.
-    pub wall_preview_mode: crate::modules::aec::state::AecWallPreviewMode,
+    pub wall_preview_mode: crate::app::aec::state::AecWallPreviewMode,
     /// Wall layer selected by a click in the preview.
     pub wall_selected_layer: Option<usize>,
     /// Wall layer whose hatch picker is open.
@@ -255,12 +255,12 @@ pub struct AecStylesUiState {
     pub slab_layers: Vec<AecSlabLayerBuffer>,
     pub slab_drag_index: Option<usize>,
     pub slab_profile_selected: Option<String>,
-    pub slab_default_profile: Option<crate::modules::aec::engine::display_component::ComponentRuleSet>,
-    pub slab_plan_profile_edits: std::collections::HashMap<String, crate::modules::aec::engine::display_component::ComponentRuleSet>,
+    pub slab_default_profile: Option<crate::app::aec::engine::display_component::ComponentRuleSet>,
+    pub slab_plan_profile_edits: std::collections::HashMap<String, crate::app::aec::engine::display_component::ComponentRuleSet>,
     /// Plan types whose slab exception was removed in the form (applied on save).
     pub slab_plan_profile_removed: std::collections::HashSet<String>,
     pub slab_profile_slot_visibility:
-        std::collections::HashMap<crate::modules::aec::engine::display_component::SlabComponentSlot, bool>,
+        std::collections::HashMap<crate::app::aec::engine::display_component::SlabComponentSlot, bool>,
     // ── AEC Slab Structural Style Manager (`AEC_SLABSTRUCTURALSTYLEMANAGER`) ──
     pub slab_structural_filter: String,
     pub slab_structural_selected: Option<String>,
@@ -294,11 +294,11 @@ pub struct AecStylesUiState {
     pub plan_name: String,
     pub plan_discipline: String,
     pub plan_scale: String,
-    pub plan_planning_stage: crate::modules::aec::engine::plan_view::PlanningStage,
-    pub plan_view_type: crate::modules::aec::engine::plan_view::ViewType,
-    pub plan_opening_levels: crate::modules::aec::engine::opening_style::OpeningLevelOverride,
+    pub plan_planning_stage: crate::app::aec::engine::plan_view::PlanningStage,
+    pub plan_view_type: crate::app::aec::engine::plan_view::ViewType,
+    pub plan_opening_levels: crate::app::aec::engine::opening_style::OpeningLevelOverride,
     /// Two-stage phase-filter editor (Step 5), Stage 1: which
-    /// [`crate::modules::aec::engine::plan_view::PlanPhase`]s are visible
+    /// [`crate::app::aec::engine::plan_view::PlanPhase`]s are visible
     /// for the currently edited config, one bool per phase.
     pub plan_phase_filter_visible_existing: bool,
     pub plan_phase_filter_visible_demolition: bool,
@@ -330,18 +330,18 @@ pub struct AecStylesUiState {
     /// Stable `DisplayConfig.id` while editing an existing plan type.
     pub plan_editing_id: Option<uuid::Uuid>,
     /// Detail switches of the plan kind being edited.
-    pub plan_detail: crate::modules::aec::engine::plan_view::DetailProfile,
+    pub plan_detail: crate::app::aec::engine::plan_view::DetailProfile,
     /// Standard preset id of the plan kind being edited.
     pub plan_preset: Option<String>,
     pub plan_default_representation:
-        crate::modules::aec::engine::display_component::RepresentationMode,
+        crate::app::aec::engine::display_component::RepresentationMode,
     pub plan_component_visibility: std::collections::HashMap<
-        crate::modules::aec::engine::display_component::WallComponentKind,
+        crate::app::aec::engine::display_component::WallComponentKind,
         bool,
     >,
     pub plan_style_overlays: std::collections::HashMap<
         String,
-        crate::modules::aec::engine::display_component::StyleDisplayOverlay,
+        crate::app::aec::engine::display_component::StyleDisplayOverlay,
     >,
     pub plan_overlay_style_id: Option<String>,
     pub plan_overlay_layer_id: Option<uuid::Uuid>,
@@ -444,7 +444,7 @@ impl Default for AecStylesUiState {
             opening_preview_pan_x: 0.0,
             opening_preview_pan_y: 0.0,
             opening_preview_model_cache: std::cell::RefCell::new(Default::default()),
-            opening_editor_tab: crate::modules::aec::engine::opening_style::OpeningEditorGroup::FixedFrame,
+            opening_editor_tab: crate::app::aec::engine::opening_style::OpeningEditorGroup::FixedFrame,
             opening_component_enabled: std::collections::HashMap::new(),
             opening_profile_ids: std::collections::HashMap::new(),
             opening_look_buffers: std::collections::HashMap::new(),
@@ -452,7 +452,7 @@ impl Default for AecStylesUiState {
             opening_selected_look_role: None,
             opening_name: String::new(),
             opening_parent: None,
-            opening_kind: crate::modules::aec::engine::openings::OpeningKind::Window,
+            opening_kind: crate::app::aec::engine::openings::OpeningKind::Window,
             opening_width: "1.2".to_string(),
             opening_height: "1.2".to_string(),
             opening_sill: "0.9".to_string(),
@@ -500,16 +500,16 @@ impl Default for AecStylesUiState {
             opening_selected_grid_edge: None,
             opening_grid_measure: None,
             opening_plan_block: String::new(),
-            opening_plan_placement: crate::modules::aec::engine::opening_style::FamilyPlacement::Evaluated,
+            opening_plan_placement: crate::app::aec::engine::opening_style::FamilyPlacement::Evaluated,
             opening_section_block: String::new(),
-            opening_section_placement: crate::modules::aec::engine::opening_style::FamilyPlacement::Evaluated,
+            opening_section_placement: crate::app::aec::engine::opening_style::FamilyPlacement::Evaluated,
             opening_elevation_block: String::new(),
-            opening_elevation_placement: crate::modules::aec::engine::opening_style::FamilyPlacement::Evaluated,
+            opening_elevation_placement: crate::app::aec::engine::opening_style::FamilyPlacement::Evaluated,
             opening_angle: "90".to_string(),
             opening_spring: String::new(),
-            opening_hinge: crate::modules::aec::engine::opening_style::LeafOperation::left(),
-            opening_swing_side: crate::modules::aec::engine::openings::SwingSide::Exterior,
-            opening_shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
+            opening_hinge: crate::app::aec::engine::opening_style::LeafOperation::left(),
+            opening_swing_side: crate::app::aec::engine::openings::SwingSide::Exterior,
+            opening_shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
             opening_slots: Vec::new(),
             opening_profile_selected: None,
             opening_default_slots: std::collections::HashMap::new(),
@@ -562,9 +562,9 @@ impl Default for AecStylesUiState {
             plan_name: String::new(),
             plan_discipline: String::new(),
             plan_scale: String::new(),
-            plan_planning_stage: crate::modules::aec::engine::plan_view::PlanningStage::Design,
-            plan_view_type: crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
-            plan_opening_levels: crate::modules::aec::engine::opening_style::OpeningLevelOverride::default(),
+            plan_planning_stage: crate::app::aec::engine::plan_view::PlanningStage::Design,
+            plan_view_type: crate::app::aec::engine::plan_view::ViewType::FloorPlan,
+            plan_opening_levels: crate::app::aec::engine::opening_style::OpeningLevelOverride::default(),
             plan_phase_filter_visible_existing: true,
             plan_phase_filter_visible_demolition: true,
             plan_phase_filter_visible_new: true,
@@ -589,7 +589,7 @@ impl Default for AecStylesUiState {
             plan_editing_id: None,
             plan_detail: Default::default(),
             plan_preset: None,
-            plan_default_representation: crate::modules::aec::engine::display_component::RepresentationMode::All,
+            plan_default_representation: crate::app::aec::engine::display_component::RepresentationMode::All,
             plan_component_visibility: std::collections::HashMap::new(),
             plan_style_overlays: std::collections::HashMap::new(),
             plan_overlay_style_id: None,

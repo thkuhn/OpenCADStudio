@@ -75,9 +75,9 @@ impl StyleLibrary {
     /// Seed style for `kind`, else the first library style of that kind.
     pub fn opening_style_for_kind(
         &self,
-        kind: crate::modules::aec::engine::openings::OpeningKind,
+        kind: crate::app::aec::engine::openings::OpeningKind,
     ) -> Option<&OpeningStyle> {
-        let id = crate::modules::aec::engine::opening_style::seed_style_id_for_kind(kind);
+        let id = crate::app::aec::engine::opening_style::seed_style_id_for_kind(kind);
         self.find_opening_style(id)
             .or_else(|| self.opening_styles.iter().find(|s| s.kind == kind))
     }

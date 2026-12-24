@@ -4,10 +4,10 @@ use acadrust::Handle;
 use glam::DVec3;
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::wall_package::{all_wall_axis_handles, is_wall_pick_target, resolve_wall_package};
-use crate::modules::aec::engine::xdata::{get_wall_bulges, get_wall_vertices};
-use crate::modules::aec::engine::join_ops::WALL_JOIN_SNAP_RADIUS;
-use crate::modules::aec::engine::join;
+use crate::app::aec::engine::wall_package::{all_wall_axis_handles, is_wall_pick_target, resolve_wall_package};
+use crate::app::aec::engine::xdata::{get_wall_bulges, get_wall_vertices};
+use crate::app::aec::engine::join_ops::WALL_JOIN_SNAP_RADIUS;
+use crate::app::aec::engine::join;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -56,23 +56,54 @@ impl CadCommand for WallJoinCommand {
         true
     }
 
-    /// Highlight wall packages for both the first and the second pick.
-    fn entity_pick_highlights_hover(&self) -> bool {
-        self.selected.len() < 2
-    }
 
     /// Restrict the rollover highlight to wall packages (axis or derived).
     fn entity_pick_hover_highlights_handle(&self, scene: &Scene, handle: Handle) -> bool {
         is_wall_pick_target(scene, handle)
     }
 
+
+
+    fn on_entity_pick(&mut self, handle: Handle, _pt: DVec3) -> CmdResult {
+        if handle.is_null() {
+            return CmdResult::NeedPoint;
+        }
+        self.selected.push(handle);
+        if self.selected.len() == 2 {
+            let a = self.selected[0];
+            let b = self.selected[1];
+            CmdResult::Dispatch(format!("AEC_WALLJOIN_DO {}|{}", a.value(), b.value()))
+        } else {
+            CmdResult::NeedPoint
+        }
+    }
+
+    fn on_point(&mut self, _pt: DVec3) -> CmdResult {
+        CmdResult::NeedPoint
+    }
+
+    fn on_enter(&mut self) -> CmdResult {
+        CmdResult::Cancel
+    }
+    fn entity_pick_options(&self) -> Option<&dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+    fn entity_pick_options_mut(&mut self) -> Option<&mut dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+}
+
+impl crate::command::EntityPickOptions for WallJoinCommand {
+    /// Highlight wall packages for both the first and the second pick.
+    fn entity_pick_highlights_hover(&self) -> bool {
+        self.selected.len() < 2
+    }
     /// Walls are rendered as filled contours, so a click anywhere inside the
     /// wall's body (not just precisely on its outline) must resolve to the
     /// wall entity; otherwise clicking a wall almost always misses.
     fn entity_pick_includes_fills(&self) -> bool {
         true
     }
-
     /// N-way-aware hover preview: while awaiting the second (target) wall,
     /// check whether joining the already-selected wall with the currently
     /// hovered candidate would actually resolve into a 3+ way junction (i.e.
@@ -142,28 +173,6 @@ impl CadCommand for WallJoinCommand {
             return wires;
         }
         vec![]
-    }
-
-    fn on_entity_pick(&mut self, handle: Handle, _pt: DVec3) -> CmdResult {
-        if handle.is_null() {
-            return CmdResult::NeedPoint;
-        }
-        self.selected.push(handle);
-        if self.selected.len() == 2 {
-            let a = self.selected[0];
-            let b = self.selected[1];
-            CmdResult::Dispatch(format!("AEC_WALLJOIN_DO {}|{}", a.value(), b.value()))
-        } else {
-            CmdResult::NeedPoint
-        }
-    }
-
-    fn on_point(&mut self, _pt: DVec3) -> CmdResult {
-        CmdResult::NeedPoint
-    }
-
-    fn on_enter(&mut self) -> CmdResult {
-        CmdResult::Cancel
     }
 }
 

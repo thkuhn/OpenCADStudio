@@ -4,7 +4,7 @@
 
 use acadrust::Handle;
 
-use crate::modules::aec::engine::join::JoinOverrideStyle;
+use crate::app::aec::engine::join::JoinOverrideStyle;
 use crate::t;
 use ocs_base::hooks::{MenuHookAction, MenuHookItem, MenuHookRow, MenuHookRows};
 
@@ -63,39 +63,39 @@ impl AecMenuAction {
         use crate::app::{AecMessage, Message};
         match self {
             Self::JunctionStyle(style) => {
-                Message::Aec(AecMessage::WallJunctionOverrideSetStyle(style))
+                crate::app::aec::msg(AecMessage::WallJunctionOverrideSetStyle(style))
             }
-            Self::JunctionReset => Message::Aec(AecMessage::WallJunctionOverrideReset),
+            Self::JunctionReset => crate::app::aec::msg(AecMessage::WallJunctionOverrideReset),
             Self::LayerPairStyle(style) => {
-                Message::Aec(AecMessage::AecJunctionLayerPairSetStyle(style))
+                crate::app::aec::msg(AecMessage::AecJunctionLayerPairSetStyle(style))
             }
-            Self::LayerPairCancel => Message::Aec(AecMessage::AecJunctionLayerPairPickCancel),
+            Self::LayerPairCancel => crate::app::aec::msg(AecMessage::AecJunctionLayerPairPickCancel),
             Self::LayerPairPickStart(h, i) => {
-                Message::Aec(AecMessage::AecJunctionLayerPairPickStart(h, i))
+                crate::app::aec::msg(AecMessage::AecJunctionLayerPairPickStart(h, i))
             }
             Self::LayerGapPickStart(h, i) => {
-                Message::Aec(AecMessage::AecJunctionLayerGapPickStart(h, i))
+                crate::app::aec::msg(AecMessage::AecJunctionLayerGapPickStart(h, i))
             }
             Self::JunctionEditorOpen(h, i) => {
-                Message::Aec(AecMessage::AecJunctionEditorOpen(h, i))
+                crate::app::aec::msg(AecMessage::AecJunctionEditorOpen(h, i))
             }
             Self::PropGeomChoice { field, value } => {
-                Message::PropGeomChoiceChanged { field, value }
+                Message::Prop(crate::ui::properties::PropMsg::GeomChoiceChanged { field, value })
             }
-            Self::OpeningMove(h, gid) => Message::Aec(AecMessage::AecOpeningGripMove(h, gid)),
-            Self::OpeningResize(h, gid) => Message::Aec(AecMessage::AecOpeningGripResize(h, gid)),
-            Self::OpeningFlipHinge(h) => Message::Aec(AecMessage::AecOpeningGripFlipHinge(h)),
-            Self::OpeningFlipSwing(h) => Message::Aec(AecMessage::AecOpeningGripFlipSwing(h)),
-            Self::OpeningSetStyle(h, s) => Message::Aec(AecMessage::AecOpeningGripSetStyle(h, s)),
-            Self::OpeningSetSill(h, v) => Message::Aec(AecMessage::AecOpeningGripSetSill(h, v)),
-            Self::WallBaseOffsetPrompt(h) => Message::Aec(AecMessage::AecWallBaseOffsetPrompt(h)),
-            Self::WallTopMove(h) => Message::Aec(AecMessage::AecWallTopMove(h)),
-            Self::WallSetElevation(h, z) => Message::Aec(AecMessage::AecWallSetElevation(h, z)),
-            Self::WallSetStyle(h, s) => Message::Aec(AecMessage::AecWallSetStyle(h, s)),
-            Self::SlabThicknessPrompt(h) => Message::Aec(AecMessage::AecSlabThicknessPrompt(h)),
-            Self::SlabTopMove(h) => Message::Aec(AecMessage::AecSlabTopMove(h)),
-            Self::SlabSetElevation(h, z) => Message::Aec(AecMessage::AecSlabSetElevation(h, z)),
-            Self::SlabSetStyle(h, s) => Message::Aec(AecMessage::AecSlabSetStyle(h, s)),
+            Self::OpeningMove(h, gid) => crate::app::aec::msg(AecMessage::AecOpeningGripMove(h, gid)),
+            Self::OpeningResize(h, gid) => crate::app::aec::msg(AecMessage::AecOpeningGripResize(h, gid)),
+            Self::OpeningFlipHinge(h) => crate::app::aec::msg(AecMessage::AecOpeningGripFlipHinge(h)),
+            Self::OpeningFlipSwing(h) => crate::app::aec::msg(AecMessage::AecOpeningGripFlipSwing(h)),
+            Self::OpeningSetStyle(h, s) => crate::app::aec::msg(AecMessage::AecOpeningGripSetStyle(h, s)),
+            Self::OpeningSetSill(h, v) => crate::app::aec::msg(AecMessage::AecOpeningGripSetSill(h, v)),
+            Self::WallBaseOffsetPrompt(h) => crate::app::aec::msg(AecMessage::AecWallBaseOffsetPrompt(h)),
+            Self::WallTopMove(h) => crate::app::aec::msg(AecMessage::AecWallTopMove(h)),
+            Self::WallSetElevation(h, z) => crate::app::aec::msg(AecMessage::AecWallSetElevation(h, z)),
+            Self::WallSetStyle(h, s) => crate::app::aec::msg(AecMessage::AecWallSetStyle(h, s)),
+            Self::SlabThicknessPrompt(h) => crate::app::aec::msg(AecMessage::AecSlabThicknessPrompt(h)),
+            Self::SlabTopMove(h) => crate::app::aec::msg(AecMessage::AecSlabTopMove(h)),
+            Self::SlabSetElevation(h, z) => crate::app::aec::msg(AecMessage::AecSlabSetElevation(h, z)),
+            Self::SlabSetStyle(h, s) => crate::app::aec::msg(AecMessage::AecSlabSetStyle(h, s)),
         }
     }
 }
@@ -186,7 +186,7 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot) -> Option<Vec<MenuHookRow>> {
             )));
             rows.push(MenuHookRow::Separator);
 
-            let style_lib = crate::modules::aec::engine::project::resolve_style_library(None);
+            let style_lib = crate::app::aec::engine::project::resolve_style_library(None);
             let style_items: Vec<MenuHookItem> = style_lib
                 .opening_styles
                 .iter()
@@ -251,7 +251,7 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot) -> Option<Vec<MenuHookRow>> {
                 items: level_items,
             });
 
-            let style_lib = crate::modules::aec::engine::project::resolve_style_library(None);
+            let style_lib = crate::app::aec::engine::project::resolve_style_library(None);
             let style_items: Vec<MenuHookItem> = style_lib
                 .wall_styles
                 .iter()
@@ -300,7 +300,7 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot) -> Option<Vec<MenuHookRow>> {
                 items: level_items,
             });
 
-            let style_lib = crate::modules::aec::engine::project::resolve_style_library(None);
+            let style_lib = crate::app::aec::engine::project::resolve_style_library(None);
             let style_items: Vec<MenuHookItem> = style_lib
                 .slab_styles
                 .iter()
@@ -325,18 +325,18 @@ pub fn exclusive_rows(snap: &AecMenuSnapshot) -> Option<Vec<MenuHookRow>> {
 }
 
 pub fn derived_view_dropdown_menu(scene: &crate::scene::Scene, handle: Handle, _grip_id: usize) -> Option<AecMenuExclusive> {
-    let ent = scene.document.get_entity(handle)?;
-    let meta = crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(ent)?;
+    let ent = scene.session.document.get_entity(handle)?;
+    let meta = crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(ent)?;
     let feat = meta.feature?;
     match feat {
-        crate::modules::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
-        | crate::modules::aec::engine::views::provenance::FeatureKey::OpeningRightJamb => {
-            Some(AecMenuExclusive::OpeningGrip(handle, crate::modules::aec::properties::DERIVED_VIEW_GRIP_BASE))
+        crate::app::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
+        | crate::app::aec::engine::views::provenance::FeatureKey::OpeningRightJamb => {
+            Some(AecMenuExclusive::OpeningGrip(handle, crate::app::aec::properties::DERIVED_VIEW_GRIP_BASE))
         }
-        crate::modules::aec::engine::views::provenance::FeatureKey::WallBase => {
+        crate::app::aec::engine::views::provenance::FeatureKey::WallBase => {
             None
         }
-        crate::modules::aec::engine::views::provenance::FeatureKey::SlabBottom => {
+        crate::app::aec::engine::views::provenance::FeatureKey::SlabBottom => {
             Some(AecMenuExclusive::SlabBottomGrip(handle))
         }
         _ => None,
@@ -344,26 +344,26 @@ pub fn derived_view_dropdown_menu(scene: &crate::scene::Scene, handle: Handle, _
 }
 
 pub fn derived_primitive_context_menu(scene: &crate::scene::Scene, handle: Handle) -> Option<AecMenuExclusive> {
-    derived_view_dropdown_menu(scene, handle, crate::modules::aec::properties::DERIVED_VIEW_DROPDOWN_GRIP_BASE)
+    derived_view_dropdown_menu(scene, handle, crate::app::aec::properties::DERIVED_VIEW_DROPDOWN_GRIP_BASE)
 }
 
 /// Builds the AEC part of the idle/exclusive viewport context menu.
 /// Core only passes its inputs and uses the result.
 pub fn menu_snapshot(
-    state: &crate::modules::aec::state::AecState,
+    state: &crate::app::aec::state::AecState,
     scene: &crate::scene::Scene,
     junction: Option<(Handle, usize)>,
     junction_menu_only: bool,
 ) -> AecMenuSnapshot {
-    use crate::modules::aec::properties as props;
+    use crate::app::aec::properties as props;
     let exclusive = if let Some(ex) = state.aec_active_grip_menu {
         ex
-    } else if scene.selected.len() == 1 {
-        let h = *scene.selected.iter().next().unwrap();
+    } else if scene.session.selection_set.selected.len() == 1 {
+        let h = *scene.session.selection_set.selected.iter().next().unwrap();
         let resolved = props::resolve_aec_package(scene, h);
-        let ent = scene.document.get_entity(resolved);
+        let ent = scene.session.document.get_entity(resolved);
         if ent
-            .and_then(|e| crate::modules::aec::engine::opening_xdata::opening_from_entity(e, resolved))
+            .and_then(|e| crate::app::aec::engine::opening_xdata::opening_from_entity(e, resolved))
             .is_some()
         {
             AecMenuExclusive::OpeningGrip(resolved, 0)
@@ -386,7 +386,7 @@ pub fn menu_snapshot(
         AecMenuExclusive::None
     };
     AecMenuSnapshot {
-        only_walls: props::selection_is_all_walls(scene, scene.selected.iter().copied()),
+        only_walls: props::selection_is_all_walls(scene, scene.session.selection_set.selected.iter().copied()),
         junction,
         exclusive,
     }
@@ -399,8 +399,8 @@ pub fn grip_dropdown_exclusive(
     handle: Handle,
     grip_id: usize,
 ) -> Option<AecMenuExclusive> {
-    use crate::modules::aec::engine::{opening_display, slab_package, wall_package};
-    use crate::modules::aec::properties as props;
+    use crate::app::aec::engine::{opening_display, slab_package, wall_package};
+    use crate::app::aec::properties as props;
     if (props::DERIVED_VIEW_DROPDOWN_GRIP_BASE..props::DERIVED_VIEW_DROPDOWN_GRIP_BASE + 100)
         .contains(&grip_id)
     {
@@ -431,13 +431,13 @@ pub fn junction_from_grip_hover(
     handle: Handle,
     grip_id: usize,
 ) -> Option<(Handle, usize)> {
-    let axis = crate::modules::aec::engine::wall_package::resolve_wall_package(scene, handle);
-    let vertices = crate::modules::aec::engine::xdata::get_wall_vertices(scene, axis);
+    let axis = crate::app::aec::engine::wall_package::resolve_wall_package(scene, handle);
+    let vertices = crate::app::aec::engine::xdata::get_wall_vertices(scene, axis);
     if vertices.len() < 2 {
         return None;
     }
     if let Some(end) =
-        crate::modules::aec::engine::junction_pick::wall_junction_end_from_dropdown_grip(grip_id)
+        crate::app::aec::engine::junction_pick::wall_junction_end_from_dropdown_grip(grip_id)
     {
         Some((axis, end))
     } else if grip_id == 0 {
@@ -455,8 +455,8 @@ pub fn hover_grip_exclusive(
     handle: Handle,
     grip_id: usize,
 ) -> Option<AecMenuExclusive> {
-    use crate::modules::aec::engine::opening_display;
-    use crate::modules::aec::properties as props;
+    use crate::app::aec::engine::opening_display;
+    use crate::app::aec::properties as props;
     let opening_owner = opening_display::opening_owner_if_any(scene, handle);
     if grip_id == props::OPENING_DROPDOWN_GRIP_ID || (grip_id <= 4 && opening_owner.is_some()) {
         return Some(AecMenuExclusive::OpeningGrip(
@@ -543,7 +543,7 @@ pub fn idle_hook_rows(snap: &AecMenuSnapshot) -> (Vec<MenuHookRow>, Vec<MenuHook
 
 /// Neutral menu rows for the core's context menu.
 pub fn menu_hook_rows(
-    state: &crate::modules::aec::state::AecState,
+    state: &crate::app::aec::state::AecState,
     scene: &crate::scene::Scene,
     junction: Option<(Handle, usize)>,
     junction_menu_only: bool,
@@ -877,17 +877,17 @@ mod tests {
 
     #[test]
     fn derived_primitive_context_menu_resolution() {
-        use crate::modules::aec::engine::views::provenance::{DerivedPrimitive, ElementRef, FeatureKey, Geometry2d, PrimitiveRole, ResolvedStyle, SourceReference, SourceSet};
-        use crate::modules::aec::engine::views::carrier::{create_view_carrier, sync_carrier_primitives};
-        use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-        use crate::modules::aec::engine::views::{DepthInterval, ModelId, ModelViewId, PaperMm, Point2, ViewpointId};
+        use crate::app::aec::engine::views::provenance::{DerivedPrimitive, ElementRef, FeatureKey, Geometry2d, PrimitiveRole, ResolvedStyle, SourceReference, SourceSet};
+        use crate::app::aec::engine::views::carrier::{create_view_carrier, sync_carrier_primitives};
+        use crate::app::aec::engine::views::model_view::UpdatePolicy;
+        use crate::app::aec::engine::views::{DepthInterval, ModelId, ModelViewId, PaperMm, Point2, ViewpointId};
         use crate::scene::Scene;
 
         let mut scene = Scene::new();
         let vp_id = ViewpointId::new();
         let mv_id = ModelViewId::new();
         let mut carrier = create_view_carrier(
-            &mut scene.document,
+            &mut scene.session.document,
             vp_id,
             mv_id,
             Point2::new(0.0, 0.0),
@@ -896,7 +896,7 @@ mod tests {
             UpdatePolicy::Automatic,
         ).expect("carrier");
 
-        let elem_ref = ElementRef::new(ModelId::new(), crate::modules::aec::engine::views::scene_collector::handle_to_element_id(Handle::new(50)));
+        let elem_ref = ElementRef::new(ModelId::new(), crate::app::aec::engine::views::scene_collector::handle_to_element_id(Handle::new(50)));
         let test_cases = [
             (FeatureKey::OpeningLeftJamb, true),
             (FeatureKey::WallBase, false),
@@ -912,7 +912,7 @@ mod tests {
                 display_component_id: None,
             };
             let prim = DerivedPrimitive {
-                id: crate::modules::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 1),
+                id: crate::app::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 1),
                 role: PrimitiveRole::CutBoundary,
                 geometry: Geometry2d::Line { start: Point2::new(0.0, 0.0), end: Point2::new(1.0, 0.0) },
                 sources: SourceSet::new(vec![src]).unwrap(),
@@ -920,7 +920,7 @@ mod tests {
                 style: ResolvedStyle::solid_stroke(PaperMm::new(0.35).unwrap()),
                 edit_handles: vec![],
             };
-            sync_carrier_primitives(&mut scene.document, &mut carrier, &[prim]).expect("sync");
+            sync_carrier_primitives(&mut scene.session.document, &mut carrier, &[prim]).expect("sync");
             let child = carrier.derived_handles[0];
 
             let menu = derived_primitive_context_menu(&scene, child);
@@ -937,15 +937,15 @@ mod tests {
     #[test]
     fn derived_primitive_menu_actions_execution() {
         use crate::app::OpenCADStudio;
-        use crate::modules::aec::engine::views::provenance::{DerivedPrimitive, ElementRef, FeatureKey, Geometry2d, PrimitiveRole, ResolvedStyle, SourceReference, SourceSet};
-        use crate::modules::aec::engine::views::carrier::{create_view_carrier, sync_carrier_primitives};
-        use crate::modules::aec::engine::views::model_view::UpdatePolicy;
-        use crate::modules::aec::engine::views::{DepthInterval, ModelId, ModelViewId, PaperMm, Point2, ViewpointId};
-        use crate::modules::aec::engine::wall::Wall;
-        use crate::modules::aec::engine::openings::Opening;
-        use crate::modules::aec::engine::opening_xdata::write_opening_instance;
-        use crate::modules::aec::engine::slab::Slab;
-        use crate::modules::aec::engine::slab_xdata::write_slab_record;
+        use crate::app::aec::engine::views::provenance::{DerivedPrimitive, ElementRef, FeatureKey, Geometry2d, PrimitiveRole, ResolvedStyle, SourceReference, SourceSet};
+        use crate::app::aec::engine::views::carrier::{create_view_carrier, sync_carrier_primitives};
+        use crate::app::aec::engine::views::model_view::UpdatePolicy;
+        use crate::app::aec::engine::views::{DepthInterval, ModelId, ModelViewId, PaperMm, Point2, ViewpointId};
+        use crate::app::aec::engine::wall::Wall;
+        use crate::app::aec::engine::openings::Opening;
+        use crate::app::aec::engine::opening_xdata::write_opening_instance;
+        use crate::app::aec::engine::slab::Slab;
+        use crate::app::aec::engine::slab_xdata::write_slab_record;
         use acadrust::entities::{LwPolyline, LwVertex};
         use acadrust::types::Vector2;
         use codec::EntityType;
@@ -960,36 +960,36 @@ mod tests {
         pl.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
         pl.add_vertex(LwVertex::new(Vector2::new(10.0, 0.0)));
         let mut wall_entity = EntityType::LwPolyline(pl);
-        let mut rec = acadrust::xdata::ExtendedDataRecord::new(crate::modules::aec::engine::xdata::AEC_APPID);
-        rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+        let mut rec = acadrust::xdata::ExtendedDataRecord::new(crate::app::aec::engine::xdata::AEC_APPID);
+        rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
         wall_entity.common_mut().extended_data.add_record(rec);
-        let wall_handle = app.tabs[tab].scene.document.add_entity(wall_entity).unwrap();
+        let wall_handle = app.tabs[tab].scene.session.document.add_entity(wall_entity).unwrap();
 
         // 2. Setup 3D Opening
-        let op_h = app.tabs[tab].scene.document.allocate_handle();
+        let op_h = app.tabs[tab].scene.session.document.allocate_handle();
         let mut op_ent = EntityType::Point(codec::Point::default());
         op_ent.common_mut().handle = op_h;
-        app.tabs[tab].scene.document.add_entity(op_ent).unwrap();
+        app.tabs[tab].scene.session.document.add_entity(op_ent).unwrap();
         let opening = Opening::door(op_h, wall_handle, 2.0);
         write_opening_instance(&mut app.tabs[tab].scene, &opening);
 
         // 3. Setup 3D Slab
-        let slab_h = app.tabs[tab].scene.document.allocate_handle();
+        let slab_h = app.tabs[tab].scene.session.document.allocate_handle();
         let mut slab_pl = LwPolyline::new();
         slab_pl.common.handle = slab_h;
         slab_pl.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
         slab_pl.add_vertex(LwVertex::new(Vector2::new(5.0, 0.0)));
         slab_pl.add_vertex(LwVertex::new(Vector2::new(5.0, 5.0)));
         let slab_ent = EntityType::LwPolyline(slab_pl);
-        app.tabs[tab].scene.document.add_entity(slab_ent).unwrap();
+        app.tabs[tab].scene.session.document.add_entity(slab_ent).unwrap();
         let slab = Slab::new("default", 0);
-        write_slab_record(&mut app.tabs[tab].scene.document, slab_h, &slab);
+        write_slab_record(&mut app.tabs[tab].scene.session.document, slab_h, &slab);
 
         // 4. Setup View Carrier
         let vp_id = ViewpointId::new();
         let mv_id = ModelViewId::new();
         let mut carrier = create_view_carrier(
-            &mut app.tabs[tab].scene.document,
+            &mut app.tabs[tab].scene.session.document,
             vp_id,
             mv_id,
             Point2::new(0.0, 0.0),
@@ -999,7 +999,7 @@ mod tests {
         ).expect("carrier");
 
         // 5. Test Opening derived primitive actions
-        let op_ref = ElementRef::new(ModelId::new(), crate::modules::aec::engine::views::scene_collector::handle_to_element_id(op_h));
+        let op_ref = ElementRef::new(ModelId::new(), crate::app::aec::engine::views::scene_collector::handle_to_element_id(op_h));
         let src_op = SourceReference {
             element: op_ref,
             xref_source: None,
@@ -1008,7 +1008,7 @@ mod tests {
             display_component_id: None,
         };
         let prim_op = DerivedPrimitive {
-            id: crate::modules::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 1),
+            id: crate::app::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 1),
             role: PrimitiveRole::CutBoundary,
             geometry: Geometry2d::Line { start: Point2::new(0.0, 0.0), end: Point2::new(1.0, 0.0) },
             sources: SourceSet::new(vec![src_op]).unwrap(),
@@ -1016,7 +1016,7 @@ mod tests {
             style: ResolvedStyle::solid_stroke(PaperMm::new(0.35).unwrap()),
             edit_handles: vec![],
         };
-        sync_carrier_primitives(&mut app.tabs[tab].scene.document, &mut carrier, &[prim_op]).expect("sync");
+        sync_carrier_primitives(&mut app.tabs[tab].scene.session.document, &mut carrier, &[prim_op]).expect("sync");
         let op_child = carrier.derived_handles[0];
 
         let menu_op = derived_primitive_context_menu(&app.tabs[tab].scene, op_child).expect("opening menu");
@@ -1047,7 +1047,7 @@ mod tests {
         }
 
         // 6. Test WallBase derived primitive actions
-        let wall_ref = ElementRef::new(ModelId::new(), crate::modules::aec::engine::views::scene_collector::handle_to_element_id(wall_handle));
+        let wall_ref = ElementRef::new(ModelId::new(), crate::app::aec::engine::views::scene_collector::handle_to_element_id(wall_handle));
         let src_wall = SourceReference {
             element: wall_ref,
             xref_source: None,
@@ -1056,7 +1056,7 @@ mod tests {
             display_component_id: None,
         };
         let prim_wall = DerivedPrimitive {
-            id: crate::modules::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 2),
+            id: crate::app::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 2),
             role: PrimitiveRole::CutBoundary,
             geometry: Geometry2d::Line { start: Point2::new(0.0, 0.0), end: Point2::new(1.0, 0.0) },
             sources: SourceSet::new(vec![src_wall]).unwrap(),
@@ -1064,7 +1064,7 @@ mod tests {
             style: ResolvedStyle::solid_stroke(PaperMm::new(0.35).unwrap()),
             edit_handles: vec![],
         };
-        sync_carrier_primitives(&mut app.tabs[tab].scene.document, &mut carrier, &[prim_wall]).expect("sync");
+        sync_carrier_primitives(&mut app.tabs[tab].scene.session.document, &mut carrier, &[prim_wall]).expect("sync");
         let wall_child = carrier.derived_handles[0];
 
         let menu_wall = derived_primitive_context_menu(&app.tabs[tab].scene, wall_child);
@@ -1098,7 +1098,7 @@ mod tests {
         }
 
         // 7. Test SlabBottom derived primitive actions
-        let slab_ref = ElementRef::new(ModelId::new(), crate::modules::aec::engine::views::scene_collector::handle_to_element_id(slab_h));
+        let slab_ref = ElementRef::new(ModelId::new(), crate::app::aec::engine::views::scene_collector::handle_to_element_id(slab_h));
         let src_slab = SourceReference {
             element: slab_ref,
             xref_source: None,
@@ -1107,7 +1107,7 @@ mod tests {
             display_component_id: None,
         };
         let prim_slab = DerivedPrimitive {
-            id: crate::modules::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 3),
+            id: crate::app::aec::engine::views::provenance::PrimitiveId::new(mv_id, 1, 3),
             role: PrimitiveRole::CutBoundary,
             geometry: Geometry2d::Line { start: Point2::new(0.0, 0.0), end: Point2::new(1.0, 0.0) },
             sources: SourceSet::new(vec![src_slab]).unwrap(),
@@ -1115,7 +1115,7 @@ mod tests {
             style: ResolvedStyle::solid_stroke(PaperMm::new(0.35).unwrap()),
             edit_handles: vec![],
         };
-        sync_carrier_primitives(&mut app.tabs[tab].scene.document, &mut carrier, &[prim_slab]).expect("sync");
+        sync_carrier_primitives(&mut app.tabs[tab].scene.session.document, &mut carrier, &[prim_slab]).expect("sync");
         let slab_child = carrier.derived_handles[0];
 
         let menu_slab = derived_primitive_context_menu(&app.tabs[tab].scene, slab_child).expect("slab menu");

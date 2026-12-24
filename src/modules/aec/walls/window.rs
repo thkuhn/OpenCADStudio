@@ -6,14 +6,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::construction_grid::{LeafOperation, TrackEnd};
-use crate::modules::aec::engine::opening_display::preview_opening_hatches;
-use crate::modules::aec::engine::opening_style::{apply_style_defaults, OpeningStyle};
-use crate::modules::aec::engine::opening_xdata::{place_wall_opening_sized, OpeningSizeOverrides};
-use crate::modules::aec::engine::openings::{distance_along_axis_from_point, Opening};
-use crate::modules::aec::engine::wall_package::{is_wall_pick_target, resolve_wall_package};
-use crate::modules::aec::engine::xdata::{get_wall_vertices, wall_from_entity};
-use crate::modules::aec::engine::{self, StyleLibrary};
+use crate::app::aec::engine::construction_grid::{LeafOperation, TrackEnd};
+use crate::app::aec::engine::opening_display::preview_opening_hatches;
+use crate::app::aec::engine::opening_style::{apply_style_defaults, OpeningStyle};
+use crate::app::aec::engine::opening_xdata::{place_wall_opening_sized, OpeningSizeOverrides};
+use crate::app::aec::engine::openings::{distance_along_axis_from_point, Opening};
+use crate::app::aec::engine::wall_package::{is_wall_pick_target, resolve_wall_package};
+use crate::app::aec::engine::xdata::{get_wall_vertices, wall_from_entity};
+use crate::app::aec::engine::{self, StyleLibrary};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::hatch_model::HatchModel;
 use crate::scene::model::wire_model::WireModel;
@@ -583,7 +583,7 @@ impl WallOpeningCommand {
             return;
         }
         let wall = scene
-            .document
+            .session.document
             .get_entity(axis_h)
             .and_then(wall_from_entity);
         let thickness = wall.as_ref().map(|w| w.total_thickness()).unwrap_or(0.3);
@@ -631,9 +631,6 @@ impl CadCommand for WallOpeningCommand {
         self.wall.is_none()
     }
 
-    fn entity_pick_highlights_hover(&self) -> bool {
-        self.wall.is_none()
-    }
 
     fn entity_pick_hover_highlights_handle(&self, scene: &Scene, handle: Handle) -> bool {
         let ok = is_wall_pick_target(scene, handle);
@@ -721,41 +718,9 @@ impl CadCommand for WallOpeningCommand {
         wires
     }
 
-    fn wants_point_pick_context(&self) -> bool {
-        self.wall.is_some()
-    }
 
-    fn refresh_point_pick_scene(&mut self, scene: &Scene) {
-        if let Some(wall) = self.wall {
-            if self.cached.borrow().is_none() {
-                self.cache_from_scene(scene, wall);
-            }
-        }
-    }
 
-    fn set_ctrl(&mut self, ctrl: bool) {
-        if ctrl && !self.ctrl_was_down {
-            // Cycle: (hinge, swing) 00 -> 10 -> 11 -> 01 -> 00.
-            match (self.flip_hinge, self.flip_swing) {
-                (false, false) => self.flip_hinge = true,
-                (true, false) => self.flip_swing = true,
-                (true, true) => self.flip_hinge = false,
-                (false, true) => self.flip_swing = false,
-            }
-        }
-        self.ctrl_was_down = ctrl;
-    }
 
-    fn set_shift(&mut self, shift: bool) {
-        if shift && !self.shift_was_down {
-            self.ref_point = match self.ref_point {
-                RefPoint::Center => RefPoint::Start,
-                RefPoint::Start => RefPoint::End,
-                RefPoint::End => RefPoint::Center,
-            };
-        }
-        self.shift_was_down = shift;
-    }
 
     fn on_dyn_tab(&mut self) -> bool {
         if self.wall.is_none() {
@@ -771,50 +736,13 @@ impl CadCommand for WallOpeningCommand {
         true
     }
 
-    fn hatch_preview_models(&self) -> Option<Vec<HatchModel>> {
-        if self.preview_hatches.is_empty() {
-            None
-        } else {
-            Some(self.preview_hatches.clone())
-        }
-    }
 
     fn on_point(&mut self, pt: DVec3) -> CmdResult {
         self.dispatch_at(pt)
     }
 
-    fn dyn_commit_as_text(&self) -> bool {
-        self.wall.is_some()
-    }
 
-    fn dyn_spec(&self) -> Option<crate::command::DynSpec> {
-        use crate::command::{DynAnchor, DynFieldSpec, DynGuide, DynRole, DynSpec};
-        self.wall?;
-        let cache = self.cached.borrow();
-        let start = *cache.as_ref()?.axis.first()?;
-        Some(DynSpec {
-            anchor: DynAnchor::Point(DVec3::new(start.0, start.1, 0.0)),
-            fields: vec![DynFieldSpec::new(DynRole::Distance)],
-            guide: DynGuide::Radius,
-            ref_point: None,
-        })
-    }
 
-    fn dyn_live_value(&self, cursor: DVec3) -> Option<f64> {
-        let cache = self.cached.borrow();
-        let cache = cache.as_ref()?;
-        let d = distance_along_axis_from_point(&cache.axis, (cursor.x, cursor.y))?;
-        let o = self.preview_instance(d);
-        let len = engine::openings::axis_length(&cache.axis);
-        Some(match self.measure {
-            Measure::StartGap => (o.distance_along_axis - o.width / 2.0).max(0.0),
-            Measure::Width => o.width,
-            Measure::EndGap => (len - o.distance_along_axis - o.width / 2.0).max(0.0),
-            Measure::CornerGap => Self::nearest_corner(&cache.axis, &cache.junctions, &o)
-                .map(|(_, gap, _)| gap.max(0.0))
-                .unwrap_or(0.0),
-        })
-    }
 
     fn on_text_input(&mut self, text: &str) -> Option<CmdResult> {
         self.wall?;
@@ -974,6 +902,123 @@ impl CadCommand for WallOpeningCommand {
     fn on_enter(&mut self) -> CmdResult {
         CmdResult::Cancel
     }
+    fn entity_pick_options(&self) -> Option<&dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+    fn entity_pick_options_mut(&mut self) -> Option<&mut dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+    fn scene_placement(&self) -> Option<&dyn crate::command::ScenePlacement> {
+        Some(self)
+    }
+    fn scene_placement_mut(&mut self) -> Option<&mut dyn crate::command::ScenePlacement> {
+        Some(self)
+    }
+    fn insert_placement_mut(&mut self) -> Option<&mut dyn crate::command::InsertPlacement> {
+        Some(self)
+    }
+    fn modifier_keys_mut(&mut self) -> Option<&mut dyn crate::command::ModifierKeys> {
+        Some(self)
+    }
+    fn hatch_panel(&self) -> Option<&dyn crate::command::HatchPanel> {
+        Some(self)
+    }
+    fn hatch_panel_mut(&mut self) -> Option<&mut dyn crate::command::HatchPanel> {
+        Some(self)
+    }
+    fn dynamic_input(&self) -> Option<&dyn crate::command::DynamicInput> {
+        Some(self)
+    }
+}
+
+impl crate::command::EntityPickOptions for WallOpeningCommand {
+    fn entity_pick_highlights_hover(&self) -> bool {
+        self.wall.is_none()
+    }
+}
+
+impl crate::command::ScenePlacement for WallOpeningCommand {
+    fn wants_point_pick_context(&self) -> bool {
+        self.wall.is_some()
+    }
+}
+
+impl crate::command::InsertPlacement for WallOpeningCommand {
+    fn refresh_point_pick_scene(&mut self, scene: &Scene) {
+        if let Some(wall) = self.wall {
+            if self.cached.borrow().is_none() {
+                self.cache_from_scene(scene, wall);
+            }
+        }
+    }
+}
+
+impl crate::command::ModifierKeys for WallOpeningCommand {
+    fn set_ctrl(&mut self, ctrl: bool) {
+        if ctrl && !self.ctrl_was_down {
+            // Cycle: (hinge, swing) 00 -> 10 -> 11 -> 01 -> 00.
+            match (self.flip_hinge, self.flip_swing) {
+                (false, false) => self.flip_hinge = true,
+                (true, false) => self.flip_swing = true,
+                (true, true) => self.flip_hinge = false,
+                (false, true) => self.flip_swing = false,
+            }
+        }
+        self.ctrl_was_down = ctrl;
+    }
+    fn set_shift(&mut self, shift: bool) {
+        if shift && !self.shift_was_down {
+            self.ref_point = match self.ref_point {
+                RefPoint::Center => RefPoint::Start,
+                RefPoint::Start => RefPoint::End,
+                RefPoint::End => RefPoint::Center,
+            };
+        }
+        self.shift_was_down = shift;
+    }
+}
+
+impl crate::command::HatchPanel for WallOpeningCommand {
+    fn hatch_preview_models(&self) -> Option<Vec<HatchModel>> {
+        if self.preview_hatches.is_empty() {
+            None
+        } else {
+            Some(self.preview_hatches.clone())
+        }
+    }
+}
+
+impl crate::command::DynamicInput for WallOpeningCommand {
+    fn dyn_commit_as_text(&self) -> bool {
+        self.wall.is_some()
+    }
+    fn dyn_spec(&self) -> Option<crate::command::DynSpec> {
+        use crate::command::{DynAnchor, DynFieldSpec, DynGuide, DynRole, DynSpec};
+        self.wall?;
+        let cache = self.cached.borrow();
+        let start = *cache.as_ref()?.axis.first()?;
+        Some(DynSpec {
+            anchor: DynAnchor::Point(DVec3::new(start.0, start.1, 0.0)),
+            fields: vec![DynFieldSpec::new(DynRole::Distance)],
+            guide: DynGuide::Radius,
+            ref_point: None,
+        })
+    }
+    fn dyn_live_value(&self, cursor: DVec3) -> Option<f64> {
+        let cache = self.cached.borrow();
+        let cache = cache.as_ref()?;
+        let d = distance_along_axis_from_point(&cache.axis, (cursor.x, cursor.y))?;
+        let o = self.preview_instance(d);
+        let len = engine::openings::axis_length(&cache.axis);
+        Some(match self.measure {
+            Measure::StartGap => (o.distance_along_axis - o.width / 2.0).max(0.0),
+            Measure::Width => o.width,
+            Measure::EndGap => (len - o.distance_along_axis - o.width / 2.0).max(0.0),
+            Measure::CornerGap => Self::nearest_corner(&cache.axis, &cache.junctions, &o)
+                .map(|(_, gap, _)| gap.max(0.0))
+                .unwrap_or(0.0),
+        })
+    }
 }
 
 /// `AEC_WALLOPENING_DO handle|W|x,y,z` or `...|D|x,y,z` — non-interactive
@@ -1063,6 +1108,7 @@ inventory::submit!(crate::command::CommandRegistration { names: &["AEC_WINDOW"] 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::{DynamicInput, EntityPickOptions, ModifierKeys};
 
     #[test]
     fn chain_shows_segment_lengths_as_digits() {
@@ -1228,6 +1274,7 @@ mod tests {
 #[cfg(test)]
 mod dimension_tests {
     use super::*;
+    use crate::command::{DynamicInput, EntityPickOptions, ModifierKeys};
     use crate::command::LiveFieldValue;
 
     fn cmd_with_wall() -> WallOpeningCommand {

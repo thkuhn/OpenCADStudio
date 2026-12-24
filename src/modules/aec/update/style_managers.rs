@@ -3,7 +3,7 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_style_managers(&mut self, msg: AecMessage) -> Task<Message> {
@@ -12,10 +12,8 @@ impl OpenCADStudio {
             AecMessage::AecStylesSelectNode(node) => {
                 // Re-clicking the active node must not re-seed the form
                 // (would discard unsaved edits).
-                let in_styles = matches!(
-                    self.active_modal,
-                    Some(crate::app::ModalKind::Aec(AecModalKind::Styles))
-                );
+                let in_styles = crate::app::aec::ui::open_modal(self.active_modal)
+                    == Some(AecModalKind::Styles);
                 if in_styles && self.aec.styles.node == node {
                     Task::none()
                 } else {
@@ -35,7 +33,7 @@ impl OpenCADStudio {
                 self.aec.styles.wall_style_form_open = false;
                 self.aec.styles.wall_style_layers.clear();
                 self.refresh_aec_material_linetype_combo();
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
                 Task::none()
             }
             AecMessage::AecSectionProfileManagerOpen => self.aec_section_profile_manager_open(),
@@ -93,12 +91,12 @@ impl OpenCADStudio {
                 // "Darstellungs-Profile" table has data even if the Plan
                 // Manager was never opened this session.
                 self.aec.aec_plan_library = Some(
-                    crate::modules::aec::engine::project::resolve_display_config_library(
+                    crate::app::aec::engine::project::resolve_display_config_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     ),
                 );
                 self.refresh_aec_material_linetype_combo();
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
                 Task::none()
             }
             AecMessage::AecOpeningStyleManagerOpen => self.aec_opening_style_manager_open(),
@@ -148,12 +146,12 @@ impl OpenCADStudio {
             }
             AecMessage::AecOpeningStyleManagerHingeChanged(value) => {
                 self.aec.styles.opening_hinge =
-                    crate::modules::aec::engine::opening_style::LeafOperation::from_str(&value);
+                    crate::app::aec::engine::opening_style::LeafOperation::from_str(&value);
                 Task::none()
             }
             AecMessage::AecOpeningStyleManagerSwingChanged(value) => {
                 self.aec.styles.opening_swing_side =
-                    crate::modules::aec::engine::openings::SwingSide::from_str(&value);
+                    crate::app::aec::engine::openings::SwingSide::from_str(&value);
                 Task::none()
             }
             AecMessage::AecOpeningStyleManagerSetPreviewMode(mode) => {
@@ -311,13 +309,13 @@ impl OpenCADStudio {
                 if let Some((id, _lib)) = self.aec_opening_style_manager_save_internal() {
                     let tab_index = self.active_tab;
                     let mut affected_walls = Vec::new();
-                    for entity in self.tabs[tab_index].scene.document.entities() {
+                    for entity in self.tabs[tab_index].scene.session.document.entities() {
                         let h = entity.common().handle;
                         if let Some(opening) =
-                            crate::modules::aec::engine::opening_xdata::opening_from_entity(entity, h)
+                            crate::app::aec::engine::opening_xdata::opening_from_entity(entity, h)
                         {
                             if opening.style_id.as_deref() == Some(id.as_str()) {
-                                let wall_handle = crate::modules::aec::engine::wall_package::resolve_wall_package(
+                                let wall_handle = crate::app::aec::engine::wall_package::resolve_wall_package(
                                     &self.tabs[tab_index].scene,
                                     opening.host_wall,
                                 );
@@ -468,7 +466,7 @@ impl OpenCADStudio {
             AecMessage::AecWallStyleManagerPreviewLayerSelect(index) => {
                 self.aec.styles.wall_selected_layer = Some(index);
                 iced::widget::operation::focus(iced::widget::Id::from(
-                    crate::modules::aec::ui::style_manager::forms::wall::layer_thickness_input_id(index),
+                    crate::app::aec::ui::style_manager::forms::wall::layer_thickness_input_id(index),
                 ))
             }
             AecMessage::AecSlabStyleManagerPreviewLayerSelect(index) => {

@@ -124,7 +124,7 @@ impl SlabStructuralStyle {
             style: Style {
                 id: id.into(),
                 name: name.into(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_STRUCTURAL_SLAB.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_STRUCTURAL_SLAB.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
@@ -161,7 +161,7 @@ impl FloorFinishStyle {
             style: Style {
                 id: id.into(),
                 name: name.into(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_FLOOR_FINISH.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_FLOOR_FINISH.to_string(),
                 origin: Default::default(),
                 parent: None,
             },
@@ -181,13 +181,13 @@ impl FloorFinishStyle {
     }
 
     /// Converts this finish style's layers into concrete [`RoomFinish`] items for a room.
-    pub fn to_room_finishes(&self) -> Vec<crate::modules::aec::engine::room::RoomFinish> {
+    pub fn to_room_finishes(&self) -> Vec<crate::app::aec::engine::room::RoomFinish> {
         let mut offset = 0.0;
         let mut finishes = Vec::new();
         for l in &self.layers {
             let thick = l.thickness.as_fixed_or(0.0);
             let hatch = l.hatch_override.clone();
-            let mut rf = crate::modules::aec::engine::room::RoomFinish::new(&l.material_id, thick)
+            let mut rf = crate::app::aec::engine::room::RoomFinish::new(&l.material_id, thick)
                 .with_offset(offset);
             if let Some(h) = hatch {
                 rf = rf.with_hatch(h);
@@ -234,7 +234,7 @@ impl SlabStyle {
             style: Style {
                 id: id.into(),
                 name: name.into(),
-                category: crate::modules::aec::engine::style_common::CATEGORY_SLAB.to_string(),
+                category: crate::app::aec::engine::style_common::CATEGORY_SLAB.to_string(),
                 origin: Default::default(),
                 parent: None,
             },

@@ -4,8 +4,8 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, ModalKind, OpenCADStudio};
-use crate::modules::aec::engine::plan_view::{PlanningStage, ViewType};
-use crate::modules::aec::ui::style_manager::StylesNode;
+use crate::app::aec::engine::plan_view::{PlanningStage, ViewType};
+use crate::app::aec::ui::style_manager::StylesNode;
 
 impl OpenCADStudio {
     /// Seed the plan-kind node (libraries, wall-style choices for the
@@ -13,12 +13,12 @@ impl OpenCADStudio {
     pub(crate) fn aec_plan_kinds_open(&mut self) -> Task<Message> {
         self.ribbon.close_dropdown();
         self.aec.aec_plan_library = Some(
-            crate::modules::aec::engine::project::resolve_display_config_library(
+            crate::app::aec::engine::project::resolve_display_config_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             ),
         );
         self.aec.aec_style_library = Some(
-            crate::modules::aec::engine::project::resolve_style_library(
+            crate::app::aec::engine::project::resolve_style_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             ),
         );
@@ -55,7 +55,7 @@ impl OpenCADStudio {
             })
             .unwrap_or_default();
         self.aec.styles.node = StylesNode::PlanKinds;
-        self.active_modal = Some(ModalKind::Aec(AecModalKind::Styles));
+        self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
         Task::none()
     }
 
@@ -139,7 +139,7 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_plan_manager_opening_level_changed(&mut self, key: &str, value: &str) {
-        use crate::modules::aec::engine::opening_style::{
+        use crate::app::aec::engine::opening_style::{
             DivisionLevel, ElevationFrameLevel, PlanFrameLevel, SwingGlyph,
         };
         let inherit = crate::tr!("aec", "opening-level-inherit");
@@ -187,17 +187,17 @@ impl OpenCADStudio {
 #[cfg(test)]
 mod tests {
     use crate::app::{AecMessage, AecModalKind, ModalKind, OpenCADStudio};
-    use crate::modules::aec::engine::display_component::RepresentationMode;
-    use crate::modules::aec::engine::library::{build_effective_rule_set, build_effective_slab_rule_set};
-    use crate::modules::aec::engine::plan_view::{DetailSwitch, LayerDetail};
-    use crate::modules::aec::ui::style_manager::StylesNode;
+    use crate::app::aec::engine::display_component::RepresentationMode;
+    use crate::app::aec::engine::library::{build_effective_rule_set, build_effective_slab_rule_set};
+    use crate::app::aec::engine::plan_view::{DetailSwitch, LayerDetail};
+    use crate::app::aec::ui::style_manager::StylesNode;
 
     fn app_with_project() -> (OpenCADStudio, std::path::PathBuf) {
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
         let dir = std::env::temp_dir().join(format!("ocs_plans_{}_{}", std::process::id(), line!()));
         let path = dir.join("p.ocsproj");
-        let project = crate::modules::aec::engine::project::ProjectFile::default();
+        let project = crate::app::aec::engine::project::ProjectFile::default();
         project.save(&path).unwrap();
         app.aec.aec_project_explorer_file = Some(project);
         app.aec.aec_project_explorer_path = Some(path);
@@ -209,7 +209,7 @@ mod tests {
     }
 
     fn in_styles(app: &OpenCADStudio) -> bool {
-        matches!(app.active_modal, Some(ModalKind::Aec(AecModalKind::Styles)))
+        matches!(crate::app::aec::ui::open_modal(app.active_modal.clone()), Some(AecModalKind::Styles))
     }
 
     #[test]
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn plan_kind_detail_is_consistent_for_wall_slab_opening_rules() {
-        use crate::modules::aec::engine::display_component::{
+        use crate::app::aec::engine::display_component::{
             OpeningComponentSlot, SlabComponentSlot, WallComponentSlot,
         };
         let (mut app, dir) = app_with_project();

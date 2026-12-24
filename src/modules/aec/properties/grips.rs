@@ -6,10 +6,10 @@ pub fn append_section_marker_grips(
     entity_grips: &mut Vec<crate::scene::model::object::GripDef>,
 ) {
     let marker_handle = resolve_section_marker_package(scene, handle).unwrap_or(handle);
-    let Some(entity) = scene.document.get_entity(marker_handle) else {
+    let Some(entity) = scene.session.document.get_entity(marker_handle) else {
         return;
     };
-    let Some(marker) = crate::modules::aec::views::din1356::read_section_marker(&scene.document, entity) else {
+    let Some(marker) = crate::app::aec::views::din1356::read_section_marker(&scene.session.document, entity) else {
         return;
     };
 
@@ -54,11 +54,11 @@ pub fn append_section_marker_grips(
     let mid_y = (first.start.y_m + last.end.y_m) * 0.5;
     let mid = glam::DVec3::new(mid_x, mid_y, z);
 
-    let dir = first.direction().unwrap_or(crate::modules::aec::engine::views::Vector2::new(1.0, 0.0));
+    let dir = first.direction().unwrap_or(crate::app::aec::engine::views::Vector2::new(1.0, 0.0));
     let normal = if !marker.flip_direction {
-        crate::modules::aec::engine::views::Vector2::new(-dir.y, dir.x)
+        crate::app::aec::engine::views::Vector2::new(-dir.y, dir.x)
     } else {
-        crate::modules::aec::engine::views::Vector2::new(dir.y, -dir.x)
+        crate::app::aec::engine::views::Vector2::new(dir.y, -dir.x)
     };
 
     // 2: Depth grip along normal
@@ -92,10 +92,10 @@ pub fn append_derived_view_grips(
     handle: Handle,
     entity_grips: &mut Vec<crate::scene::model::object::GripDef>,
 ) {
-    let Some(entity) = scene.document.get_entity(handle) else {
+    let Some(entity) = scene.session.document.get_entity(handle) else {
         return;
     };
-    let Some(meta) = crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(entity) else {
+    let Some(meta) = crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(entity) else {
         return;
     };
     let Some(feat) = meta.feature else {
@@ -103,19 +103,19 @@ pub fn append_derived_view_grips(
     };
     let is_horizontal_grip = matches!(
         feat,
-        crate::modules::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
-            | crate::modules::aec::engine::views::provenance::FeatureKey::OpeningRightJamb
+        crate::app::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
+            | crate::app::aec::engine::views::provenance::FeatureKey::OpeningRightJamb
     );
 
     match feat {
-        crate::modules::aec::engine::views::provenance::FeatureKey::WallTop
-        | crate::modules::aec::engine::views::provenance::FeatureKey::WallBase
-        | crate::modules::aec::engine::views::provenance::FeatureKey::OpeningSill
-        | crate::modules::aec::engine::views::provenance::FeatureKey::OpeningHead
-        | crate::modules::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
-        | crate::modules::aec::engine::views::provenance::FeatureKey::OpeningRightJamb
-        | crate::modules::aec::engine::views::provenance::FeatureKey::SlabTop
-        | crate::modules::aec::engine::views::provenance::FeatureKey::SlabBottom => {}
+        crate::app::aec::engine::views::provenance::FeatureKey::WallTop
+        | crate::app::aec::engine::views::provenance::FeatureKey::WallBase
+        | crate::app::aec::engine::views::provenance::FeatureKey::OpeningSill
+        | crate::app::aec::engine::views::provenance::FeatureKey::OpeningHead
+        | crate::app::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
+        | crate::app::aec::engine::views::provenance::FeatureKey::OpeningRightJamb
+        | crate::app::aec::engine::views::provenance::FeatureKey::SlabTop
+        | crate::app::aec::engine::views::provenance::FeatureKey::SlabBottom => {}
         _ => return,
     }
 
@@ -145,9 +145,9 @@ pub fn append_derived_view_grips(
 
     let carrier = meta
         .carrier_handle
-        .and_then(|ch| scene.document.get_entity(ch))
-        .and_then(|e| crate::modules::aec::engine::views::carrier::read_view_carrier(&scene.document, e))
-        .or_else(|| crate::modules::aec::engine::views::carrier::find_view_carrier_owning_handle(&scene.document, handle));
+        .and_then(|ch| scene.session.document.get_entity(ch))
+        .and_then(|e| crate::app::aec::engine::views::carrier::read_view_carrier(&scene.session.document, e))
+        .or_else(|| crate::app::aec::engine::views::carrier::find_view_carrier_owning_handle(&scene.session.document, handle));
 
     let rot = carrier.as_ref().map(|c| c.rotation_rad).unwrap_or(0.0);
     let cos_r = rot.cos();
@@ -155,8 +155,8 @@ pub fn append_derived_view_grips(
 
     let is_vertical_view = carrier
         .as_ref()
-        .and_then(|c| crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(&scene.document, c.handle))
-        .map(|(vp, _)| matches!(vp.kind, crate::modules::aec::engine::views::viewpoint::ViewKind::Section { .. } | crate::modules::aec::engine::views::viewpoint::ViewKind::Elevation { .. }))
+        .and_then(|c| crate::app::aec::engine::views::carrier::read_view_carrier_definitions(&scene.session.document, c.handle))
+        .map(|(vp, _)| matches!(vp.kind, crate::app::aec::engine::views::viewpoint::ViewKind::Section { .. } | crate::app::aec::engine::views::viewpoint::ViewKind::Elevation { .. }))
         .unwrap_or(true);
 
     let axis_dir = if is_horizontal_grip {
@@ -172,10 +172,10 @@ pub fn append_derived_view_grips(
                 let bytes = uuid.as_bytes();
                 let handle_val = u64::from_be_bytes(bytes[8..16].try_into().ok()?);
                 let op_handle = Handle::new(handle_val);
-                let op_ent = scene.document.get_entity(op_handle)?;
-                let opening = crate::modules::aec::engine::opening_xdata::opening_from_entity(op_ent, op_handle)?;
-                let wall = crate::modules::aec::engine::wall_package::resolve_wall_package(scene, opening.host_wall);
-                let pts = crate::modules::aec::engine::xdata::get_wall_vertices(scene, wall);
+                let op_ent = scene.session.document.get_entity(op_handle)?;
+                let opening = crate::app::aec::engine::opening_xdata::opening_from_entity(op_ent, op_handle)?;
+                let wall = crate::app::aec::engine::wall_package::resolve_wall_package(scene, opening.host_wall);
+                let pts = crate::app::aec::engine::xdata::get_wall_vertices(scene, wall);
                 if pts.len() >= 2 {
                     let dx = pts[1].x - pts[0].x;
                     let dy = pts[1].y - pts[0].y;
@@ -222,9 +222,9 @@ pub fn append_derived_view_grips(
     entity_grips.push(grip);
 
     match feat {
-        crate::modules::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
-        | crate::modules::aec::engine::views::provenance::FeatureKey::OpeningRightJamb
-        | crate::modules::aec::engine::views::provenance::FeatureKey::SlabBottom => {
+        crate::app::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
+        | crate::app::aec::engine::views::provenance::FeatureKey::OpeningRightJamb
+        | crate::app::aec::engine::views::provenance::FeatureKey::SlabBottom => {
             let dropdown = crate::entities::common::dropdown_grip(DERIVED_VIEW_DROPDOWN_GRIP_BASE, pos);
             entity_grips.push(dropdown);
         }
@@ -240,7 +240,7 @@ pub const SLAB_BOTTOM_DROPDOWN_GRIP_ID: usize = 50_500;
 
 pub fn opening_handle_from_derived_primitive(doc: &acadrust::CadDocument, derived_handle: Handle) -> Option<Handle> {
     let ent = doc.get_entity(derived_handle)?;
-    let meta = crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(ent)?;
+    let meta = crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(ent)?;
     let elem_ref = meta.element_ref?;
     let uuid = elem_ref.element_id.as_uuid();
     let bytes = uuid.as_bytes();
@@ -250,8 +250,8 @@ pub fn opening_handle_from_derived_primitive(doc: &acadrust::CadDocument, derive
 
 pub fn carrier_handle_from_derived_primitive(doc: &acadrust::CadDocument, derived_handle: Handle) -> Option<Handle> {
     let ent = doc.get_entity(derived_handle)?;
-    let meta = crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(ent)?;
-    meta.carrier_handle.or_else(|| crate::modules::aec::engine::views::carrier::find_view_carrier_owning_handle(doc, derived_handle).map(|c| c.handle))
+    let meta = crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(ent)?;
+    meta.carrier_handle.or_else(|| crate::app::aec::engine::views::carrier::find_view_carrier_owning_handle(doc, derived_handle).map(|c| c.handle))
 }
 
 pub const CARRIER_GRIP_INSERTION: usize = 60_000;
@@ -263,11 +263,11 @@ pub fn append_view_carrier_grips(
     handle: Handle,
     entity_grips: &mut Vec<crate::scene::model::object::GripDef>,
 ) {
-    let handle = crate::modules::aec::engine::views::carrier::resolve_carrier_handle(&scene.document, handle);
-    let Some(entity) = scene.document.get_entity(handle) else {
+    let handle = crate::app::aec::engine::views::carrier::resolve_carrier_handle(&scene.session.document, handle);
+    let Some(entity) = scene.session.document.get_entity(handle) else {
         return;
     };
-    let Some(carrier) = crate::modules::aec::engine::views::carrier::read_view_carrier(&scene.document, entity) else {
+    let Some(carrier) = crate::app::aec::engine::views::carrier::read_view_carrier(&scene.session.document, entity) else {
         return;
     };
 
@@ -276,10 +276,10 @@ pub fn append_view_carrier_grips(
     entity_grips.push(crate::entities::common::square_grip(CARRIER_GRIP_INSERTION, ins));
 
     // Grip 1: Cut height adjustment for FloorPlan / RCP
-    let defs = crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(&scene.document, carrier.handle);
+    let defs = crate::app::aec::engine::views::carrier::read_view_carrier_definitions(&scene.session.document, carrier.handle);
     if let Some((vp, _)) = defs {
         match &vp.kind {
-            crate::modules::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
+            crate::app::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
                 let cut_h = (vp.z_range.z_min.get() + range.below_cut.get())
                     .clamp(vp.z_range.z_min.get(), vp.z_range.z_max.get());
                 let cut_pos = glam::DVec3::new(carrier.insertion_point.x_m, carrier.insertion_point.y_m + cut_h, 0.0);
@@ -287,7 +287,7 @@ pub fn append_view_carrier_grips(
                 grip.axis = Some(glam::DVec3::new(0.0, 1.0, 0.0));
                 entity_grips.push(grip);
             }
-            crate::modules::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
+            crate::app::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
                 let cut_h = (vp.z_range.z_max.get() - range.above_cut.get())
                     .clamp(vp.z_range.z_min.get(), vp.z_range.z_max.get());
                 let cut_pos = glam::DVec3::new(carrier.insertion_point.x_m, carrier.insertion_point.y_m + cut_h, 0.0);
@@ -308,7 +308,7 @@ pub fn append_opening_axis_grips(
     let Some(owner) = opening_display::opening_owner_if_any(scene, handle) else {
         return;
     };
-    let Some(entity) = scene.document.get_entity(owner) else {
+    let Some(entity) = scene.session.document.get_entity(owner) else {
         return;
     };
     let Some(opening) = opening_xdata::opening_from_entity(entity, owner) else {
@@ -327,7 +327,7 @@ pub fn append_opening_axis_grips(
     }
     entity_grips.clear();
     entity_grips.extend(grips);
-    let center = if let Some(((cx, cy), _)) = crate::modules::aec::engine::openings::point_and_tangent_at_distance(&axis, opening.center_along_axis()) {
+    let center = if let Some(((cx, cy), _)) = crate::app::aec::engine::openings::point_and_tangent_at_distance(&axis, opening.center_along_axis()) {
         glam::DVec3::new(cx, cy, base_z)
     } else {
         glam::DVec3::ZERO
@@ -344,7 +344,7 @@ pub fn append_room_grips(
     entity_grips: &mut Vec<crate::scene::model::object::GripDef>,
 ) {
     let owner = room_package::resolve_room_package_handle(scene, handle);
-    let Some(carrier) = scene.document.get_entity(owner) else {
+    let Some(carrier) = scene.session.document.get_entity(owner) else {
         return;
     };
     let Some(room) = room_xdata::room_from_entity(carrier) else {
@@ -354,7 +354,7 @@ pub fn append_room_grips(
     let (sx, sy) = room.stamp_pos.unwrap_or_else(|| {
         let pts = room_regen::room_boundary_points(carrier);
         if pts.len() >= 3 {
-            crate::modules::aec::engine::geometry::centroid(&pts)
+            crate::app::aec::engine::geometry::centroid(&pts)
         } else {
             (0.0, 0.0)
         }

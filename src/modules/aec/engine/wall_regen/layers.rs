@@ -180,14 +180,14 @@ pub fn ensure_wall_axis_layer(scene: &mut Scene) {
 /// The layer stays non-plottable. OSNAP still injects axis wires when off.
 pub fn ensure_controlplanes_layer(scene: &mut Scene) {
     scene.ensure_layer(AEC_CONTROLPLANES_LAYER);
-    if let Some(layer) = scene.document.layers.get_mut(AEC_CONTROLPLANES_LAYER) {
+    if let Some(layer) = scene.session.document.layers.get_mut(AEC_CONTROLPLANES_LAYER) {
         layer.is_plottable = false;
     }
 }
 
 pub fn set_controlplanes_layer_visible(scene: &mut Scene, visible: bool) {
     ensure_controlplanes_layer(scene);
-    let changed = if let Some(layer) = scene.document.layers.get_mut(AEC_CONTROLPLANES_LAYER) {
+    let changed = if let Some(layer) = scene.session.document.layers.get_mut(AEC_CONTROLPLANES_LAYER) {
         layer.is_plottable = false;
         let was_off = layer.flags.off;
         layer.flags.off = !visible;
@@ -203,7 +203,7 @@ pub fn set_controlplanes_layer_visible(scene: &mut Scene, visible: bool) {
 pub fn toggle_controlplanes_layer(scene: &mut Scene) -> bool {
     ensure_controlplanes_layer(scene);
     let visible = scene
-        .document
+        .session.document
         .layers
         .get(AEC_CONTROLPLANES_LAYER)
         .map(|l| l.flags.off)
@@ -215,14 +215,14 @@ pub fn toggle_controlplanes_layer(scene: &mut Scene) -> bool {
 /// Rebuild Face3D previews for a storey's control planes on `AEC_CONTROLPLANES`.
 pub fn regenerate_control_plane_previews(
     scene: &mut Scene,
-    storey: &mut crate::modules::aec::engine::project::StoreyRef,
+    storey: &mut crate::app::aec::engine::project::StoreyRef,
 ) {
-    crate::modules::aec::project::preview::regenerate_control_plane_previews(scene, storey);
+    crate::app::aec::project::preview::regenerate_control_plane_previews(scene, storey);
 }
 
 pub fn set_wall_axis_layer_visible(scene: &mut Scene, visible: bool) {
     scene.ensure_layer(AEC_WALL_AXIS_LAYER);
-    let changed = if let Some(layer) = scene.document.layers.get_mut(AEC_WALL_AXIS_LAYER) {
+    let changed = if let Some(layer) = scene.session.document.layers.get_mut(AEC_WALL_AXIS_LAYER) {
         layer.is_plottable = false;
         let was_off = layer.flags.off;
         layer.flags.off = !visible;
@@ -263,7 +263,7 @@ pub fn erase_wall_live_preview_companions(
         if h == axis_handle {
             continue;
         }
-        let Some(entity) = scene.document.get_entity(h) else {
+        let Some(entity) = scene.session.document.get_entity(h) else {
             continue;
         };
         // Drop the rubber-band contour *and* a superseded live axis: each

@@ -302,7 +302,7 @@ pub fn regenerate_slab_representation(
     library_override: Option<&StyleLibrary>,
     rules: Option<&ComponentRuleSet>,
 ) -> bool {
-    let Some(entity) = scene.document.get_entity(slab_handle) else {
+    let Some(entity) = scene.session.document.get_entity(slab_handle) else {
         return false;
     };
     let Some(mut slab) = slab_from_entity(entity) else {
@@ -321,7 +321,7 @@ pub fn regenerate_slab_representation(
 
     // Default reference Z from storey or origin
     let ref_z = slab.base_origin[2];
-    let model_space_handle = scene.document.header.model_space_block_handle;
+    let model_space_handle = scene.session.document.header.model_space_block_handle;
     let (slab_owner_handle, xref_layer_prefix) = slab_owner_and_layer_prefix(scene, slab_handle);
     let prefix_layer = |layer: &str| -> String {
         if let Some(ref p) = xref_layer_prefix {
@@ -335,7 +335,7 @@ pub fn regenerate_slab_representation(
     // Collect opening models and geometries
     let mut opening_data: Vec<(Handle, SlabOpening, Vec<(f64, f64)>)> = Vec::new();
     for op_handle in &slab.opening_handles {
-        if let Some(op_entity) = scene.document.get_entity(*op_handle) {
+        if let Some(op_entity) = scene.session.document.get_entity(*op_handle) {
             if let Some(op) = slab_opening_from_entity(op_entity) {
                 let op_boundary = if !op.boundary.is_empty() {
                     op.boundary.clone()
@@ -374,7 +374,7 @@ pub fn regenerate_slab_representation(
     let mut to_erase: Vec<Handle> = Vec::new();
 
     for h in old_derived {
-        if let Some(e) = scene.document.get_entity(h) {
+        if let Some(e) = scene.session.document.get_entity(h) {
             if matches!(e, EntityType::LwPolyline(_)) {
                 reusable_contours.push(h);
             } else {
@@ -388,12 +388,12 @@ pub fn regenerate_slab_representation(
         scene.erase_entities(&to_erase);
     }
     for h in &to_erase {
-        scene.solid_models.remove(h);
-        scene.meshes.remove(h);
-        scene.block_meshes.remove(h);
-        scene.hatches.remove(h);
-        scene.document.remove_entity(*h);
-        owner_index::remove_child(&mut scene.document, slab_handle, *h);
+        scene.models.solid_models.remove(h);
+        scene.models.meshes.remove(h);
+        scene.models.block_meshes.remove(h);
+        scene.models.hatches.remove(h);
+        scene.session.document.remove_entity(*h);
+        owner_index::remove_child(&mut scene.session.document, slab_handle, *h);
     }
 
     let mut new_derived: Vec<Handle> = Vec::new();
@@ -417,7 +417,7 @@ pub fn regenerate_slab_representation(
         let layer_name = prefix_layer(base_layer);
         scene.ensure_layer(&layer_name);
 
-        if let Some(e) = scene.document.get_entity_mut(contour_handle) {
+        if let Some(e) = scene.session.document.get_entity_mut(contour_handle) {
             e.as_entity_mut().set_layer(layer_name);
             if let Some(color) = contour_style.and_then(|s| s.line_color) {
                 e.as_entity_mut().set_color(color);
@@ -428,7 +428,7 @@ pub fn regenerate_slab_representation(
         }
 
         write_slab_display_tag(scene, contour_handle, slab_handle, SLAB_REP_ROLE_CONTOUR);
-        owner_index::add_child(&mut scene.document, slab_handle, contour_handle);
+        owner_index::add_child(&mut scene.session.document, slab_handle, contour_handle);
         new_derived.push(contour_handle);
     }
 
@@ -451,7 +451,7 @@ pub fn regenerate_slab_representation(
         let layer_name = prefix_layer(base_layer);
         scene.ensure_layer(&layer_name);
 
-        if let Some(e) = scene.document.get_entity_mut(ceiling_handle) {
+        if let Some(e) = scene.session.document.get_entity_mut(ceiling_handle) {
             e.as_entity_mut().set_layer(layer_name);
             if let Some(color) = ceiling_style.and_then(|s| s.line_color) {
                 e.as_entity_mut().set_color(color);
@@ -463,14 +463,14 @@ pub fn regenerate_slab_representation(
         }
 
         write_slab_display_tag(scene, ceiling_handle, slab_handle, SLAB_REP_ROLE_CEILING);
-        owner_index::add_child(&mut scene.document, slab_handle, ceiling_handle);
+        owner_index::add_child(&mut scene.session.document, slab_handle, ceiling_handle);
         new_derived.push(ceiling_handle);
     }
 
     // Clean up any remaining unused reusable contours
     for h in reusable_contours {
         scene.erase_entities(&[h]);
-        owner_index::remove_child(&mut scene.document, slab_handle, h);
+        owner_index::remove_child(&mut scene.session.document, slab_handle, h);
     }
 
     // ── 3. 2D Multi-layer Sectional / Plan Hatches ───────────────────────────
@@ -572,7 +572,7 @@ pub fn regenerate_slab_representation(
             })
             .unwrap_or_default();
 
-        let phased = crate::modules::aec::project::hatch_origin::phase_families_wcs0(
+        let phased = crate::app::aec::project::hatch_origin::phase_families_wcs0(
             &families, origin,
         );
 
@@ -612,7 +612,7 @@ pub fn regenerate_slab_representation(
         let hatch_layer = prefix_layer(AEC_SLAB_HATCH_LAYER);
         scene.ensure_layer(&hatch_layer);
 
-        if let Some(e) = scene.document.get_entity_mut(hatch_handle) {
+        if let Some(e) = scene.session.document.get_entity_mut(hatch_handle) {
             e.as_entity_mut().set_layer(hatch_layer);
             if !slab_owner_handle.is_null() && slab_owner_handle != model_space_handle {
                 e.common_mut().owner_handle = slab_owner_handle;
@@ -620,7 +620,7 @@ pub fn regenerate_slab_representation(
         }
 
         write_slab_display_tag(scene, hatch_handle, slab_handle, SLAB_REP_ROLE_HATCH);
-        owner_index::add_child(&mut scene.document, slab_handle, hatch_handle);
+        owner_index::add_child(&mut scene.session.document, slab_handle, hatch_handle);
         new_derived.push(hatch_handle);
     }
 
@@ -700,7 +700,7 @@ pub fn regenerate_slab_representation(
                 if let Some(body) =
                     build_faceted_slab_solid(&tessellated_boundary, &layer_holes, z_eval)
                 {
-                    let s3d = crate::modules::aec::engine::geometry::create_solid3d_from_body(&body);
+                    let s3d = crate::app::aec::engine::geometry::create_solid3d_from_body(&body);
                     let mut s3d_entity = EntityType::Solid3D(s3d);
                     if !slab_owner_handle.is_null() && slab_owner_handle != model_space_handle {
                         s3d_entity.common_mut().owner_handle = slab_owner_handle;
@@ -719,7 +719,7 @@ pub fn regenerate_slab_representation(
                     scene.register_solid_model(solid_handle, body);
 
                     write_slab_display_tag(scene, solid_handle, slab_handle, SLAB_REP_ROLE_SOLID);
-                    owner_index::add_child(&mut scene.document, slab_handle, solid_handle);
+                    owner_index::add_child(&mut scene.session.document, slab_handle, solid_handle);
                     new_derived.push(solid_handle);
                 }
             }
@@ -733,7 +733,7 @@ pub fn regenerate_slab_representation(
 
     // Synchronize carrier polyline's elevation to the slab's base/top elevation
     let carrier_z = slab.top_z_at_xy(boundary_pts[0].0, boundary_pts[0].1, ref_z);
-    if let Some(e) = scene.document.get_entity_mut(slab_handle) {
+    if let Some(e) = scene.session.document.get_entity_mut(slab_handle) {
         if let EntityType::LwPolyline(pl) = e {
             pl.elevation = carrier_z;
         }
@@ -741,7 +741,7 @@ pub fn regenerate_slab_representation(
 
     // Update derived handles snapshot on the slab entity
     slab.derived_handles = new_derived;
-    write_slab_record(&mut scene.document, slab_handle, &slab);
+    write_slab_record(&mut scene.session.document, slab_handle, &slab);
 
     true
 }
@@ -757,9 +757,9 @@ pub fn regenerate_slab_opening_representation(
     let success = regenerate_slab_opening_representation_inner(scene, opening_handle, rules);
 
     // Also trigger regeneration of host slab if found
-    if let Some(entity) = scene.document.get_entity(opening_handle) {
+    if let Some(entity) = scene.session.document.get_entity(opening_handle) {
         if let Some(op) = slab_opening_from_entity(entity) {
-            if scene.document.get_entity(op.host_slab).is_some() {
+            if scene.session.document.get_entity(op.host_slab).is_some() {
                 regenerate_slab_representation(scene, op.host_slab, _library_override, rules);
             }
         }
@@ -775,7 +775,7 @@ fn regenerate_slab_opening_representation_inner(
     opening_handle: Handle,
     rules: Option<&ComponentRuleSet>,
 ) -> bool {
-    let Some(entity) = scene.document.get_entity(opening_handle) else {
+    let Some(entity) = scene.session.document.get_entity(opening_handle) else {
         return false;
     };
     let Some(mut opening) = slab_opening_from_entity(entity) else {
@@ -804,7 +804,7 @@ fn regenerate_slab_opening_representation_inner(
     let mut to_erase: Vec<Handle> = Vec::new();
 
     for h in old_derived {
-        if let Some(e) = scene.document.get_entity(h) {
+        if let Some(e) = scene.session.document.get_entity(h) {
             if matches!(e, EntityType::LwPolyline(_)) {
                 reusable_contours.push(h);
             } else {
@@ -814,11 +814,11 @@ fn regenerate_slab_opening_representation_inner(
     }
 
     for h in &to_erase {
-        scene.document.remove_entity(*h);
-        owner_index::remove_child(&mut scene.document, opening_handle, *h);
+        scene.session.document.remove_entity(*h);
+        owner_index::remove_child(&mut scene.session.document, opening_handle, *h);
     }
 
-    let host_elevation = if let Some(host_ent) = scene.document.get_entity(opening.host_slab) {
+    let host_elevation = if let Some(host_ent) = scene.session.document.get_entity(opening.host_slab) {
         if let Some(host_slab) = slab_from_entity(host_ent) {
             let ref_z = host_slab.base_origin[2];
             host_slab.top_z_at_xy(boundary_pts[0].0, boundary_pts[0].1, ref_z)
@@ -829,7 +829,7 @@ fn regenerate_slab_opening_representation_inner(
         0.0
     };
 
-    if let Some(e) = scene.document.get_entity_mut(opening_handle) {
+    if let Some(e) = scene.session.document.get_entity_mut(opening_handle) {
         if let EntityType::LwPolyline(pl) = e {
             pl.elevation = host_elevation;
         }
@@ -850,7 +850,7 @@ fn regenerate_slab_opening_representation_inner(
             reuse_or_add_slab_contour(scene, &mut reusable_contours, pl, Some(opening_handle));
         scene.ensure_layer(AEC_SLAB_OPENING_LAYER);
 
-        if let Some(e) = scene.document.get_entity_mut(contour_h) {
+        if let Some(e) = scene.session.document.get_entity_mut(contour_h) {
             e.as_entity_mut().set_layer(AEC_SLAB_OPENING_LAYER.to_string());
         }
 
@@ -860,7 +860,7 @@ fn regenerate_slab_opening_representation_inner(
             opening_handle,
             SLAB_REP_ROLE_OPENING_CONTOUR,
         );
-        owner_index::add_child(&mut scene.document, opening_handle, contour_h);
+        owner_index::add_child(&mut scene.session.document, opening_handle, contour_h);
         new_derived.push(contour_h);
     }
 
@@ -878,7 +878,7 @@ fn regenerate_slab_opening_representation_inner(
                 reuse_or_add_slab_contour(scene, &mut reusable_contours, pl, Some(opening_handle));
             scene.ensure_layer(AEC_SLAB_OPENING_LAYER);
 
-            if let Some(e) = scene.document.get_entity_mut(sym_h) {
+            if let Some(e) = scene.session.document.get_entity_mut(sym_h) {
                 e.as_entity_mut().set_layer(AEC_SLAB_OPENING_LAYER.to_string());
             }
 
@@ -888,7 +888,7 @@ fn regenerate_slab_opening_representation_inner(
                 opening_handle,
                 SLAB_REP_ROLE_OPENING_SYMBOL,
             );
-            owner_index::add_child(&mut scene.document, opening_handle, sym_h);
+            owner_index::add_child(&mut scene.session.document, opening_handle, sym_h);
             new_derived.push(sym_h);
         }
     }
@@ -896,19 +896,19 @@ fn regenerate_slab_opening_representation_inner(
     // Clean up leftover reusable contours
     for h in reusable_contours {
         scene.erase_entities(&[h]);
-        owner_index::remove_child(&mut scene.document, opening_handle, h);
+        owner_index::remove_child(&mut scene.session.document, opening_handle, h);
     }
 
     opening.derived_handles = new_derived;
-    write_slab_opening_record(&mut scene.document, opening_handle, &opening);
+    write_slab_opening_record(&mut scene.session.document, opening_handle, &opening);
 
     true
 }
 
-/// Regenerates all slabs in `scene.document`.
+/// Regenerates all slabs in `scene.session.document`.
 pub fn regenerate_all_slabs(scene: &mut Scene, rules: Option<&ComponentRuleSet>) {
     let slab_handles: Vec<Handle> = scene
-        .document
+        .session.document
         .entities()
         .filter_map(|e| {
             if slab_from_entity(e).is_some() {
@@ -1011,19 +1011,19 @@ mod tests {
         ];
         slab.base_origin = [0.0, 0.0, 2.80];
 
-        write_slab_record(&mut scene.document, carrier_handle, &slab);
+        write_slab_record(&mut scene.session.document, carrier_handle, &slab);
 
         // Regenerate slab
         let ok = regenerate_slab_representation(&mut scene, carrier_handle, None, None);
         assert!(ok, "Slab regeneration should succeed");
 
         // Verify derived handles were generated
-        let updated_slab = slab_from_entity(scene.document.get_entity(carrier_handle).unwrap()).unwrap();
+        let updated_slab = slab_from_entity(scene.session.document.get_entity(carrier_handle).unwrap()).unwrap();
         assert!(!updated_slab.derived_handles.is_empty(), "Derived handles should be populated");
 
         // Verify solid was cached in scene
-        assert!(!scene.solid_models.is_empty(), "Scene should contain registered solid models");
-        assert!(!scene.meshes.is_empty(), "Scene should contain cached meshes for solid models");
+        assert!(!scene.models.solid_models.is_empty(), "Scene should contain registered solid models");
+        assert!(!scene.models.meshes.is_empty(), "Scene should contain cached meshes for solid models");
     }
 
     #[test]
@@ -1059,22 +1059,22 @@ mod tests {
             SlabOpeningKind::Stairwell,
             vec![(2.0, 2.0), (5.0, 2.0), (5.0, 5.0), (2.0, 5.0)],
         );
-        write_slab_opening_record(&mut scene.document, op_h, &opening);
+        write_slab_opening_record(&mut scene.session.document, op_h, &opening);
 
         // Associate opening with slab
         slab.opening_handles.push(op_h);
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         // Regenerate opening and slab
         let op_ok = regenerate_slab_opening_representation(&mut scene, op_h, None, None);
         assert!(op_ok, "Opening regeneration should succeed");
 
-        let updated_op = slab_opening_from_entity(scene.document.get_entity(op_h).unwrap()).unwrap();
+        let updated_op = slab_opening_from_entity(scene.session.document.get_entity(op_h).unwrap()).unwrap();
         assert!(!updated_op.derived_handles.is_empty(), "Opening should have derived handles for symbol and boundary");
 
         let slab_ok = regenerate_slab_representation(&mut scene, slab_h, None, None);
         assert!(slab_ok, "Slab regeneration with hole should succeed");
-        assert!(!scene.solid_models.is_empty(), "Solid model should be generated");
+        assert!(!scene.models.solid_models.is_empty(), "Solid model should be generated");
     }
 
     #[test]
@@ -1100,14 +1100,14 @@ mod tests {
         slab.base_origin = [0.0, 0.0, 3.0];
         slab.justification = SlabJustification::Top;
 
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         let ok = regenerate_slab_representation(&mut scene, slab_h, None, None);
         assert!(ok, "5-layer slab regeneration should succeed");
 
         // Verify that 5 3D solids were generated (one per non-zero layer)
-        assert_eq!(scene.solid_models.len(), 5, "5 separate solids should be generated for 5 layers");
-        assert_eq!(scene.meshes.len(), 5, "5 meshes should be cached in Scene");
+        assert_eq!(scene.models.solid_models.len(), 5, "5 separate solids should be generated for 5 layers");
+        assert_eq!(scene.models.meshes.len(), 5, "5 meshes should be cached in Scene");
     }
 
     #[test]
@@ -1144,26 +1144,26 @@ mod tests {
             0.03,
             vec![(2.0, 2.0), (4.0, 2.0), (4.0, 4.0), (2.0, 4.0)],
         );
-        write_slab_opening_record(&mut scene.document, op_h, &opening);
+        write_slab_opening_record(&mut scene.session.document, op_h, &opening);
 
         slab.opening_handles.push(op_h);
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         let ok = regenerate_slab_representation(&mut scene, slab_h, None, None);
         assert!(ok, "Slab regeneration with recess should succeed");
 
-        let updated_slab = slab_from_entity(scene.document.get_entity(slab_h).unwrap()).unwrap();
+        let updated_slab = slab_from_entity(scene.session.document.get_entity(slab_h).unwrap()).unwrap();
         let solid_handles: Vec<Handle> = updated_slab
             .derived_handles
             .into_iter()
-            .filter(|h| scene.solid_models.contains_key(h))
+            .filter(|h| scene.models.solid_models.contains_key(h))
             .collect();
 
         assert_eq!(solid_handles.len(), 3, "3 solid bodies: screed upper (cut), screed lower remainder (uncut), concrete (uncut)");
 
-        let screed_upper_solid = scene.solid_models.get(&solid_handles[0]).unwrap();
-        let screed_lower_solid = scene.solid_models.get(&solid_handles[1]).unwrap();
-        let concrete_solid = scene.solid_models.get(&solid_handles[2]).unwrap();
+        let screed_upper_solid = scene.models.solid_models.get(&solid_handles[0]).unwrap();
+        let screed_lower_solid = scene.models.solid_models.get(&solid_handles[1]).unwrap();
+        let concrete_solid = scene.models.solid_models.get(&solid_handles[2]).unwrap();
 
         // Screed upper portion (0..3cm) has hole (cutout) -> more than 8 faces
         assert!(screed_upper_solid.faces.len() > 8, "Screed upper portion with recess cutout has hole side quads");
@@ -1207,27 +1207,27 @@ mod tests {
             0.10,
             vec![(2.0, 2.0), (5.0, 2.0), (5.0, 5.0), (2.0, 5.0)],
         );
-        write_slab_opening_record(&mut scene.document, op_h, &opening);
+        write_slab_opening_record(&mut scene.session.document, op_h, &opening);
 
         slab.opening_handles.push(op_h);
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         let ok = regenerate_slab_representation(&mut scene, slab_h, None, None);
         assert!(ok, "Slab regeneration with mid-layer recess should succeed");
 
-        let updated_slab = slab_from_entity(scene.document.get_entity(slab_h).unwrap()).unwrap();
+        let updated_slab = slab_from_entity(scene.session.document.get_entity(slab_h).unwrap()).unwrap();
         let solid_handles: Vec<Handle> = updated_slab
             .derived_handles
             .into_iter()
-            .filter(|h| scene.solid_models.contains_key(h))
+            .filter(|h| scene.models.solid_models.contains_key(h))
             .collect();
 
         // 3 solid bodies: Screed (0..0.05, cut), Concrete upper (0.05..0.10, cut), Concrete lower (0.10..0.25, uncut)
         assert_eq!(solid_handles.len(), 3, "3 solid bodies expected for mid-layer penetration");
 
-        let screed_solid = scene.solid_models.get(&solid_handles[0]).unwrap();
-        let concrete_upper = scene.solid_models.get(&solid_handles[1]).unwrap();
-        let concrete_lower = scene.solid_models.get(&solid_handles[2]).unwrap();
+        let screed_solid = scene.models.solid_models.get(&solid_handles[0]).unwrap();
+        let concrete_upper = scene.models.solid_models.get(&solid_handles[1]).unwrap();
+        let concrete_lower = scene.models.solid_models.get(&solid_handles[2]).unwrap();
 
         assert!(screed_solid.faces.len() > 8, "Screed is fully cut out by 10cm recess");
         assert!(concrete_upper.faces.len() > 8, "Concrete upper 5cm is cut out by 10cm recess");
@@ -1279,7 +1279,7 @@ mod tests {
             SlabOpeningKind::Stairwell,
             vec![(1.0, 1.0), (4.0, 1.0), (4.0, 4.0), (1.0, 4.0)],
         );
-        write_slab_opening_record(&mut scene.document, through_h, &through_op);
+        write_slab_opening_record(&mut scene.session.document, through_h, &through_op);
         slab.opening_handles.push(through_h);
 
         // 2. Recess (10cm deep, penetrating 5cm screed + 5cm concrete) at [7..10, 6..9]
@@ -1297,27 +1297,27 @@ mod tests {
             0.10,
             vec![(7.0, 6.0), (10.0, 6.0), (10.0, 9.0), (7.0, 9.0)],
         );
-        write_slab_opening_record(&mut scene.document, recess_h, &recess_op);
+        write_slab_opening_record(&mut scene.session.document, recess_h, &recess_op);
         slab.opening_handles.push(recess_h);
 
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         let ok = regenerate_slab_representation(&mut scene, slab_h, None, None);
         assert!(ok, "Slab regeneration with both through-hole and recess should succeed");
 
-        let updated_slab = slab_from_entity(scene.document.get_entity(slab_h).unwrap()).unwrap();
+        let updated_slab = slab_from_entity(scene.session.document.get_entity(slab_h).unwrap()).unwrap();
         let solid_handles: Vec<Handle> = updated_slab
             .derived_handles
             .into_iter()
-            .filter(|h| scene.solid_models.contains_key(h))
+            .filter(|h| scene.models.solid_models.contains_key(h))
             .collect();
 
         // 3 solids: Screed (cut by both), Concrete upper (cut by both), Concrete lower (cut ONLY by through-hole)
         assert_eq!(solid_handles.len(), 3, "3 solid bodies expected");
 
-        let screed = scene.solid_models.get(&solid_handles[0]).unwrap();
-        let concrete_up = scene.solid_models.get(&solid_handles[1]).unwrap();
-        let concrete_low = scene.solid_models.get(&solid_handles[2]).unwrap();
+        let screed = scene.models.solid_models.get(&solid_handles[0]).unwrap();
+        let concrete_up = scene.models.solid_models.get(&solid_handles[1]).unwrap();
+        let concrete_low = scene.models.solid_models.get(&solid_handles[2]).unwrap();
 
         // Screed and upper concrete have 2 holes each (through-hole + recess)
         assert!(screed.faces.len() > 8);
@@ -1343,7 +1343,7 @@ mod tests {
             SlabLayer::new("Reinforced Concrete", 0.20, LayerFunction::Structural),
         ];
         slab.base_origin = [0.0, 0.0, 0.0];
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         // Hide solids and ceiling outline, keep 2D contour and hatch
         let mut rules = ComponentRuleSet::default();
@@ -1353,10 +1353,10 @@ mod tests {
         let ok = regenerate_slab_representation(&mut scene, slab_h, None, Some(&rules));
         assert!(ok);
 
-        assert!(scene.solid_models.is_empty(), "Solids should not be generated when Solid3D is hidden");
-        assert!(scene.meshes.is_empty(), "Meshes should not be generated when Solid3D is hidden");
+        assert!(scene.models.solid_models.is_empty(), "Solids should not be generated when Solid3D is hidden");
+        assert!(scene.models.meshes.is_empty(), "Meshes should not be generated when Solid3D is hidden");
 
-        let updated_slab = slab_from_entity(scene.document.get_entity(slab_h).unwrap()).unwrap();
+        let updated_slab = slab_from_entity(scene.session.document.get_entity(slab_h).unwrap()).unwrap();
         assert!(!updated_slab.derived_handles.is_empty(), "2D contour and hatch handles should exist");
     }
 
@@ -1382,12 +1382,12 @@ mod tests {
         slab.top_normal = [0.0, -0.6, 0.8];
         slab.base_origin = [0.0, 0.0, 2.76];
         slab.base_normal = [0.0, -0.6, 0.8];
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         let ok = regenerate_slab_representation(&mut scene, slab_h, None, None);
         assert!(ok, "Sloped slab regeneration should succeed");
 
-        let solid = scene.solid_models.values().next().unwrap();
+        let solid = scene.models.solid_models.values().next().unwrap();
         // Check that vertex Z coordinates vary with Y (sloped)
         let z_at_y0 = solid.vertices.iter()
             .find(|v| v.point[1].abs() < 1e-4 && v.point[2] > 2.0)
@@ -1415,16 +1415,16 @@ mod tests {
 
         let mut slab = Slab::new("style_slab_concrete_20", 1);
         slab.layers = vec![SlabLayer::new("Concrete", 0.20, LayerFunction::Structural)];
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         regenerate_slab_representation(&mut scene, slab_h, None, None);
 
-        let updated_slab = slab_from_entity(scene.document.get_entity(slab_h).unwrap()).unwrap();
+        let updated_slab = slab_from_entity(scene.session.document.get_entity(slab_h).unwrap()).unwrap();
         let derived_h = updated_slab.derived_handles[0];
 
         assert_eq!(resolve_slab_package(&scene, derived_h), slab_h, "Derived entity should resolve to slab carrier");
         assert!(is_slab_derived(&scene, derived_h), "Derived entity should be recognized as slab derived");
-        assert!(is_slab_carrier_entity(scene.document.get_entity(slab_h).unwrap()), "Carrier entity recognized");
+        assert!(is_slab_carrier_entity(scene.session.document.get_entity(slab_h).unwrap()), "Carrier entity recognized");
 
         let package = expand_handles_for_slab_packages(&scene, &[derived_h]);
         assert!(package.contains(&slab_h), "Package expansion should include carrier");
@@ -1433,10 +1433,10 @@ mod tests {
 
     #[test]
     fn test_plan_type_and_scale_representation_switching() {
-        use crate::modules::aec::engine::library::build_effective_slab_rule_set;
-        use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
-        use crate::modules::aec::engine::slab_style::{SlabStyle, SlabStyleLayer};
-        use crate::modules::aec::engine::wall_style::LayerValue;
+        use crate::app::aec::engine::library::build_effective_slab_rule_set;
+        use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+        use crate::app::aec::engine::slab_style::{SlabStyle, SlabStyleLayer};
+        use crate::app::aec::engine::wall_style::LayerValue;
 
         let mut scene = Scene::new();
         let mut pl = LwPolyline::new();
@@ -1455,7 +1455,7 @@ mod tests {
             SlabLayer::new("Concrete", 0.20, LayerFunction::Structural),
             SlabLayer::new("Plaster", 0.01, LayerFunction::Finish),
         ];
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         // 1. Werkplan 1:50 (Execution): Hatching enabled
         let werkplan_cfg = DisplayConfig::new(
@@ -1467,7 +1467,7 @@ mod tests {
         let rules_50 = build_effective_slab_rule_set(&werkplan_cfg, None, None);
         regenerate_slab_representation(&mut scene, slab_h, None, Some(&rules_50));
         assert!(
-            !scene.hatches.is_empty(),
+            !scene.models.hatches.is_empty(),
             "Werkplan 1:50 must generate 2D sectional layer hatch"
         );
 
@@ -1483,7 +1483,7 @@ mod tests {
         let rules_100 = build_effective_slab_rule_set(&entwurf_cfg, None, None);
         regenerate_slab_representation(&mut scene, slab_h, None, Some(&rules_100));
         assert!(
-            scene.hatches.is_empty(),
+            scene.models.hatches.is_empty(),
             "Entwurf 1:100 must suppress internal hatching"
         );
 
@@ -1508,7 +1508,7 @@ mod tests {
             ViewType::FloorPlan,
         );
         let mut rohbau_cfg = rohbau_cfg;
-        rohbau_cfg.detail.layers = crate::modules::aec::engine::plan_view::LayerDetail::StructuralOnly;
+        rohbau_cfg.detail.layers = crate::app::aec::engine::plan_view::LayerDetail::StructuralOnly;
         let style = SlabStyle::new("style_slab_multi", "Multi Slab").with_layers(vec![
             SlabStyleLayer::new(
                 "Parquet",
@@ -1524,7 +1524,7 @@ mod tests {
         let rules_rohbau = build_effective_slab_rule_set(&rohbau_cfg, Some(&style), None);
         regenerate_slab_representation(&mut scene, slab_h, None, Some(&rules_rohbau));
         assert_eq!(
-            scene.solid_models.len(),
+            scene.models.solid_models.len(),
             1,
             "Rohbau display mode should only generate the structural core layer solid"
         );
@@ -1546,14 +1546,14 @@ mod tests {
 
         let mut slab = Slab::new("style_slab_concrete_20", 1);
         slab.layers = vec![SlabLayer::new("Concrete", 0.20, LayerFunction::Structural)];
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         assert!(regenerate_slab_representation(&mut scene, slab_h, None, None));
 
         // 1. Add vertex at edge 0 (between (0,0) and (10,0)) -> new vertex at (5, 0)
-        let ent = scene.document.get_entity_mut(slab_h).unwrap();
+        let ent = scene.session.document.get_entity_mut(slab_h).unwrap();
         ent.apply_grip_menu(4, GripMenuAction::AddVertex); // edge 0 midpoint is grip 4
-        let pl_after_add = match scene.document.get_entity(slab_h).unwrap() {
+        let pl_after_add = match scene.session.document.get_entity(slab_h).unwrap() {
             EntityType::LwPolyline(p) => p.clone(),
             _ => panic!("expected LwPolyline"),
         };
@@ -1562,9 +1562,9 @@ mod tests {
         assert!(regenerate_slab_representation(&mut scene, slab_h, None, None));
 
         // 2. Remove vertex at index 1 (the added vertex)
-        let ent = scene.document.get_entity_mut(slab_h).unwrap();
+        let ent = scene.session.document.get_entity_mut(slab_h).unwrap();
         ent.apply_grip_menu(1, GripMenuAction::RemoveVertex);
-        let pl_after_remove = match scene.document.get_entity(slab_h).unwrap() {
+        let pl_after_remove = match scene.session.document.get_entity(slab_h).unwrap() {
             EntityType::LwPolyline(p) => p.clone(),
             _ => panic!("expected LwPolyline"),
         };
@@ -1580,7 +1580,7 @@ mod tests {
         let xref_block_handle = Handle::new(999);
         br.handle = xref_block_handle;
         br.flags.is_xref = true;
-        let _ = scene.document.block_records.add(br);
+        let _ = scene.session.document.block_records.add(br);
 
         let mut pl = LwPolyline::new();
         pl.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
@@ -1595,15 +1595,15 @@ mod tests {
 
         let mut slab = Slab::new("style_slab_concrete_20", 1);
         slab.layers = vec![SlabLayer::new("Concrete", 0.20, LayerFunction::Structural)];
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         assert!(regenerate_slab_representation(&mut scene, slab_h, None, None));
 
-        let updated_slab = slab_from_entity(scene.document.get_entity(slab_h).unwrap()).unwrap();
+        let updated_slab = slab_from_entity(scene.session.document.get_entity(slab_h).unwrap()).unwrap();
         assert!(!updated_slab.derived_handles.is_empty());
 
         for child in &updated_slab.derived_handles {
-            let ent = scene.document.get_entity(*child).unwrap();
+            let ent = scene.session.document.get_entity(*child).unwrap();
             assert_eq!(
                 ent.common().owner_handle,
                 xref_block_handle,

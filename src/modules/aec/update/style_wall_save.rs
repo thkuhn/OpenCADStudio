@@ -3,7 +3,7 @@
 use iced::Task;
 
 use crate::app::{Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_style_wall_save(&mut self, msg: AecMessage) -> Task<Message> {
@@ -17,7 +17,7 @@ impl OpenCADStudio {
                     let tab_index = self.active_tab;
                     let wall_style_map: std::collections::HashMap<
                         String,
-                        crate::modules::aec::engine::wall_style::WallStyle,
+                        crate::app::aec::engine::wall_style::WallStyle,
                     > = lib
                         .wall_styles
                         .iter()
@@ -26,21 +26,21 @@ impl OpenCADStudio {
 
                     let style_map: std::collections::HashMap<
                         String,
-                        crate::modules::aec::engine::style::Style,
+                        crate::app::aec::engine::style::Style,
                     > = wall_style_map
                         .iter()
                         .map(|(k, v)| (k.clone(), v.style.clone()))
                         .collect();
 
                     let mut affected_handles = Vec::new();
-                    for entity in self.tabs[tab_index].scene.document.entities() {
+                    for entity in self.tabs[tab_index].scene.session.document.entities() {
                         if let Some(wall) =
-                            crate::modules::aec::engine::xdata::wall_from_entity(entity)
+                            crate::app::aec::engine::xdata::wall_from_entity(entity)
                         {
                             if wall.style_id == id {
                                 affected_handles.push(entity.common().handle);
                             } else if let Ok(chain) =
-                                crate::modules::aec::engine::style::resolve_chain(
+                                crate::app::aec::engine::style::resolve_chain(
                                     &style_map,
                                     &wall.style_id,
                                 )
@@ -54,9 +54,9 @@ impl OpenCADStudio {
 
                     let mut updated_count = 0;
                     for handle in affected_handles {
-                        if let Some(entity) = self.tabs[tab_index].scene.document.get_entity(handle) {
+                        if let Some(entity) = self.tabs[tab_index].scene.session.document.get_entity(handle) {
                             if let Some(wall) =
-                                crate::modules::aec::engine::xdata::wall_from_entity(entity)
+                                crate::app::aec::engine::xdata::wall_from_entity(entity)
                             {
                                 // Prefer the wall's current total thickness as BB so
                                 // formula layers scale with the placed wall width;
@@ -70,13 +70,13 @@ impl OpenCADStudio {
                                     }
                                 };
                                 if let Some(wall_layers) =
-                                    crate::modules::aec::engine::xdata::resolve_wall_style_layers_ids(
+                                    crate::app::aec::engine::xdata::resolve_wall_style_layers_ids(
                                         &lib,
                                         &wall.style_id,
                                         bb,
                                     )
                                 {
-                                    crate::modules::aec::engine::xdata::write_wall_layers(
+                                    crate::app::aec::engine::xdata::write_wall_layers(
                                         &mut self.tabs[tab_index].scene,
                                         handle,
                                         wall_layers,

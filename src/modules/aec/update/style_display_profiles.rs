@@ -3,7 +3,7 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_style_display_profiles(&mut self, msg: AecMessage) -> Task<Message> {
@@ -55,7 +55,7 @@ impl OpenCADStudio {
                 Task::none()
             }
             AecMessage::AecStyleManagerProfileSlotStyleOpen(slot) => {
-                use crate::modules::aec::ui::aec_ui_util::acad_color_to_editor_string;
+                use crate::app::aec::ui::aec_ui_util::acad_color_to_editor_string;
                 let style = self
                     .aec.styles.profile_slot_overrides
                     .get(&slot)
@@ -144,8 +144,8 @@ impl OpenCADStudio {
                 // Keep the wall style manager geometry so closing the child
                 // modal can restore it (Plot → Plotstyle pattern).
                 self.aec.styles.wall_parent_geometry =
-                    Some((self.modal_offset, self.modal_resize));
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::WallStyleDisplayProfiles));
+                    Some((self.modal_frame.modal_offset, self.modal_frame.modal_resize));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::WallStyleDisplayProfiles));
                 self.reset_modal_geometry();
                 Task::none()
             }

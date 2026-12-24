@@ -134,7 +134,7 @@ pub(crate) fn write_wall_display_tag(scene: &mut Scene, handle: Handle, axis_han
     record.add_value(XDataValue::String("WALL_REP".to_string()));
     record.add_value(XDataValue::Handle(axis_handle));
     record.add_value(XDataValue::String(role.to_string()));
-    write_aec_record(&mut scene.document, handle, record);
+    write_aec_record(&mut scene.session.document, handle, record);
 }
 
 /// Legacy alias: untagged derived child (no role). Kept for tests that
@@ -179,13 +179,13 @@ pub fn write_junction_override(
     let Ok(json) = serde_json::to_string(override_data) else {
         return false;
     };
-    ensure_app_id(&mut scene.document);
+    ensure_app_id(&mut scene.session.document);
     let app_handle = scene
-        .document
+        .session.document
         .app_ids
         .get(AEC_APPID)
         .map(|a| a.handle.value());
-    let Some(entity) = scene.document.get_entity_mut(axis_handle) else {
+    let Some(entity) = scene.session.document.get_entity_mut(axis_handle) else {
         return false;
     };
     let end_index = join_override_end_key(end_index);
@@ -229,7 +229,7 @@ pub fn read_junction_override(
     axis_handle: Handle,
     end_index: usize,
 ) -> Option<join::JunctionOverride> {
-    let entity = scene.document.get_entity(axis_handle)?;
+    let entity = scene.session.document.get_entity(axis_handle)?;
     read_junction_override_from_entity(entity, end_index)
 }
 
@@ -264,7 +264,7 @@ pub(crate) fn read_junction_override_from_entity(
 /// when a record was actually removed.
 pub fn remove_junction_override(scene: &mut Scene, axis_handle: Handle, end_index: usize) -> bool {
     let end_index = join_override_end_key(end_index);
-    let Some(entity) = scene.document.get_entity_mut(axis_handle) else {
+    let Some(entity) = scene.session.document.get_entity_mut(axis_handle) else {
         return false;
     };
     let xd = &mut entity.common_mut().extended_data;
@@ -296,7 +296,7 @@ pub fn remove_junction_override(scene: &mut Scene, axis_handle: Handle, end_inde
 /// multi-selected walls).
 pub fn write_wall_height(scene: &mut Scene, wall_handle: Handle, height: f64) -> bool {
     let wall_handle = resolve_wall_package(scene, wall_handle);
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(mut wall) = wall_from_entity(entity) else {
@@ -307,7 +307,7 @@ pub fn write_wall_height(scene: &mut Scene, wall_handle: Handle, height: f64) ->
     wall.top_plane_id = None;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, wall_handle, record)
+    write_aec_record(&mut scene.session.document, wall_handle, record)
 }
 
 pub fn write_wall_plane_offsets(
@@ -317,7 +317,7 @@ pub fn write_wall_plane_offsets(
     top_offset: Option<f64>,
 ) -> bool {
     let wall_handle = resolve_wall_package(scene, wall_handle);
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(mut wall) = wall_from_entity(entity) else {
@@ -326,9 +326,9 @@ pub fn write_wall_plane_offsets(
     wall.apply_plane_offsets(base_offset, top_offset);
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    let ok = write_aec_record(&mut scene.document, wall_handle, record);
+    let ok = write_aec_record(&mut scene.session.document, wall_handle, record);
     if ok {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity_mut(wall_handle) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity_mut(wall_handle) {
             pl.elevation = wall.base_origin[2];
         }
     }
@@ -339,7 +339,7 @@ pub fn write_wall_plane_offsets(
 /// keeping `style_id`/`height`/`storey_id`/`derived_handles`/`justification` intact.
 pub fn write_wall_layers(scene: &mut Scene, wall_handle: Handle, layers: Vec<WallLayer>) -> bool {
     let wall_handle = resolve_wall_package(scene, wall_handle);
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(mut wall) = wall_from_entity(entity) else {
@@ -348,7 +348,7 @@ pub fn write_wall_layers(scene: &mut Scene, wall_handle: Handle, layers: Vec<Wal
     wall.layers = layers;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, wall_handle, record)
+    write_aec_record(&mut scene.session.document, wall_handle, record)
 }
 
 /// Overwrites only the `style_id` and layer-snapshot portion of a wall's `WALL` XDATA record,
@@ -363,7 +363,7 @@ pub fn write_wall_style(
     layers: Vec<WallLayer>,
 ) -> bool {
     let wall_handle = resolve_wall_package(scene, wall_handle);
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(mut wall) = wall_from_entity(entity) else {
@@ -373,7 +373,7 @@ pub fn write_wall_style(
     wall.layers = layers;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, wall_handle, record)
+    write_aec_record(&mut scene.session.document, wall_handle, record)
 }
 
 /// Overwrites only the `phase` field of a wall's `WALL` XDATA record,
@@ -383,7 +383,7 @@ pub fn write_wall_style(
 /// is triggered here.
 pub fn write_wall_phase(scene: &mut Scene, wall_handle: Handle, phase: PlanPhase) -> bool {
     let wall_handle = resolve_wall_package(scene, wall_handle);
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(mut wall) = wall_from_entity(entity) else {
@@ -392,7 +392,7 @@ pub fn write_wall_phase(scene: &mut Scene, wall_handle: Handle, phase: PlanPhase
     wall.phase = phase;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, wall_handle, record)
+    write_aec_record(&mut scene.session.document, wall_handle, record)
 }
 
 /// Overwrites only the `hatch_override` field of a wall's `WALL` XDATA
@@ -408,7 +408,7 @@ pub fn write_wall_hatch_override(
     hatch_override: Option<engine::display_component::ComponentStyleOverride>,
 ) -> bool {
     let wall_handle = resolve_wall_package(scene, wall_handle);
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(mut wall) = wall_from_entity(entity) else {
@@ -417,7 +417,7 @@ pub fn write_wall_hatch_override(
     wall.hatch_override = hatch_override;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, wall_handle, record)
+    write_aec_record(&mut scene.session.document, wall_handle, record)
 }
 
 /// Every display child of `owner` (contour / hatch / solid): the persisted
@@ -440,7 +440,7 @@ pub(crate) fn aec_value_as_handle(value: &XDataValue) -> Option<Handle> {
 
 /// Extracts vertices from a wall's axis polyline.
 pub(crate) fn get_wall_vertices(scene: &Scene, handle: Handle) -> Vec<DVec3> {
-    if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(handle) {
+    if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(handle) {
         pl.vertices.iter().map(|v| DVec3::new(v.location.x, v.location.y, pl.elevation)).collect()
     } else {
         Vec::new()
@@ -448,7 +448,7 @@ pub(crate) fn get_wall_vertices(scene: &Scene, handle: Handle) -> Vec<DVec3> {
 }
 
 pub(crate) fn get_wall_bulges(scene: &Scene, handle: Handle) -> Vec<f64> {
-    if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(handle) {
+    if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(handle) {
         pl.vertices.iter().map(|v| v.bulge).collect()
     } else {
         Vec::new()
@@ -457,7 +457,7 @@ pub(crate) fn get_wall_bulges(scene: &Scene, handle: Handle) -> Vec<f64> {
 
 /// Updates a wall's axis polyline vertices.
 pub(crate) fn update_wall_vertices(scene: &mut Scene, handle: Handle, vertices: &[DVec3]) {
-    if let Some(entity) = scene.document.get_entity_mut(handle) {
+    if let Some(entity) = scene.session.document.get_entity_mut(handle) {
         if let EntityType::LwPolyline(pl) = entity {
             // Keep bulge / start-width when only endpoint positions change so
             // a join/extend cannot leave a 2D contour with stale arc data.
@@ -1147,7 +1147,7 @@ pub fn wall_from_entity(entity: &EntityType) -> Option<Wall> {
         top_origin = [base_origin[0], base_origin[1], base_origin[2] + height];
     }
 
-    let mut formulas = crate::modules::aec::engine::formulas::AecFormulas::default();
+    let mut formulas = crate::app::aec::engine::formulas::AecFormulas::default();
     if let Some(pos) = v
         .iter()
         .rposition(|x| matches!(x, XDataValue::String(s) if s == "formulas" || s == "FORMULAS"))
@@ -1187,13 +1187,13 @@ pub fn wall_from_entity(entity: &EntityType) -> Option<Wall> {
 /// Reconstruct a [`StyleLibrary`] from every wall and slab in `scene`.
 pub fn extract_style_library_from_scene(scene: &Scene) -> StyleLibrary {
     let walls: Vec<Wall> = scene
-        .document
+        .session.document
         .entities()
         .filter_map(wall_from_entity)
         .collect();
     let mut lib = engine::library::extract_style_library_from_walls(&walls);
     let slabs: Vec<engine::slab::Slab> = scene
-        .document
+        .session.document
         .entities()
         .filter_map(engine::slab_xdata::slab_from_entity)
         .collect();
@@ -1215,7 +1215,7 @@ pub fn set_wall_derived_handles(
     wall_handle: Handle,
     derived_handles: &[Handle],
 ) -> bool {
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return false;
     };
     let Some(v2) = wall_from_entity(entity) else {
@@ -1225,7 +1225,7 @@ pub fn set_wall_derived_handles(
     let mut wall = v2;
     wall.derived_handles = derived_handles.to_vec();
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, wall_handle, record)
+    write_aec_record(&mut scene.session.document, wall_handle, record)
 }
 
 /// Register the `OPENCAD_AEC` APPID up front so an interactive `AEC_WALL`
@@ -1235,18 +1235,18 @@ pub fn ensure_wall_app_id(doc: &mut CadDocument) {
     ensure_app_id(doc);
 }
 
-pub use crate::modules::aec::walls::wall::WallCommand;
-pub use crate::modules::aec::walls::join::WallJoinCommand;
-pub use crate::modules::aec::walls::extend::WallExtendCommand;
-pub use crate::modules::aec::walls::extend::aec_wallextend_do;
-pub use crate::modules::aec::walls::refresh::aec_wall_refresh;
-pub use crate::modules::aec::walls::window::{WallOpeningCommand, aec_wallopening_do};
-pub use crate::modules::aec::rooms::room::aec_room;
-pub use crate::modules::aec::rooms::schedule::aec_room_schedule;
-pub use crate::modules::aec::styles::material_manager::{MaterialCommand, aec_material_add};
-pub use crate::modules::aec::styles::wall_style_manager::{StyleCommand, aec_style_add};
-pub use crate::modules::aec::ifc::export::aec_ifc_export;
-pub use crate::modules::aec::walls::reverse::{WallReverseCommand, aec_wallreverse_do};
+pub use crate::app::aec::walls::wall::WallCommand;
+pub use crate::app::aec::walls::join::WallJoinCommand;
+pub use crate::app::aec::walls::extend::WallExtendCommand;
+pub use crate::app::aec::walls::extend::aec_wallextend_do;
+pub use crate::app::aec::walls::refresh::aec_wall_refresh;
+pub use crate::app::aec::walls::window::{WallOpeningCommand, aec_wallopening_do};
+pub use crate::app::aec::rooms::room::aec_room;
+pub use crate::app::aec::rooms::schedule::aec_room_schedule;
+pub use crate::app::aec::styles::material_manager::{MaterialCommand, aec_material_add};
+pub use crate::app::aec::styles::wall_style_manager::{StyleCommand, aec_style_add};
+pub use crate::app::aec::ifc::export::aec_ifc_export;
+pub use crate::app::aec::walls::reverse::{WallReverseCommand, aec_wallreverse_do};
 
 // WallCommand moved to walls/wall.rs
 
@@ -1300,7 +1300,7 @@ pub(crate) fn resolve_wall_style_layers_ex(
         .collect();
 
     // Need unresolved layers first when BB is not supplied.
-    let unresolved = crate::modules::aec::engine::wall_style::effective_layers(&style_map, &style_id.to_string())
+    let unresolved = crate::app::aec::engine::wall_style::effective_layers(&style_map, &style_id.to_string())
         .ok()?;
     let bb = bb.unwrap_or_else(|| base_width_from_layers(&unresolved));
     let resolved = effective_layers_for_wall_bb(&style_map, &style_id.to_string(), bb).ok()?;

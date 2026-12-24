@@ -12,9 +12,9 @@ use super::scene_collector::SceneGeometryCollector;
 use super::update_ops::{mark_elements_modified, update_outdated_automatic_carriers};
 use super::viewpoint::Viewpoint;
 use super::{Point2, Vector3};
-use crate::modules::aec::engine::openings::Opening;
-use crate::modules::aec::engine::wall::Wall;
-use crate::modules::aec::engine::xdata::{ensure_app_id, write_aec_record, AEC_APPID};
+use crate::app::aec::engine::openings::Opening;
+use crate::app::aec::engine::wall::Wall;
+use crate::app::aec::engine::xdata::{ensure_app_id, write_aec_record, AEC_APPID};
 
 /// Errors encountered during semantic view-to-model backward edits.
 #[derive(Clone, Debug, PartialEq)]
@@ -368,9 +368,9 @@ pub fn resolve_handle_drag(
             }
 
             let new_distance = match opening.reference_side {
-                crate::modules::aec::engine::openings::OpeningReferenceSide::Start => new_start,
-                crate::modules::aec::engine::openings::OpeningReferenceSide::Center => new_start + new_width * 0.5,
-                crate::modules::aec::engine::openings::OpeningReferenceSide::End => new_end,
+                crate::app::aec::engine::openings::OpeningReferenceSide::Start => new_start,
+                crate::app::aec::engine::openings::OpeningReferenceSide::Center => new_start + new_width * 0.5,
+                crate::app::aec::engine::openings::OpeningReferenceSide::End => new_end,
             };
 
             Ok(SemanticMutation::ResizeOpeningWidth {
@@ -573,7 +573,7 @@ pub fn apply_semantic_mutation(
                 if rec.application_name == AEC_APPID
                     && matches!(rec.values.first(), Some(XDataValue::String(s)) if s == "WALL")
                 {
-                    wall = crate::modules::aec::engine::xdata::wall_from_entity(entity);
+                    wall = crate::app::aec::engine::xdata::wall_from_entity(entity);
                     break;
                 }
             }
@@ -590,7 +590,7 @@ pub fn apply_semantic_mutation(
             wall.top_plane_id = None;
 
             let mut record = ExtendedDataRecord::new(AEC_APPID);
-            record.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+            record.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
             write_aec_record(doc, handle, record);
         }
 
@@ -600,7 +600,7 @@ pub fn apply_semantic_mutation(
                 if rec.application_name == AEC_APPID
                     && matches!(rec.values.first(), Some(XDataValue::String(s)) if s == "WALL")
                 {
-                    wall = crate::modules::aec::engine::xdata::wall_from_entity(entity);
+                    wall = crate::app::aec::engine::xdata::wall_from_entity(entity);
                     break;
                 }
             }
@@ -618,14 +618,14 @@ pub fn apply_semantic_mutation(
             wall.base_plane_id = None;
 
             let mut record = ExtendedDataRecord::new(AEC_APPID);
-            record.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+            record.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
             write_aec_record(doc, handle, record);
 
             // Invariance: keep opening absolute sill height unchanged (compensate sill_height)
-            let mut affected_openings: Vec<Handle> = crate::modules::aec::engine::owner_index::children_of(doc, handle);
+            let mut affected_openings: Vec<Handle> = crate::app::aec::engine::owner_index::children_of(doc, handle);
             for e in doc.entities() {
                 let h = e.common().handle;
-                if let Some(op) = crate::modules::aec::engine::opening_xdata::opening_from_entity(e, h) {
+                if let Some(op) = crate::app::aec::engine::opening_xdata::opening_from_entity(e, h) {
                     if op.host_wall == handle && !affected_openings.contains(&h) {
                         affected_openings.push(h);
                     }
@@ -633,9 +633,9 @@ pub fn apply_semantic_mutation(
             }
             for op_h in affected_openings {
                 if let Some(ent) = doc.get_entity(op_h) {
-                    if let Some(mut opening) = crate::modules::aec::engine::opening_xdata::opening_from_entity(ent, op_h) {
+                    if let Some(mut opening) = crate::app::aec::engine::opening_xdata::opening_from_entity(ent, op_h) {
                         opening.sill_height -= *delta_z;
-                        let record = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
+                        let record = crate::app::aec::engine::opening_xdata::opening_record(&opening);
                         write_aec_record(doc, op_h, record);
                     }
                 }
@@ -648,7 +648,7 @@ pub fn apply_semantic_mutation(
                 if rec.application_name == AEC_APPID
                     && matches!(rec.values.first(), Some(XDataValue::String(s)) if s == "OPENING")
                 {
-                    opening = crate::modules::aec::engine::opening_xdata::opening_from_entity(
+                    opening = crate::app::aec::engine::opening_xdata::opening_from_entity(
                         entity, handle,
                     );
                     break;
@@ -664,7 +664,7 @@ pub fn apply_semantic_mutation(
 
             opening.sill_height = *new_sill_height;
 
-            let record = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
+            let record = crate::app::aec::engine::opening_xdata::opening_record(&opening);
             write_aec_record(doc, handle, record);
         }
 
@@ -674,7 +674,7 @@ pub fn apply_semantic_mutation(
                 if rec.application_name == AEC_APPID
                     && matches!(rec.values.first(), Some(XDataValue::String(s)) if s == "OPENING")
                 {
-                    opening = crate::modules::aec::engine::opening_xdata::opening_from_entity(
+                    opening = crate::app::aec::engine::opening_xdata::opening_from_entity(
                         entity, handle,
                     );
                     break;
@@ -691,7 +691,7 @@ pub fn apply_semantic_mutation(
             opening.width = *new_width;
             opening.distance_along_axis = *new_distance;
 
-            let record = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
+            let record = crate::app::aec::engine::opening_xdata::opening_record(&opening);
             write_aec_record(doc, handle, record);
         }
 
@@ -701,7 +701,7 @@ pub fn apply_semantic_mutation(
                 if rec.application_name == AEC_APPID
                     && matches!(rec.values.first(), Some(XDataValue::String(s)) if s == "OPENING")
                 {
-                    opening = crate::modules::aec::engine::opening_xdata::opening_from_entity(
+                    opening = crate::app::aec::engine::opening_xdata::opening_from_entity(
                         entity, handle,
                     );
                     break;
@@ -718,7 +718,7 @@ pub fn apply_semantic_mutation(
             opening.height = *new_height;
             opening.head_plane_id = None;
 
-            let record = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
+            let record = crate::app::aec::engine::opening_xdata::opening_record(&opening);
             write_aec_record(doc, handle, record);
         }
 
@@ -728,7 +728,7 @@ pub fn apply_semantic_mutation(
                 if rec.application_name == AEC_APPID
                     && matches!(rec.values.first(), Some(XDataValue::String(s)) if s == "OPENING")
                 {
-                    opening = crate::modules::aec::engine::opening_xdata::opening_from_entity(
+                    opening = crate::app::aec::engine::opening_xdata::opening_from_entity(
                         entity, handle,
                     );
                     break;
@@ -744,12 +744,12 @@ pub fn apply_semantic_mutation(
 
             opening.distance_along_axis = *new_distance;
 
-            let record = crate::modules::aec::engine::opening_xdata::opening_record(&opening);
+            let record = crate::app::aec::engine::opening_xdata::opening_record(&opening);
             write_aec_record(doc, handle, record);
         }
 
         SemanticMutation::SetSlabElevation { new_elevation, .. } => {
-            let slab = crate::modules::aec::engine::slab_xdata::slab_from_entity(entity);
+            let slab = crate::app::aec::engine::slab_xdata::slab_from_entity(entity);
             let Some(mut slab) = slab else {
                 return Err(EditOpError::ValidationError(format!(
                     "Entity {:?} does not carry SLAB XDATA",
@@ -762,11 +762,11 @@ pub fn apply_semantic_mutation(
             slab.base_plane_id = None;
             slab.top_plane_id = None;
 
-            crate::modules::aec::engine::slab_xdata::write_slab_record(doc, handle, &slab);
+            crate::app::aec::engine::slab_xdata::write_slab_record(doc, handle, &slab);
         }
 
         SemanticMutation::SetSlabThickness { new_thickness, .. } => {
-            let slab = crate::modules::aec::engine::slab_xdata::slab_from_entity(entity);
+            let slab = crate::app::aec::engine::slab_xdata::slab_from_entity(entity);
             let Some(mut slab) = slab else {
                 return Err(EditOpError::ValidationError(format!(
                     "Entity {:?} does not carry SLAB XDATA",
@@ -794,7 +794,7 @@ pub fn apply_semantic_mutation(
             }
             slab.base_plane_id = None;
 
-            crate::modules::aec::engine::slab_xdata::write_slab_record(doc, handle, &slab);
+            crate::app::aec::engine::slab_xdata::write_slab_record(doc, handle, &slab);
         }
     }
 
@@ -825,13 +825,13 @@ pub fn commit_view_drag_and_update(
 mod tests {
     use super::*;
     use codec::EntityType;
-    use crate::modules::aec::engine::openings::OpeningKind;
-    use crate::modules::aec::engine::plan_view::PlanPhase;
-    use crate::modules::aec::engine::views::provenance::{SourceReference, XrefSourceRef};
-    use crate::modules::aec::engine::views::scene_collector::{CollectedOpening, CollectedWall};
-    use crate::modules::aec::engine::views::viewpoint::{SectionPath, VerticalRange, ViewAxes, ViewOrigin};
-    use crate::modules::aec::engine::views::{ElementId, Metres, ModelId, Point2, Point3, Revision, Vector2};
-    use crate::modules::aec::engine::wall::WallJustification;
+    use crate::app::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::plan_view::PlanPhase;
+    use crate::app::aec::engine::views::provenance::{SourceReference, XrefSourceRef};
+    use crate::app::aec::engine::views::scene_collector::{CollectedOpening, CollectedWall};
+    use crate::app::aec::engine::views::viewpoint::{SectionPath, VerticalRange, ViewAxes, ViewOrigin};
+    use crate::app::aec::engine::views::{ElementId, Metres, ModelId, Point2, Point3, Revision, Vector2};
+    use crate::app::aec::engine::wall::WallJustification;
 
     fn make_test_viewpoint() -> Viewpoint {
         Viewpoint {
@@ -917,10 +917,10 @@ mod tests {
             height: 1.5,
             sill_height: 0.9,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
-            hinge: crate::modules::aec::engine::opening_style::LeafOperation::left(),
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
+            hinge: crate::app::aec::engine::opening_style::LeafOperation::left(),
             swing_side: Default::default(),
-            reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Start,
+            reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Start,
             cross_axis_offset: 0.0,
             depth: None,
             world_center: Point3::new(2.0, 0.0, 1.5),
@@ -1023,7 +1023,7 @@ mod tests {
         entity.common_mut().layer = "AEC_WALL".into();
 
         let mut rec = ExtendedDataRecord::new(AEC_APPID);
-        rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+        rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
         entity.common_mut().extended_data.add_record(rec);
         let _ = doc.add_entity(entity);
 
@@ -1039,7 +1039,7 @@ mod tests {
         assert_eq!(res.unwrap(), h);
 
         let updated_entity = doc.get_entity(h).unwrap();
-        let updated_wall = crate::modules::aec::engine::xdata::wall_from_entity(updated_entity).unwrap();
+        let updated_wall = crate::app::aec::engine::xdata::wall_from_entity(updated_entity).unwrap();
         assert_eq!(updated_wall.height, 3.2);
     }
 
@@ -1052,7 +1052,7 @@ mod tests {
         let h = doc.allocate_handle();
         entity.common_mut().handle = h;
 
-        let rec = crate::modules::aec::engine::opening_xdata::opening_record(&op);
+        let rec = crate::app::aec::engine::opening_xdata::opening_record(&op);
         entity.common_mut().extended_data.add_record(rec);
         let _ = doc.add_entity(entity);
 
@@ -1068,14 +1068,14 @@ mod tests {
         assert_eq!(res.unwrap(), h);
 
         let updated_entity = doc.get_entity(h).unwrap();
-        let updated_op = crate::modules::aec::engine::opening_xdata::opening_from_entity(updated_entity, h).unwrap();
+        let updated_op = crate::app::aec::engine::opening_xdata::opening_from_entity(updated_entity, h).unwrap();
         assert_eq!(updated_op.sill_height, 1.05);
     }
 
     #[test]
     fn test_apply_slab_elevation_mutation() {
-        use crate::modules::aec::engine::slab::{Slab, SlabLayer};
-        use crate::modules::aec::engine::wall_style::LayerFunction;
+        use crate::app::aec::engine::slab::{Slab, SlabLayer};
+        use crate::app::aec::engine::wall_style::LayerFunction;
         use codec::EntityType;
         let mut doc = CadDocument::new();
         let mut slab = Slab::new("S1", 0);
@@ -1093,7 +1093,7 @@ mod tests {
         entity.common_mut().handle = h;
 
         let mut rec = ExtendedDataRecord::new(AEC_APPID);
-        rec.values = crate::modules::aec::engine::slab_xdata::slab_record_for_slab(&slab);
+        rec.values = crate::app::aec::engine::slab_xdata::slab_record_for_slab(&slab);
         entity.common_mut().extended_data.add_record(rec);
         let _ = doc.add_entity(entity);
 
@@ -1109,25 +1109,25 @@ mod tests {
         assert_eq!(res.unwrap(), h);
 
         let updated_entity = doc.get_entity(h).unwrap();
-        let updated_slab = crate::modules::aec::engine::slab_xdata::slab_from_entity(updated_entity).unwrap();
+        let updated_slab = crate::app::aec::engine::slab_xdata::slab_from_entity(updated_entity).unwrap();
         assert_eq!(updated_slab.base_origin[2], 3.1);
     }
 
     #[test]
     fn test_derived_view_grip_drag_and_undo_cycle() {
         use crate::app::OpenCADStudio;
-        use crate::modules::aec::engine::views::carrier::{
+        use crate::app::aec::engine::views::carrier::{
             create_view_carrier, find_view_carrier_by_handle,
             sync_carrier_primitives, write_view_carrier_definitions,
         };
-        use crate::modules::aec::engine::views::cut_engine::{derive_section_view, CutEngineOptions};
-        use crate::modules::aec::engine::views::model_view::{
+        use crate::app::aec::engine::views::cut_engine::{derive_section_view, CutEngineOptions};
+        use crate::app::aec::engine::views::model_view::{
             DetailPolicy, ModelView, UpdatePolicy, ViewRevisions,
         };
-        use crate::modules::aec::engine::views::scene_collector::SceneGeometryCollector;
-        use crate::modules::aec::engine::views::viewpoint::{SectionPath, VerticalRange, ViewAxes, ViewKind, ViewOrigin, Viewpoint};
-        use crate::modules::aec::engine::views::{Metres, ModelId, ModelViewId, Point2, Point3, Revision, ScaleDenominator, Vector2, ViewProfileId, ViewpointId};
-        use crate::modules::aec::properties::{append_derived_view_grips, DERIVED_VIEW_GRIP_BASE};
+        use crate::app::aec::engine::views::scene_collector::SceneGeometryCollector;
+        use crate::app::aec::engine::views::viewpoint::{SectionPath, VerticalRange, ViewAxes, ViewKind, ViewOrigin, Viewpoint};
+        use crate::app::aec::engine::views::{Metres, ModelId, ModelViewId, Point2, Point3, Revision, ScaleDenominator, Vector2, ViewProfileId, ViewpointId};
+        use crate::app::aec::properties::{append_derived_view_grips, DERIVED_VIEW_GRIP_BASE};
 
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -1135,7 +1135,7 @@ mod tests {
 
         // 1. Create a 3D wall at y = 0
         let mut wall = Wall::new("W1", 2.8, 0);
-        wall.layers.push(crate::modules::aec::engine::wall::WallLayer {
+        wall.layers.push(crate::app::aec::engine::wall::WallLayer {
             material: "Concrete".into(),
             thickness: 0.24,
             function: "Structural".into(),
@@ -1153,16 +1153,16 @@ mod tests {
         wall_entity.common_mut().layer = "AEC_WALL".into();
 
         let mut rec = ExtendedDataRecord::new(AEC_APPID);
-        rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
+        rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
         wall_entity.common_mut().extended_data.add_record(rec);
-        let wall_handle = app.tabs[tab].scene.document.add_entity(wall_entity).unwrap();
+        let wall_handle = app.tabs[tab].scene.session.document.add_entity(wall_entity).unwrap();
 
         // 2. Create Section Viewpoint and Carrier
         let vp_id = ViewpointId::new();
         let mv_id = ModelViewId::new();
 
         let carrier = create_view_carrier(
-            &mut app.tabs[tab].scene.document,
+            &mut app.tabs[tab].scene.session.document,
             vp_id,
             mv_id,
             Point2::new(50.0, 0.0),
@@ -1199,19 +1199,19 @@ mod tests {
             update_policy: UpdatePolicy::Automatic,
             revisions: ViewRevisions::default(),
         };
-        write_view_carrier_definitions(&mut app.tabs[tab].scene.document, carrier.handle, &vp, &mv);
+        write_view_carrier_definitions(&mut app.tabs[tab].scene.session.document, carrier.handle, &vp, &mv);
 
         // 3. Derive section primitives and sync carrier
-        let collector = SceneGeometryCollector::collect_from_document(&app.tabs[tab].scene.document, ModelId::new());
+        let collector = SceneGeometryCollector::collect_from_document(&app.tabs[tab].scene.session.document, ModelId::new());
         let prims = derive_section_view(&vp, &mv, &collector, &CutEngineOptions::default()).unwrap();
-        let mut carrier_mut = find_view_carrier_by_handle(&app.tabs[tab].scene.document, carrier.handle).unwrap();
-        sync_carrier_primitives(&mut app.tabs[tab].scene.document, &mut carrier_mut, &prims).unwrap();
+        let mut carrier_mut = find_view_carrier_by_handle(&app.tabs[tab].scene.session.document, carrier.handle).unwrap();
+        sync_carrier_primitives(&mut app.tabs[tab].scene.session.document, &mut carrier_mut, &prims).unwrap();
 
         // 4. Find the derived wall top boundary entity
         let mut wall_top_handle = None;
         for &h in &carrier_mut.derived_handles {
-            if let Some(ent) = app.tabs[tab].scene.document.get_entity(h) {
-                if let Some(meta) = crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(ent) {
+            if let Some(ent) = app.tabs[tab].scene.session.document.get_entity(h) {
+                if let Some(meta) = crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(ent) {
                     if meta.feature == Some(FeatureKey::WallTop) {
                         wall_top_handle = Some(h);
                         break;
@@ -1252,8 +1252,8 @@ mod tests {
         assert_eq!(drag_res["ok"], true, "grip_drag failed: {drag_res}");
 
         // 7. Verify the 3D wall height has changed to 3.30m
-        let updated_wall_ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
-        let updated_wall = crate::modules::aec::engine::xdata::wall_from_entity(updated_wall_ent).unwrap();
+        let updated_wall_ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
+        let updated_wall = crate::app::aec::engine::xdata::wall_from_entity(updated_wall_ent).unwrap();
         assert!((updated_wall.height - 3.3).abs() < 1e-3, "wall height updated to 3.3m: got {}", updated_wall.height);
 
         // 8. Verify single undo step restores wall height to 2.80m
@@ -1266,8 +1266,8 @@ mod tests {
         let undo_res = app.automation_op(&undo_req.to_string());
         assert_eq!(undo_res["ok"], true, "undo failed: {undo_res}");
 
-        let restored_wall_ent = app.tabs[tab].scene.document.get_entity(wall_handle).unwrap();
-        let restored_wall = crate::modules::aec::engine::xdata::wall_from_entity(restored_wall_ent).unwrap();
+        let restored_wall_ent = app.tabs[tab].scene.session.document.get_entity(wall_handle).unwrap();
+        let restored_wall = crate::app::aec::engine::xdata::wall_from_entity(restored_wall_ent).unwrap();
         assert!((restored_wall.height - 2.8).abs() < 1e-3, "wall height reverted to 2.8m: got {}", restored_wall.height);
     }
 
@@ -1289,10 +1289,10 @@ mod tests {
             height: 1.2,
             sill_height: 1.0,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
-            hinge: crate::modules::aec::engine::opening_style::LeafOperation::left(),
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
+            hinge: crate::app::aec::engine::opening_style::LeafOperation::left(),
             swing_side: Default::default(),
-            reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Start,
+            reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Start,
             cross_axis_offset: 0.0,
             depth: None,
             world_center: Point3::new(2.0, 0.0, 1.6),
@@ -1350,28 +1350,28 @@ mod tests {
         let mut wall_ent = EntityType::LwPolyline(acadrust::entities::LwPolyline::new());
         wall_ent.common_mut().handle = Handle::new(10);
         let mut wall_rec = ExtendedDataRecord::new(AEC_APPID);
-        wall_rec.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall_obj);
+        wall_rec.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall_obj);
         wall_ent.common_mut().extended_data.add_record(wall_rec);
         doc.add_entity(wall_ent).unwrap();
 
         let op_obj = Opening::new(Handle::new(20), Handle::new(10), 2.0, 1.2, 1.2, 1.0, OpeningKind::Window);
         let mut op_ent = EntityType::Point(acadrust::entities::Point::from_coords(2.0, 0.0, 0.0));
         op_ent.common_mut().handle = Handle::new(20);
-        let op_rec = crate::modules::aec::engine::opening_xdata::opening_record(&op_obj);
+        let op_rec = crate::app::aec::engine::opening_xdata::opening_record(&op_obj);
         op_ent.common_mut().extended_data.add_record(op_rec);
         doc.add_entity(op_ent).unwrap();
-        crate::modules::aec::engine::owner_index::add_child(&mut doc, Handle::new(10), Handle::new(20));
+        crate::app::aec::engine::owner_index::add_child(&mut doc, Handle::new(10), Handle::new(20));
 
         let res = apply_semantic_mutation(&mut doc, &mutation).unwrap();
         assert_eq!(res, Handle::new(10));
 
         let updated_wall_ent = doc.get_entity(Handle::new(10)).unwrap();
-        let updated_wall = crate::modules::aec::engine::xdata::wall_from_entity(updated_wall_ent).unwrap();
+        let updated_wall = crate::app::aec::engine::xdata::wall_from_entity(updated_wall_ent).unwrap();
         assert!((updated_wall.height - 3.1).abs() < 1e-4);
         assert!((updated_wall.base_origin[2] - (-0.3)).abs() < 1e-4);
 
         let updated_op_ent = doc.get_entity(Handle::new(20)).unwrap();
-        let updated_op = crate::modules::aec::engine::opening_xdata::opening_from_entity(updated_op_ent, Handle::new(20)).unwrap();
+        let updated_op = crate::app::aec::engine::opening_xdata::opening_from_entity(updated_op_ent, Handle::new(20)).unwrap();
         // Opening sill height compensated: 1.0 - (-0.3) = 1.3
         assert!((updated_op.sill_height - 1.3).abs() < 1e-4);
         // Absolute sill elevation is invariant: -0.3 + 1.3 == 1.0
@@ -1382,12 +1382,12 @@ mod tests {
 
     #[test]
     fn test_resolve_slab_bottom_drag_and_structural_core() {
-        use crate::modules::aec::engine::slab::{Slab, SlabLayer};
-        use crate::modules::aec::engine::views::scene_collector::CollectedSlabLayer;
-        use crate::modules::aec::engine::wall_style::LayerFunction;
+        use crate::app::aec::engine::slab::{Slab, SlabLayer};
+        use crate::app::aec::engine::views::scene_collector::CollectedSlabLayer;
+        use crate::app::aec::engine::wall_style::LayerFunction;
 
         let slab_elem = ElementRef::new(ModelId::new(), ElementId::new());
-        let collected_slab = crate::modules::aec::engine::views::scene_collector::CollectedSlab {
+        let collected_slab = crate::app::aec::engine::views::scene_collector::CollectedSlab {
             handle: Handle::new(50),
             element_ref: slab_elem,
             xref_source: None,
@@ -1403,7 +1403,7 @@ mod tests {
                     function: "Finish".into(),
                     hatch_override: None,
                     layer_id: uuid::Uuid::new_v4(),
-                    component_id: crate::modules::aec::engine::views::ComponentId::new(),
+                    component_id: crate::app::aec::engine::views::ComponentId::new(),
                     is_structural: false,
                 },
                 CollectedSlabLayer {
@@ -1413,7 +1413,7 @@ mod tests {
                     function: "Structural".into(),
                     hatch_override: None,
                     layer_id: uuid::Uuid::new_v4(),
-                    component_id: crate::modules::aec::engine::views::ComponentId::new(),
+                    component_id: crate::app::aec::engine::views::ComponentId::new(),
                     is_structural: true,
                 },
                 CollectedSlabLayer {
@@ -1423,11 +1423,11 @@ mod tests {
                     function: "Substrate".into(),
                     hatch_override: None,
                     layer_id: uuid::Uuid::new_v4(),
-                    component_id: crate::modules::aec::engine::views::ComponentId::new(),
+                    component_id: crate::app::aec::engine::views::ComponentId::new(),
                     is_structural: false,
                 },
             ],
-            justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+            justification: crate::app::aec::engine::slab::SlabJustification::Top,
             openings: vec![],
             phase: PlanPhase::Existing,
         };
@@ -1467,14 +1467,14 @@ mod tests {
         let mut ent = EntityType::LwPolyline(acadrust::entities::LwPolyline::new());
         ent.common_mut().handle = Handle::new(50);
         let mut rec = ExtendedDataRecord::new(AEC_APPID);
-        rec.values = crate::modules::aec::engine::slab_xdata::slab_record_for_slab(&slab);
+        rec.values = crate::app::aec::engine::slab_xdata::slab_record_for_slab(&slab);
         ent.common_mut().extended_data.add_record(rec);
         doc.add_entity(ent).unwrap();
 
         apply_semantic_mutation(&mut doc, &mutation).unwrap();
 
         let updated_ent = doc.get_entity(Handle::new(50)).unwrap();
-        let updated_slab = crate::modules::aec::engine::slab_xdata::slab_from_entity(updated_ent).unwrap();
+        let updated_slab = crate::app::aec::engine::slab_xdata::slab_from_entity(updated_ent).unwrap();
         assert!((updated_slab.layers[0].thickness - 0.06).abs() < 1e-4); // Estrich unchanged
         assert!((updated_slab.layers[1].thickness - 0.30).abs() < 1e-4); // Stahlbeton grew by 0.10
         assert!((updated_slab.layers[2].thickness - 0.04).abs() < 1e-4); // Putz unchanged
@@ -1501,10 +1501,10 @@ mod tests {
             height: 2.1,
             sill_height: 0.0,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
-            hinge: crate::modules::aec::engine::opening_style::LeafOperation::left(),
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
+            hinge: crate::app::aec::engine::opening_style::LeafOperation::left(),
             swing_side: Default::default(),
-            reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Start,
+            reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Start,
             cross_axis_offset: 0.0,
             depth: None,
             world_center: Point3::new(4.0, 0.0, 1.05),
@@ -1576,10 +1576,10 @@ mod tests {
             height: 2.1,
             sill_height: 0.0,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
-            hinge: crate::modules::aec::engine::opening_style::LeafOperation::left(),
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
+            hinge: crate::app::aec::engine::opening_style::LeafOperation::left(),
             swing_side: Default::default(),
-            reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Start,
+            reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Start,
             cross_axis_offset: 0.0,
             depth: None,
             world_center: Point3::new(0.0, 2.0, 1.05),
@@ -1610,9 +1610,9 @@ mod tests {
             axes: ViewAxes::floor_plan(),
             kind: super::super::viewpoint::ViewKind::FloorPlan {
                 range: super::super::viewpoint::PlanRange {
-                    above_cut: crate::modules::aec::engine::views::NonNegativeMetres::new(1.0).unwrap(),
-                    below_cut: crate::modules::aec::engine::views::NonNegativeMetres::new(1.0).unwrap(),
-                    beyond_below: crate::modules::aec::engine::views::NonNegativeMetres::new(0.0).unwrap(),
+                    above_cut: crate::app::aec::engine::views::NonNegativeMetres::new(1.0).unwrap(),
+                    below_cut: crate::app::aec::engine::views::NonNegativeMetres::new(1.0).unwrap(),
+                    beyond_below: crate::app::aec::engine::views::NonNegativeMetres::new(0.0).unwrap(),
                 },
             },
             z_range: VerticalRange::new(Metres::new(0.0).unwrap(), Metres::new(3.0).unwrap()).unwrap(),
@@ -1662,10 +1662,10 @@ mod tests {
             height: 2.1,
             sill_height: 0.0,
             spring_height: 0.0,
-            shape: crate::modules::aec::engine::opening_shape::OpeningShape::Rectangle,
-            hinge: crate::modules::aec::engine::opening_style::LeafOperation::left(),
+            shape: crate::app::aec::engine::opening_shape::OpeningShape::Rectangle,
+            hinge: crate::app::aec::engine::opening_style::LeafOperation::left(),
             swing_side: Default::default(),
-            reference_side: crate::modules::aec::engine::openings::OpeningReferenceSide::Start,
+            reference_side: crate::app::aec::engine::openings::OpeningReferenceSide::Start,
             cross_axis_offset: 0.0,
             depth: None,
             world_center: Point3::new(2.5, 0.0, 1.05),
@@ -1745,14 +1745,14 @@ mod tests {
         let op_obj = Opening::new(Handle::new(20), Handle::new(10), 2.0, 1.0, 2.1, 0.0, OpeningKind::Door);
         let mut op_ent = EntityType::Point(acadrust::entities::Point::from_coords(2.0, 0.0, 0.0));
         op_ent.common_mut().handle = Handle::new(20);
-        let op_rec = crate::modules::aec::engine::opening_xdata::opening_record(&op_obj);
+        let op_rec = crate::app::aec::engine::opening_xdata::opening_record(&op_obj);
         op_ent.common_mut().extended_data.add_record(op_rec);
         doc.add_entity(op_ent).unwrap();
 
         apply_semantic_mutation(&mut doc, &mutation_left).unwrap();
 
         let updated_op_ent = doc.get_entity(Handle::new(20)).unwrap();
-        let updated_op = crate::modules::aec::engine::opening_xdata::opening_from_entity(updated_op_ent, Handle::new(20)).unwrap();
+        let updated_op = crate::app::aec::engine::opening_xdata::opening_from_entity(updated_op_ent, Handle::new(20)).unwrap();
         assert!((updated_op.width - 1.2).abs() < 1e-4);
         assert!((updated_op.distance_along_axis - 1.8).abs() < 1e-4);
     }

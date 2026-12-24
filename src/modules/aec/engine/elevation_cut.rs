@@ -826,11 +826,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::opening_shape::{OpeningShape, TriangleVariant};
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::opening_shape::{OpeningShape, TriangleVariant};
+    use crate::app::aec::engine::opening_style::{
         DivisionGrid, OpeningCell, OpeningCellKind, construction_from_division,
     };
-    use crate::modules::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::openings::OpeningKind;
     use acadrust::Handle;
 
     fn approx(a: f64, b: f64) -> bool {
@@ -945,7 +945,7 @@ mod tests {
                 cells: vec![
                     OpeningCell {
                         kind: OpeningCellKind::DoorLeaf,
-                        hinge: Some(crate::modules::aec::engine::opening_style::LeafOperation::left()),
+                        hinge: Some(crate::app::aec::engine::opening_style::LeafOperation::left()),
                         sill: 0.0,
                     },
                     OpeningCell {

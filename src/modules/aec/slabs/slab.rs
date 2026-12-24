@@ -15,17 +15,17 @@ use glam::DVec3;
 use uuid::Uuid;
 
 use crate::command::{CadCommand, CmdOption, CmdResult, LiveCommandField, LiveCommandProperties, LiveFieldValue, WorkingPlane};
-use crate::modules::aec::engine::geometry::signed_area;
-use crate::modules::aec::engine::loop_detection::find_closed_loop;
-use crate::modules::aec::engine::plan_view::PlanPhase;
-use crate::modules::aec::engine::project::StoreyRef;
-use crate::modules::aec::engine::slab::{Slab, SlabJustification, SlabLayer};
-use crate::modules::aec::engine::slab_package::AEC_SLAB_CARRIER_LAYER;
-use crate::modules::aec::engine::slab_regen::regenerate_slab_representation;
-use crate::modules::aec::engine::slab_xdata::{resolve_slab_style_layers, write_slab_record};
-use crate::modules::aec::engine::wall_style::LayerFunction;
-use crate::modules::aec::engine::xdata::{collect_wall_segments, AEC_APPID};
-use crate::modules::aec::engine::{self, StyleLibrary};
+use crate::app::aec::engine::geometry::signed_area;
+use crate::app::aec::engine::loop_detection::find_closed_loop;
+use crate::app::aec::engine::plan_view::PlanPhase;
+use crate::app::aec::engine::project::StoreyRef;
+use crate::app::aec::engine::slab::{Slab, SlabJustification, SlabLayer};
+use crate::app::aec::engine::slab_package::AEC_SLAB_CARRIER_LAYER;
+use crate::app::aec::engine::slab_regen::regenerate_slab_representation;
+use crate::app::aec::engine::slab_xdata::{resolve_slab_style_layers, write_slab_record};
+use crate::app::aec::engine::wall_style::LayerFunction;
+use crate::app::aec::engine::xdata::{collect_wall_segments, AEC_APPID};
+use crate::app::aec::engine::{self, StyleLibrary};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -212,7 +212,7 @@ impl SlabCommand {
         slab.top_offset = self.top_offset;
 
         let handle = scene.add_entity(entity);
-        write_slab_record(&mut scene.document, handle, &slab);
+        write_slab_record(&mut scene.session.document, handle, &slab);
 
         // Regenerate 2D contours, 2D sectional hatches, and 3D solids
         let _ = regenerate_slab_representation(scene, handle, self.library.as_ref(), None);
@@ -227,7 +227,7 @@ impl SlabCommand {
 
     /// Automatically detects a closed loop from existing wall segments and creates a Slab.
     pub fn auto_detect_from_wall_loop(&mut self, scene: &mut Scene) -> Result<Handle, String> {
-        let wall_segments = collect_wall_segments(&scene.document);
+        let wall_segments = collect_wall_segments(&scene.session.document);
         if wall_segments.len() < 3 {
             return Err(crate::t!("At least 3 connected wall segments are required for auto-detection.").into_owned());
         }
@@ -243,7 +243,7 @@ impl SlabCommand {
         scene: &mut Scene,
         handle: Handle,
     ) -> Result<Handle, String> {
-        let Some(entity) = scene.document.get_entity_mut(handle) else {
+        let Some(entity) = scene.session.document.get_entity_mut(handle) else {
             return Err(crate::tf!("Entity {handle} not found.").into_owned());
         };
         let EntityType::LwPolyline(pl) = entity else {
@@ -269,7 +269,7 @@ impl SlabCommand {
         slab.base_offset = self.base_offset;
         slab.top_offset = self.top_offset;
 
-        write_slab_record(&mut scene.document, handle, &slab);
+        write_slab_record(&mut scene.session.document, handle, &slab);
         let _ = regenerate_slab_representation(scene, handle, self.library.as_ref(), None);
 
         self.last_committed = Some(handle);
@@ -361,12 +361,6 @@ impl CadCommand for SlabCommand {
         }
     }
 
-    fn set_ctrl(&mut self, ctrl: bool) {
-        if ctrl && !self.ctrl_was_down {
-            self.justification = self.justification.next();
-        }
-        self.ctrl_was_down = ctrl;
-    }
 
     fn on_preview_wires(&mut self, pt: DVec3) -> Vec<WireModel> {
         let mut wires = Vec::new();
@@ -684,6 +678,18 @@ impl CadCommand for SlabCommand {
         let _ = changed;
         CmdResult::NeedPoint
     }
+    fn modifier_keys_mut(&mut self) -> Option<&mut dyn crate::command::ModifierKeys> {
+        Some(self)
+    }
+}
+
+impl crate::command::ModifierKeys for SlabCommand {
+    fn set_ctrl(&mut self, ctrl: bool) {
+        if ctrl && !self.ctrl_was_down {
+            self.justification = self.justification.next();
+        }
+        self.ctrl_was_down = ctrl;
+    }
 }
 
 impl SlabCommand {
@@ -724,13 +730,13 @@ impl SlabCommand {
         slab.top_offset = self.top_offset;
 
         let mut record = ExtendedDataRecord::new(AEC_APPID);
-        record.values = crate::modules::aec::engine::slab_xdata::slab_record_for_slab(&slab);
+        record.values = crate::app::aec::engine::slab_xdata::slab_record_for_slab(&slab);
         entity.common_mut().extended_data.add_record(record);
 
         self.vertices.clear();
         self.rect_corner = None;
 
-        CmdResult::CommitEntity(entity)
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity))
     }
 }
 
@@ -755,18 +761,18 @@ pub fn aec_slab_convert_do(
         return;
     };
     let handle = Handle::new(raw_handle);
-    let valid = scene.document.get_entity(handle).is_some_and(|entity| {
+    let valid = scene.session.document.get_entity(handle).is_some_and(|entity| {
         matches!(entity, EntityType::LwPolyline(poly) if poly.is_closed && poly.vertices.len() >= 3)
     });
     if !valid {
         command_line.push_error(crate::t!("AEC_SLAB: select a closed lightweight polyline.").as_ref());
         return;
     }
-    if let Some(EntityType::LwPolyline(poly)) = scene.document.get_entity_mut(handle) {
+    if let Some(EntityType::LwPolyline(poly)) = scene.session.document.get_entity_mut(handle) {
         poly.common.layer = AEC_SLAB_CARRIER_LAYER.to_string();
     }
     let slab = slab_from_dispatch_args(&parts[1..], library);
-    write_slab_record(&mut scene.document, handle, &slab);
+    write_slab_record(&mut scene.session.document, handle, &slab);
     let _ = regenerate_slab_representation(scene, handle, library, None);
     scene.bump_geometry();
     command_line.push_info(crate::t!("AEC_SLAB: closed polyline converted to slab.").as_ref());
@@ -784,7 +790,7 @@ pub fn aec_slab_autodetect_do(
         command_line.push_error(crate::t!("AEC_SLAB: malformed auto-detect arguments.").as_ref());
         return;
     }
-    let segments = collect_wall_segments(&scene.document);
+    let segments = collect_wall_segments(&scene.session.document);
     let Some(boundary) = find_closed_loop(&segments, 1e-3) else {
         command_line.push_error(crate::t!("AEC_SLAB: no closed wall loop found.").as_ref());
         return;
@@ -802,7 +808,7 @@ pub fn aec_slab_autodetect_do(
     entity.common_mut().layer = AEC_SLAB_CARRIER_LAYER.to_string();
     let handle = scene.add_entity(entity);
     let slab = slab_from_dispatch_args(&parts, library);
-    write_slab_record(&mut scene.document, handle, &slab);
+    write_slab_record(&mut scene.session.document, handle, &slab);
     let _ = regenerate_slab_representation(scene, handle, library, None);
     scene.bump_geometry();
     command_line.push_info(crate::t!("AEC_SLAB: slab created from closed wall loop.").as_ref());
@@ -828,8 +834,8 @@ fn slab_from_dispatch_args(parts: &[&str], library: Option<&StyleLibrary>) -> Sl
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::slab_package::resolve_slab_package;
-    use crate::modules::aec::engine::slab_xdata::slab_from_entity;
+    use crate::app::aec::engine::slab_package::resolve_slab_package;
+    use crate::app::aec::engine::slab_xdata::slab_from_entity;
 
     #[test]
     fn test_slab_command_polygon_commit() {
@@ -840,7 +846,7 @@ mod tests {
         let points = vec![(0.0, 0.0), (5.0, 0.0), (5.0, 4.0), (0.0, 4.0)];
         let handle = cmd.commit_polygon(&mut scene, &points).expect("commit slab");
 
-        let entity = scene.document.get_entity(handle).expect("get entity");
+        let entity = scene.session.document.get_entity(handle).expect("get entity");
         let slab = slab_from_entity(entity).expect("get slab xdata");
 
         assert_eq!(slab.layers.len(), 1);
@@ -860,7 +866,7 @@ mod tests {
         assert!(cmd.rect_corner.is_some());
 
         let res2 = cmd.on_point(p2);
-        assert!(matches!(res2, CmdResult::CommitEntity(_)));
+        assert!(matches!(res2, CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(_))));
     }
 
     #[test]
@@ -877,7 +883,7 @@ mod tests {
         let converted_h = cmd.convert_selected_polyline(&mut scene, handle).expect("convert polyline");
         assert_eq!(converted_h, handle);
 
-        let entity = scene.document.get_entity(handle).expect("get entity");
+        let entity = scene.session.document.get_entity(handle).expect("get entity");
         let slab = slab_from_entity(entity).expect("parse slab xdata");
         assert_eq!(slab.justification, SlabJustification::Top);
     }

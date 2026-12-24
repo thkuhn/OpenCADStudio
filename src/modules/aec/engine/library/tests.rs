@@ -1,14 +1,14 @@
 use super::*;
-use crate::modules::aec::engine::material::Material;
-use crate::modules::aec::engine::style::Style;
-use crate::modules::aec::engine::wall_style::{Layer, LayerFunction, LayerValue, WallStyle};
+use crate::app::aec::engine::material::Material;
+use crate::app::aec::engine::style::Style;
+use crate::app::aec::engine::wall_style::{Layer, LayerFunction, LayerValue, WallStyle};
 
 fn wall_with_default(default_profile: Option<ComponentRuleSet>) -> WallStyle {
     WallStyle {
         style: Style {
             id: "style1".to_string(),
             name: "Style 1".to_string(),
-            category: crate::modules::aec::engine::style_common::CATEGORY_WALL.to_string(),
+            category: crate::app::aec::engine::style_common::CATEGORY_WALL.to_string(),
             origin: Default::default(),
             parent: None,
         },
@@ -18,7 +18,7 @@ fn wall_with_default(default_profile: Option<ComponentRuleSet>) -> WallStyle {
 }
 
 fn named_cfg(name: &str) -> DisplayConfig {
-    DisplayConfig::new(name.to_string(), "A".to_string(), crate::modules::aec::engine::plan_view::PlanningStage::Execution, crate::modules::aec::engine::plan_view::ViewType::FloorPlan)
+    DisplayConfig::new(name.to_string(), "A".to_string(), crate::app::aec::engine::plan_view::PlanningStage::Execution, crate::app::aec::engine::plan_view::ViewType::FloorPlan)
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn slab_precedence_plan_override_beats_style_default_session_beats_both() {
 
 #[test]
 fn opening_profiles_travel_with_rules_and_override_default() {
-    use crate::modules::aec::engine::opening_style::OpeningDisplayProfile;
+    use crate::app::aec::engine::opening_style::OpeningDisplayProfile;
     let mut profile = OpeningDisplayProfile::default();
     profile.visibility.insert("Sill2D".to_string(), true);
     let mut cfg = named_cfg("P");
@@ -164,7 +164,7 @@ fn stamp_origin_and_combined_entries_carry_provenance() {
     );
 
     // Project / session / standard provenance through the combined view.
-    let mut project = crate::modules::aec::engine::project::ProjectFile::default();
+    let mut project = crate::app::aec::engine::project::ProjectFile::default();
     let mut pws = wall_with_default(None);
     pws.style.id = "proj_wall".into();
     project.material_wall_style_library.upsert_wall_style(pws);
@@ -283,7 +283,7 @@ fn section_profile_library_roundtrips() {
 
 #[test]
 fn project_section_profile_survives_combined_library_merge() {
-    let mut project = crate::modules::aec::engine::project::ProjectFile::default();
+    let mut project = crate::app::aec::engine::project::ProjectFile::default();
     let mut project_profile = SectionProfile::new(
         "project_frame",
         "Project frame",
@@ -544,7 +544,7 @@ fn seed_default_library_includes_an_inherited_wall_style() {
         .iter()
         .map(|ws| (ws.style.id.clone(), ws.clone()))
         .collect();
-    let effective = crate::modules::aec::engine::wall_style::effective_layers(
+    let effective = crate::app::aec::engine::wall_style::effective_layers(
         &styles,
         &inherited.style.id,
     )
@@ -584,13 +584,13 @@ fn library_without_new_layer_fields_loads_with_defaults() {
 
 #[test]
 fn seed_default_library_includes_opening_styles() {
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::opening_style::{
         default_slots_for_kind, OpeningStyle, DEFAULT_FRAME_THICKNESS,
         SEED_BREAKTHROUGH_STYLE_ID, SEED_DOOR_STYLE_ID,
         SEED_WINDOW_STYLE_ID,
     };
-    use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-    use crate::modules::aec::engine::openings::OpeningKind;
+    use crate::app::aec::engine::display_component::OpeningComponentSlot;
+    use crate::app::aec::engine::openings::OpeningKind;
 
     let lib = seed_default_library();
     assert_eq!(lib.opening_styles.len(), 10);
@@ -728,7 +728,7 @@ fn materials_using_reports_wall_styles_and_layer_indices() {
 
 #[test]
 fn display_config_library_roundtrip() {
-    use crate::modules::aec::engine::plan_view::{PlanningStage, ViewType};
+    use crate::app::aec::engine::plan_view::{PlanningStage, ViewType};
 
     let mut lib = DisplayConfigLibrary::empty();
     let mut cfg = DisplayConfig::new(
@@ -748,7 +748,7 @@ fn display_config_library_roundtrip() {
 
 #[test]
 fn display_config_library_upsert_replaces_by_name() {
-    use crate::modules::aec::engine::plan_view::{PlanningStage, ViewType};
+    use crate::app::aec::engine::plan_view::{PlanningStage, ViewType};
 
     let mut lib = DisplayConfigLibrary::empty();
     lib.upsert(DisplayConfig::new(
@@ -776,7 +776,7 @@ fn display_config_library_upsert_replaces_by_name() {
 
 #[test]
 fn display_config_library_remove_by_name() {
-    use crate::modules::aec::engine::plan_view::{PlanningStage, ViewType};
+    use crate::app::aec::engine::plan_view::{PlanningStage, ViewType};
 
     let mut lib = DisplayConfigLibrary::empty();
     lib.upsert(DisplayConfig::new(
@@ -802,7 +802,7 @@ fn display_config_library_without_configs_field_deserializes_empty() {
 
 #[test]
 fn display_config_library_scale_mappings_roundtrip() {
-    use crate::modules::aec::engine::plan_view::{
+    use crate::app::aec::engine::plan_view::{
         PlanningStage, ScaleDisplayConfigMapping, ViewType,
     };
 
@@ -846,7 +846,7 @@ fn display_config_library_without_scale_mappings_field_deserializes_empty() {
 
 #[test]
 fn combined_material_entries_project_overrides_standard_on_id() {
-    use crate::modules::aec::engine::project::ProjectFile;
+    use crate::app::aec::engine::project::ProjectFile;
 
     let standard_id = "shared_mat".to_string();
     let mut project = ProjectFile::default();
@@ -1046,8 +1046,8 @@ fn build_effective_rule_set_session_3d_hides_2d_slots() {
     let mut cfg = DisplayConfig::new(
         "Entwurf".into(),
         "Architektur".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     cfg.detail.representation = RepresentationMode::All;
     let rules = build_effective_rule_set(&cfg, None, Some(RepresentationMode::ThreeD));
@@ -1061,8 +1061,8 @@ fn viewport_3d_hides_2d_components_including_hatch() {
     let mut cfg = DisplayConfig::new(
         "Entwurf".into(),
         "Architektur".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     cfg.detail.representation = RepresentationMode::TwoD;
     let mode = effective_representation(&cfg, Some(RepresentationMode::ThreeD));
@@ -1076,8 +1076,8 @@ fn session_all_shows_3d_even_if_planart_hides_layers3d() {
     let mut cfg = DisplayConfig::new(
         "Entwurf".into(),
         "Architektur".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     cfg.detail.representation = RepresentationMode::TwoD;
     cfg.component_visibility
@@ -1095,13 +1095,13 @@ fn session_all_shows_3d_even_if_planart_hides_layers3d() {
 
 #[test]
 fn session_3d_overrides_hidden_solid_in_display_profiles() {
-    use crate::modules::aec::engine::display_component::ComponentRuleSet;
-    use crate::modules::aec::engine::wall_style::WallStyle;
+    use crate::app::aec::engine::display_component::ComponentRuleSet;
+    use crate::app::aec::engine::wall_style::WallStyle;
     let mut cfg = DisplayConfig::new(
         "Entwurf".into(),
         "Architektur".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     cfg.detail.representation = RepresentationMode::TwoD;
     let mut style = WallStyle {
@@ -1133,8 +1133,8 @@ fn planart_can_show_layers2d_without_layer_hatch() {
     let mut cfg = DisplayConfig::new(
         "Statik".into(),
         "Statik".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     cfg.component_visibility
         .insert(WallComponentKind::Layers2D, true);
@@ -1155,8 +1155,8 @@ fn field_override_color_keeps_material_hatch() {
     let mut cfg = DisplayConfig::new(
         "A".into(),
         "Arch".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     let mut overlay = StyleDisplayOverlay::default();
     overlay.layer_props.insert(
@@ -1188,8 +1188,8 @@ fn field_override_hatch_scale_keeps_material_pattern() {
     let mut cfg = DisplayConfig::new(
         "A".into(),
         "Arch".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     let mut overlay = StyleDisplayOverlay::default();
     overlay.layer_props.insert(
@@ -1218,8 +1218,8 @@ fn contour_hatch_on_planart_merges_into_contour_hatch2d_slot() {
     let mut cfg = DisplayConfig::new(
         "A".into(),
         "Arch".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     // Global plan-type hatch must not apply; only per-style overlay.
     cfg.contour_hatch = Some(ComponentStyleOverride {
@@ -1262,7 +1262,7 @@ fn overlay_layer_visibility_filters_2d_and_3d() {
     let mut overlay = StyleDisplayOverlay::default();
     overlay.layer_visibility.insert(
         id_b,
-        crate::modules::aec::engine::display_component::LayerVis {
+        crate::app::aec::engine::display_component::LayerVis {
             visible_2d: false,
             visible_3d: true,
         },
@@ -1270,8 +1270,8 @@ fn overlay_layer_visibility_filters_2d_and_3d() {
     let mut cfg = DisplayConfig::new(
         "A".into(),
         "Arch".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     cfg.style_overrides.insert("s".into(), overlay);
     let style = WallStyle {
@@ -1363,8 +1363,8 @@ fn overlay_unknown_layer_id_is_ignored_by_resolver() {
     let mut cfg = DisplayConfig::new(
         "A".into(),
         "A".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     let mut overlay = StyleDisplayOverlay::default();
     overlay.layer_props.insert(
@@ -1428,8 +1428,8 @@ fn test_slab_style_tree() {
 fn test_extract_style_library_from_slabs() {
     let mut slab = Slab::new("style_slab_custom", 1);
     slab.layers = vec![
-        crate::modules::aec::engine::slab::SlabLayer::new("mat_concrete", 0.22, LayerFunction::Structural),
-        crate::modules::aec::engine::slab::SlabLayer::new("mat_plaster", 0.015, LayerFunction::Finish),
+        crate::app::aec::engine::slab::SlabLayer::new("mat_concrete", 0.22, LayerFunction::Structural),
+        crate::app::aec::engine::slab::SlabLayer::new("mat_plaster", 0.015, LayerFunction::Finish),
     ];
 
     let extracted = extract_style_library_from_slabs(&[slab]);
@@ -1440,15 +1440,15 @@ fn test_extract_style_library_from_slabs() {
 
 #[test]
 fn build_effective_slab_rule_set_respects_2d_session_mode() {
-    use crate::modules::aec::engine::display_component::{
+    use crate::app::aec::engine::display_component::{
         RepresentationMode, SlabComponentSlot,
     };
 
     let cfg = DisplayConfig::new(
         "Plan".into(),
         "Plan".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     );
     let rules = build_effective_slab_rule_set(&cfg, None, Some(RepresentationMode::TwoD));
     assert!(rules.is_slab_visible(SlabComponentSlot::Contour2D));
@@ -1461,14 +1461,14 @@ fn plain_cfg(name: &str) -> DisplayConfig {
     DisplayConfig::new(
         name.into(),
         "Plan".into(),
-        crate::modules::aec::engine::plan_view::PlanningStage::Design,
-        crate::modules::aec::engine::plan_view::ViewType::FloorPlan,
+        crate::app::aec::engine::plan_view::PlanningStage::Design,
+        crate::app::aec::engine::plan_view::ViewType::FloorPlan,
     )
 }
 
 #[test]
 fn slab_ceiling_view_comes_from_detail_not_name() {
-    use crate::modules::aec::engine::display_component::SlabComponentSlot;
+    use crate::app::aec::engine::display_component::SlabComponentSlot;
     // A name containing "Deckenspiegel" must not change anything.
     let named = build_effective_slab_rule_set(&plain_cfg("Deckenspiegel"), None, None);
     assert!(named.is_slab_visible(SlabComponentSlot::Contour2D));
@@ -1484,11 +1484,11 @@ fn slab_ceiling_view_comes_from_detail_not_name() {
 
 #[test]
 fn slab_structural_only_comes_from_detail_not_name() {
-    use crate::modules::aec::engine::display_component::SlabComponentSlot;
+    use crate::app::aec::engine::display_component::SlabComponentSlot;
     let mut style = SlabStyle::new("s", "S");
     style.layers = vec![
-        crate::modules::aec::engine::slab_style::SlabStyleLayer::new("c", LayerValue::Fixed(0.2), LayerFunction::Structural),
-        crate::modules::aec::engine::slab_style::SlabStyleLayer::new("f", LayerValue::Fixed(0.05), LayerFunction::Finish),
+        crate::app::aec::engine::slab_style::SlabStyleLayer::new("c", LayerValue::Fixed(0.2), LayerFunction::Structural),
+        crate::app::aec::engine::slab_style::SlabStyleLayer::new("f", LayerValue::Fixed(0.05), LayerFunction::Finish),
     ];
     let named = build_effective_slab_rule_set(&plain_cfg("Rohbau"), Some(&style), None);
     assert!(named.layer_filter.is_empty());
@@ -1549,20 +1549,20 @@ fn seed_presets_carry_detail_and_roundtrip() {
     assert!(!entwurf.detail.hatches);
     assert_eq!(
         entwurf.opening_levels.plan_frame,
-        Some(crate::modules::aec::engine::opening_style::PlanFrameLevel::SingleLine)
+        Some(crate::app::aec::engine::opening_style::PlanFrameLevel::SingleLine)
     );
     assert_eq!(
         entwurf.opening_levels.swing,
-        Some(crate::modules::aec::engine::opening_style::SwingGlyph::Off)
+        Some(crate::app::aec::engine::opening_style::SwingGlyph::Off)
     );
     let detail = lib.configs.iter().find(|c| c.preset.as_deref() == Some(PRESET_WERKPLAN_50)).unwrap();
     assert_eq!(
         detail.opening_levels.plan_frame,
-        Some(crate::modules::aec::engine::opening_style::PlanFrameLevel::Profile)
+        Some(crate::app::aec::engine::opening_style::PlanFrameLevel::Profile)
     );
     assert_eq!(
         detail.opening_levels.divisions,
-        Some(crate::modules::aec::engine::opening_style::DivisionLevel::PostsAndMuntins)
+        Some(crate::app::aec::engine::opening_style::DivisionLevel::PostsAndMuntins)
     );
     let json = display_config_library_to_toml(&lib).unwrap();
     assert_eq!(display_config_library_from_toml(&json).unwrap(), lib);

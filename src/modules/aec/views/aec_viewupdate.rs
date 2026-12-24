@@ -6,9 +6,9 @@
 use glam::DVec3;
 
 use crate::command::{CadCommand, CmdOption, CmdResult};
-use crate::modules::aec::engine::views::carrier::all_view_carriers;
-use crate::modules::aec::engine::views::update_ops::regenerate_carrier;
-use crate::modules::aec::engine::views::*;
+use crate::app::aec::engine::views::carrier::all_view_carriers;
+use crate::app::aec::engine::views::update_ops::regenerate_carrier;
+use crate::app::aec::engine::views::*;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -38,18 +38,18 @@ impl ViewUpdateCommand {
     pub fn update_all(
         &mut self,
         scene: &mut Scene,
-        display_config_library: &crate::modules::aec::engine::library::DisplayConfigLibrary,
-        style_library: &crate::modules::aec::engine::library::StyleLibrary,
+        display_config_library: &crate::app::aec::engine::library::DisplayConfigLibrary,
+        style_library: &crate::app::aec::engine::library::StyleLibrary,
         active_name: Option<&str>,
     ) -> usize {
-        let carriers = all_view_carriers(&scene.document);
+        let carriers = all_view_carriers(&scene.session.document);
         let mut count = 0;
-        let collector = SceneGeometryCollector::collect_from_document(&scene.document, ModelId::new());
+        let collector = SceneGeometryCollector::collect_from_document(&scene.session.document, ModelId::new());
 
         for carrier in carriers {
             if self.force_all || carrier.is_outdated {
                 if let Ok(c) = regenerate_carrier(
-                    &mut scene.document,
+                    &mut scene.session.document,
                     carrier.handle,
                     &[],
                     &[],
@@ -117,8 +117,8 @@ mod tests {
     fn test_view_update_command() {
         let mut cmd = ViewUpdateCommand::new();
         let mut scene = Scene::new();
-        let display_config_library = crate::modules::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
-        let style_library = crate::modules::aec::engine::library::seed_default_library();
+        let display_config_library = crate::app::aec::engine::library::DisplayConfigLibrary::seed_default_configs();
+        let style_library = crate::app::aec::engine::library::seed_default_library();
         let count = cmd.update_all(
             &mut scene,
             &display_config_library,

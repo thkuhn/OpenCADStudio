@@ -39,19 +39,19 @@ impl OpenCADStudio {
                     .map(|extension| extension.eq_ignore_ascii_case("dxf"))
                     .unwrap_or(false);
                 let version = if is_dxf {
-                    t.scene.document.version
+                    t.scene.session.document.version
                 } else {
                     t.scene
-                        .document
+                        .session.document
                         .dwg_source_version
-                        .unwrap_or(t.scene.document.version)
+                        .unwrap_or(t.scene.session.document.version)
                 };
                 crate::io::format_for_version(version, is_dxf)
             })
             .unwrap_or_else(|| "DWG".to_string());
         aec_drop_dialog_window(
             self.aec.aec_drop_count,
-            self.save_dialog_format(),
+            self.save_dialog.save_dialog_format.as_str(),
             &src_label,
             sizing,
         )
@@ -59,17 +59,17 @@ impl OpenCADStudio {
 
     fn aec_style_picker_view(
         &self,
-        target: crate::modules::aec::StylePickerTarget,
+        target: crate::app::aec::StylePickerTarget,
         flow: crate::ui::modal::ModalSizing,
     ) -> Element<'_, Message> {
         let all_layer_names: Vec<String> = self.tabs[self.active_tab]
             .scene
-            .document
+            .session.document
             .layers
             .iter()
             .map(|l| l.name.clone())
             .collect();
-        crate::modules::aec::ui::aec_style_picker::view_window(
+        crate::app::aec::ui::aec_style_picker::view_window(
             self.aec.aec_style_library.as_ref(),
             self.aec.aec_project_explorer_file.as_ref(),
             self.aec.aec_session_style_library.as_ref(),
@@ -81,8 +81,8 @@ impl OpenCADStudio {
         )
     }
 
-pub(in crate::modules::aec::ui) fn aec_styles_view(&self) -> Element<'_, Message> {
-    use crate::modules::aec::ui::style_manager::{self, StylesNode};
+pub(in crate::app::aec::ui) fn aec_styles_view(&self) -> Element<'_, Message> {
+    use crate::app::aec::ui::style_manager::{self, StylesNode};
     let node = self.aec.styles.node;
     let parts = match node {
         StylesNode::Materials => self.aec_material_parts(),
@@ -104,7 +104,7 @@ fn aec_wall_style_display_profiles_view(&self) -> Element<'_, Message> {
     let form = self.aec_wall_style_form_state(library);
     match form.display_profiles {
         Some(profiles) => {
-            crate::modules::aec::ui::style_manager::forms::wall::view_display_profiles_window(
+            crate::app::aec::ui::style_manager::forms::wall::view_display_profiles_window(
                 profiles,
                 form.layers,
             )
@@ -115,10 +115,10 @@ fn aec_wall_style_display_profiles_view(&self) -> Element<'_, Message> {
 
 pub(super) fn aec_wall_style_form_state<'a>(
     &'a self,
-    library: &'a crate::modules::aec::engine::library::StyleLibrary,
-) -> crate::modules::aec::ui::style_manager::forms::wall::WallStyleFormState<'a> {
-    use crate::modules::aec::ui::aec_ui_util::StyleEditorFormState;
-    use crate::modules::aec::ui::style_manager::forms::wall::{
+    library: &'a crate::app::aec::engine::library::StyleLibrary,
+) -> crate::app::aec::ui::style_manager::forms::wall::WallStyleFormState<'a> {
+    use crate::app::aec::ui::aec_ui_util::StyleEditorFormState;
+    use crate::app::aec::ui::style_manager::forms::wall::{
         DisplayProfileFormState, WallStyleFormState,
     };
 
@@ -134,7 +134,7 @@ pub(super) fn aec_wall_style_form_state<'a>(
         .collect();
     let all_layer_names: Vec<String> = self.tabs[self.active_tab]
         .scene
-        .document
+        .session.document
         .layers
         .iter()
         .map(|l| l.name.clone())
@@ -151,7 +151,7 @@ pub(super) fn aec_wall_style_form_state<'a>(
     inheritance_chain.reverse();
 
     let mut display_config_names: Vec<String> = vec![
-        crate::modules::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY.to_string(),
+        crate::app::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY.to_string(),
     ];
     display_config_names.extend(
         self.aec
@@ -214,7 +214,7 @@ pub(super) fn aec_wall_style_form_state<'a>(
         effective_layers: Vec::new(),
         inheritance_chain,
         display_profiles,
-        preview_layers: crate::modules::aec::ui::style_manager::forms::wall_preview::preview_layers(
+        preview_layers: crate::app::aec::ui::style_manager::forms::wall_preview::preview_layers(
             &self.aec.styles.wall_style_layers,
             &|id| {
                 library
@@ -237,13 +237,13 @@ fn aec_junction_editor_view(&self) -> Element<'_, Message> {
     let Some((axis_handle, end_index)) = self.aec.aec_junction_editor_target else {
         return iced::widget::text(t!("No junction selected")).into();
     };
-    let participants = crate::modules::aec::engine::join_ops::walls_at_junction(
+    let participants = crate::app::aec::engine::join_ops::walls_at_junction(
         &self.tabs[self.active_tab].scene,
         axis_handle,
         end_index,
     );
-    crate::modules::aec::ui::aec_junction_editor::view_window(
-        crate::modules::aec::ui::aec_junction_editor::JunctionEditorState {
+    crate::app::aec::ui::aec_junction_editor::view_window(
+        crate::app::aec::ui::aec_junction_editor::JunctionEditorState {
             axis_handle,
             end_index,
             participants,
@@ -280,9 +280,9 @@ fn aec_junction_editor_view(&self) -> Element<'_, Message> {
 }
 
 fn aec_project_explorer_view(&self) -> Element<'_, Message> {
-    crate::modules::aec::ui::aec_project_explorer::view_window(
+    crate::app::aec::ui::aec_project_explorer::view_window(
         self.aec.aec_project_explorer_file.as_ref(),
-        crate::modules::aec::ui::aec_project_explorer::ProjectExplorerState {
+        crate::app::aec::ui::aec_project_explorer::ProjectExplorerState {
             path: self.aec.aec_project_explorer_path.as_deref(),
             selected_building: self.aec.aec_project_explorer_selected_building,
             selected_storey: self.aec.aec_project_explorer_selected_storey,
@@ -309,8 +309,8 @@ fn aec_storey_settings_view(&self) -> Element<'_, Message> {
     }) else {
         return iced::widget::text(t!("Storey not found.")).into();
     };
-    crate::modules::aec::ui::aec_storey_settings::view_window(
-        crate::modules::aec::ui::aec_storey_settings::StoreySettingsState {
+    crate::app::aec::ui::aec_storey_settings::view_window(
+        crate::app::aec::ui::aec_storey_settings::StoreySettingsState {
             building_id: bid,
             storey,
             new_plane_name: &self.aec.aec_storey_settings_new_plane_name,

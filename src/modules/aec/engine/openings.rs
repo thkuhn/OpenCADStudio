@@ -198,8 +198,8 @@ pub struct Opening {
     /// Library style; `None` on legacy 7-value XDATA records.
     pub style_id: Option<String>,
     /// Optional per-instance division template overriding the style grid.
-    pub division_override: Option<crate::modules::aec::engine::construction_grid::ConstructionGrid>,
-    pub hinge: crate::modules::aec::engine::construction_grid::LeafOperation,
+    pub division_override: Option<crate::app::aec::engine::construction_grid::ConstructionGrid>,
+    pub hinge: crate::app::aec::engine::construction_grid::LeafOperation,
     pub shape: OpeningShape,
     /// Arch Kämpfer above the sill. Unused for other shapes; `0` on legacy records.
     pub spring_height: f64,
@@ -222,7 +222,7 @@ pub struct Opening {
     pub sill_normal: [f64; 3],
     pub head_origin: [f64; 3],
     pub head_normal: [f64; 3],
-    pub formulas: crate::modules::aec::engine::formulas::AecFormulas,
+    pub formulas: crate::app::aec::engine::formulas::AecFormulas,
 }
 
 /// Default window width (drawing units / metres).
@@ -265,7 +265,7 @@ impl Opening {
             kind,
             style_id: None,
             division_override: None,
-            hinge: crate::modules::aec::engine::construction_grid::LeafOperation::left(),
+            hinge: crate::app::aec::engine::construction_grid::LeafOperation::left(),
             shape: OpeningShape::Rectangle,
             spring_height: 0.0,
             reference_side: OpeningReferenceSide::default(),
@@ -283,7 +283,7 @@ impl Opening {
             sill_normal: [0.0, 0.0, 1.0],
             head_origin: [0.0, 0.0, 0.0],
             head_normal: [0.0, 0.0, 1.0],
-            formulas: crate::modules::aec::engine::formulas::AecFormulas::default(),
+            formulas: crate::app::aec::engine::formulas::AecFormulas::default(),
         }
     }
 
@@ -364,8 +364,8 @@ impl Opening {
     /// wall turns all its cells with it.
     pub fn oriented_grid<'a>(
         &'a self,
-        style: &'a crate::modules::aec::engine::opening_style::OpeningStyle,
-    ) -> std::borrow::Cow<'a, crate::modules::aec::engine::construction_grid::ConstructionGrid> {
+        style: &'a crate::app::aec::engine::opening_style::OpeningStyle,
+    ) -> std::borrow::Cow<'a, crate::app::aec::engine::construction_grid::ConstructionGrid> {
         oriented_grid_for(
             self.division_override.as_ref(),
             style,
@@ -391,7 +391,7 @@ impl Opening {
 
     pub fn rebake_planes(
         &mut self,
-        storey: &crate::modules::aec::engine::project::StoreyRef,
+        storey: &crate::app::aec::engine::project::StoreyRef,
         x: f64,
         y: f64,
         host_base_z: f64,
@@ -401,7 +401,7 @@ impl Opening {
 
     pub fn rebake_from_project(
         &mut self,
-        project: &crate::modules::aec::engine::project::ProjectFile,
+        project: &crate::app::aec::engine::project::ProjectFile,
         x: f64,
         y: f64,
         host_base_z: f64,
@@ -411,12 +411,12 @@ impl Opening {
 
     fn rebake_lookup(
         &mut self,
-        lookup: impl Fn(uuid::Uuid) -> Option<crate::modules::aec::engine::control_plane::ControlPlane>,
+        lookup: impl Fn(uuid::Uuid) -> Option<crate::app::aec::engine::control_plane::ControlPlane>,
         x: f64,
         y: f64,
         host_base_z: f64,
     ) {
-        use crate::modules::aec::engine::control_plane::intersect_vertical_at_xy;
+        use crate::app::aec::engine::control_plane::intersect_vertical_at_xy;
 
         let sill = self.sill_plane_id.and_then(&lookup);
         if let Some(sill) = sill.as_ref() {
@@ -787,7 +787,7 @@ pub fn outer_contour_with_niches(
         .collect();
 
     if ext_niches.is_empty() {
-        b1_pts = crate::modules::aec::engine::contour::offset_centerline(sub_axis, &[], b1_offset).points;
+        b1_pts = crate::app::aec::engine::contour::offset_centerline(sub_axis, &[], b1_offset).points;
     } else {
         let sub_len = axis_length(sub_axis);
         let mut stations: Vec<f64> = vec![0.0, sub_len];
@@ -834,7 +834,7 @@ pub fn outer_contour_with_niches(
         .collect();
 
     let b2_pts = if int_niches.is_empty() {
-        let mut b2 = crate::modules::aec::engine::contour::offset_centerline(sub_axis, &[], b2_offset).points;
+        let mut b2 = crate::app::aec::engine::contour::offset_centerline(sub_axis, &[], b2_offset).points;
         b2.reverse();
         b2
     } else {
@@ -976,8 +976,8 @@ pub fn subtract_rect_opening_from_band(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::contour::outer_contour;
-    use crate::modules::aec::engine::geometry::area;
+    use crate::app::aec::engine::contour::outer_contour;
+    use crate::app::aec::engine::geometry::area;
 
     fn dummy_opening(dist: f64, width: f64) -> Opening {
         Opening::new(
@@ -1205,7 +1205,7 @@ mod tests {
 
     #[test]
     fn opening_over_gap_layer_splits_every_layer_including_the_gap_neighbors() {
-        use crate::modules::aec::engine::contour::{closed_layer_footprint, layer_contours_with_bulges};
+        use crate::app::aec::engine::contour::{closed_layer_footprint, layer_contours_with_bulges};
 
         let axis = vec![(0.0, 0.0), (10.0, 0.0)];
         // Three layers with explicit axis offsets (including a physical gap
@@ -1240,7 +1240,7 @@ mod tests {
 
     #[test]
     fn only_sill_bound_keeps_height_parametric() {
-        use crate::modules::aec::engine::project::StoreyRef;
+        use crate::app::aec::engine::project::StoreyRef;
         let storey = StoreyRef::new_with_height("EG", 0.0, 3.0, "eg.dwg");
         let mut o = Opening::window(Handle::new(1), Handle::new(2), 1.0);
         o.height = 1.2;
@@ -1254,7 +1254,7 @@ mod tests {
 
     #[test]
     fn both_planes_derive_height_from_world_z() {
-        use crate::modules::aec::engine::project::StoreyRef;
+        use crate::app::aec::engine::project::StoreyRef;
         let storey = StoreyRef::new_with_height("EG", 1.0, 3.0, "eg.dwg");
         let mut o = Opening::breakthrough(Handle::new(1), Handle::new(2), 1.0);
         o.sill_height = 0.1;
@@ -1268,7 +1268,7 @@ mod tests {
 
     #[test]
     fn opening_plane_independent_of_host_wall_base() {
-        use crate::modules::aec::engine::project::StoreyRef;
+        use crate::app::aec::engine::project::StoreyRef;
         let storey = StoreyRef::new_with_height("OG", 3.0, 3.0, "og.dwg");
         let mut o = Opening::window(Handle::new(1), Handle::new(2), 1.0);
         o.sill_plane_id = Some(storey.floor_plane_id);
@@ -1283,11 +1283,11 @@ mod tests {
 /// Grid of an opening relative to its style: when the opening is flipped along
 /// (`hinge`) or through (`swing_side`) the wall, the whole grid is mirrored.
 pub fn oriented_grid_for<'a>(
-    division_override: Option<&'a crate::modules::aec::engine::construction_grid::ConstructionGrid>,
-    style: &'a crate::modules::aec::engine::opening_style::OpeningStyle,
-    hinge: crate::modules::aec::engine::construction_grid::LeafOperation,
+    division_override: Option<&'a crate::app::aec::engine::construction_grid::ConstructionGrid>,
+    style: &'a crate::app::aec::engine::opening_style::OpeningStyle,
+    hinge: crate::app::aec::engine::construction_grid::LeafOperation,
     swing_side: SwingSide,
-) -> std::borrow::Cow<'a, crate::modules::aec::engine::construction_grid::ConstructionGrid> {
+) -> std::borrow::Cow<'a, crate::app::aec::engine::construction_grid::ConstructionGrid> {
     let base = division_override.unwrap_or(&style.grid);
     let mirror_hinge = hinge != style.hinge && hinge == style.hinge.mirrored();
     let flip_swing = swing_side != style.swing_side;

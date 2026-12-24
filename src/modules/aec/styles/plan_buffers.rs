@@ -11,9 +11,9 @@ impl OpenCADStudio {
     /// the DisplayConfig form's phase-filter section.
     pub(crate) fn aec_plan_manager_load_phase_filter_buffers(
         &mut self,
-        filter: Option<&crate::modules::aec::engine::plan_view::PhaseFilter>,
+        filter: Option<&crate::app::aec::engine::plan_view::PhaseFilter>,
     ) {
-        use crate::modules::aec::engine::plan_view::PlanPhase;
+        use crate::app::aec::engine::plan_view::PlanPhase;
         let visible = |phase: PlanPhase| match filter {
             Some(f) => f.visible_phases.contains(&phase),
             None => true,
@@ -25,7 +25,7 @@ impl OpenCADStudio {
         let demolition = filter.and_then(|f| f.demolition_style.clone()).unwrap_or_default();
         self.aec.styles.plan_demolition_style_line_type =
             demolition.line_type.clone().unwrap_or_default();
-        use crate::modules::aec::ui::aec_ui_util::acad_color_to_editor_string;
+        use crate::app::aec::ui::aec_ui_util::acad_color_to_editor_string;
         self.aec.styles.plan_demolition_style_line_color = demolition
             .line_color
             .map(acad_color_to_editor_string)
@@ -66,9 +66,9 @@ impl OpenCADStudio {
     /// default — so a config left untouched keeps `phase_filter == None`.
     pub(crate) fn aec_plan_manager_build_phase_filter(
         &self,
-    ) -> Option<crate::modules::aec::engine::plan_view::PhaseFilter> {
-        use crate::modules::aec::engine::display_component::component_style_override_from_editor_fields;
-        use crate::modules::aec::engine::plan_view::PlanPhase;
+    ) -> Option<crate::app::aec::engine::plan_view::PhaseFilter> {
+        use crate::app::aec::engine::display_component::component_style_override_from_editor_fields;
+        use crate::app::aec::engine::plan_view::PlanPhase;
 
         let mut visible_phases = Vec::new();
         if self.aec.styles.plan_phase_filter_visible_existing {
@@ -104,7 +104,7 @@ impl OpenCADStudio {
             return None;
         }
 
-        Some(crate::modules::aec::engine::plan_view::PhaseFilter {
+        Some(crate::app::aec::engine::plan_view::PhaseFilter {
             visible_phases,
             demolition_style,
             existing_style,
@@ -128,8 +128,8 @@ impl OpenCADStudio {
         scale: &str,
         angle: &str,
         relative: Option<bool>,
-    ) -> crate::modules::aec::engine::display_component::ComponentStyleOverride {
-        use crate::modules::aec::ui::aec_ui_util::editor_string_to_acad_color;
+    ) -> crate::app::aec::engine::display_component::ComponentStyleOverride {
+        use crate::app::aec::ui::aec_ui_util::editor_string_to_acad_color;
         let nonempty = |s: &str| {
             let t = s.trim();
             if t.is_empty() {
@@ -138,7 +138,7 @@ impl OpenCADStudio {
                 Some(t.to_string())
             }
         };
-        crate::modules::aec::engine::display_component::ComponentStyleOverride {
+        crate::app::aec::engine::display_component::ComponentStyleOverride {
             hatch_pattern: nonempty(pattern),
             hatch_color: editor_string_to_acad_color(color),
             hatch_scale: scale.trim().parse::<f64>().ok().filter(|s| *s > 0.0),
@@ -150,9 +150,9 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_plan_manager_load_contour_hatch_buffers(
         &mut self,
-        hatch: Option<&crate::modules::aec::engine::display_component::ComponentStyleOverride>,
+        hatch: Option<&crate::app::aec::engine::display_component::ComponentStyleOverride>,
     ) {
-        use crate::modules::aec::ui::aec_ui_util::acad_color_to_editor_string;
+        use crate::app::aec::ui::aec_ui_util::acad_color_to_editor_string;
         let hatch = hatch.cloned().unwrap_or_default();
         self.aec.styles.plan_contour_hatch_pattern =
             hatch.hatch_pattern.clone().unwrap_or_default();
@@ -177,7 +177,7 @@ impl OpenCADStudio {
         self.aec.styles.plan_detail = Default::default();
         self.aec.styles.plan_preset = None;
         self.aec.styles.plan_default_representation =
-            crate::modules::aec::engine::display_component::RepresentationMode::All;
+            crate::app::aec::engine::display_component::RepresentationMode::All;
         self.aec.styles.plan_component_visibility.clear();
         self.aec.styles.plan_style_overlays.clear();
         self.aec.styles.plan_overlay_style_id = None;
@@ -188,7 +188,7 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_plan_manager_load_display_buffers(
         &mut self,
-        cfg: &crate::modules::aec::engine::plan_view::DisplayConfig,
+        cfg: &crate::app::aec::engine::plan_view::DisplayConfig,
     ) {
         self.aec.styles.plan_opening_levels = cfg.opening_levels;
         self.aec.styles.plan_editing_id = Some(cfg.id);
@@ -211,7 +211,7 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_plan_manager_load_overlay_layer_buffers(&mut self) {
-        use crate::modules::aec::ui::aec_ui_util::acad_color_to_editor_string;
+        use crate::app::aec::ui::aec_ui_util::acad_color_to_editor_string;
         let props = self
             .aec.styles.plan_overlay_style_id
             .as_ref()
@@ -249,8 +249,8 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_plan_manager_write_overlay_buffers(&mut self) {
-        use crate::modules::aec::engine::display_component::ComponentStyleOverride;
-        use crate::modules::aec::ui::aec_ui_util::editor_string_to_acad_color;
+        use crate::app::aec::engine::display_component::ComponentStyleOverride;
+        use crate::app::aec::ui::aec_ui_util::editor_string_to_acad_color;
         let Some(style_id) = self.aec.styles.plan_overlay_style_id.clone() else {
             return;
         };
@@ -321,7 +321,7 @@ impl OpenCADStudio {
             .entry(style_id)
             .or_default();
         overlay.contour_hatch = if contour
-            == crate::modules::aec::engine::display_component::ComponentStyleOverride::default()
+            == crate::app::aec::engine::display_component::ComponentStyleOverride::default()
         {
             None
         } else {
@@ -352,7 +352,7 @@ impl OpenCADStudio {
         let discipline = self.aec.styles.plan_discipline.trim().to_string();
         let scale = self.aec.styles.plan_scale.trim().parse::<f64>().ok();
 
-        let mut config = crate::modules::aec::engine::plan_view::DisplayConfig::new(
+        let mut config = crate::app::aec::engine::plan_view::DisplayConfig::new(
             name.clone(),
             discipline,
             self.aec.styles.plan_planning_stage,
@@ -384,7 +384,7 @@ impl OpenCADStudio {
 
         let lib = self
             .aec.aec_plan_library
-            .get_or_insert_with(crate::modules::aec::engine::library::DisplayConfigLibrary::empty);
+            .get_or_insert_with(crate::app::aec::engine::library::DisplayConfigLibrary::empty);
         lib.upsert(config.clone());
         let lib_snapshot = lib.clone();
         match self.aec_save_display_config_library_preferring_project(&lib_snapshot) {

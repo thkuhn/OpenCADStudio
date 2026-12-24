@@ -8,13 +8,13 @@ use std::collections::HashMap;
 use iced::Task;
 
 use crate::app::{AecModalKind, AecPendingCopy, Message, OpenCADStudio};
-use crate::modules::aec::engine::display_component::OpeningComponentSlot;
-use crate::modules::aec::engine::opening_display::{
+use crate::app::aec::engine::display_component::OpeningComponentSlot;
+use crate::app::aec::engine::opening_display::{
     bake_opening_elevation_from_grid, bake_opening_plan_from_grid, BakedPath, OpeningBakeParams,
 };
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::engine::opening_shape::{clamp_spring, OpeningShape};
-use crate::modules::aec::engine::opening_style::{
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::engine::opening_shape::{clamp_spring, OpeningShape};
+use crate::app::aec::engine::opening_style::{
     construction_from_division, default_slots_for_kind, project_division_sized,
     BlockPlacementMode, DivisionGrid, FamilyPlacement,
     FamilySymbol, OpeningDisplayProfile, OpeningFamilySymbols, OpeningGenerator, OpeningParts,
@@ -22,9 +22,9 @@ use crate::modules::aec::engine::opening_style::{
     opening_component_should_render, LeafOperation, DEFAULT_FRAME_THICKNESS,
     DEFAULT_OPENING_ANGLE_DEG,
 };
-use crate::modules::aec::engine::openings::{OpeningKind, SwingSide};
-use crate::modules::aec::engine::style::Style;
-use crate::modules::aec::state::{
+use crate::app::aec::engine::openings::{OpeningKind, SwingSide};
+use crate::app::aec::engine::style::Style;
+use crate::app::aec::state::{
     AecOpeningCellBuffer, AecOpeningLookBuffer, AecOpeningPreviewMode,
     AecOpeningSlotBuffer, AecOpeningSlotSource,
 };
@@ -132,7 +132,7 @@ fn resize_opening_cells(
     old_rows: usize,
     columns: usize,
     rows: usize,
-    default_kind: crate::modules::aec::engine::opening_style::OpeningCellKind,
+    default_kind: crate::app::aec::engine::opening_style::OpeningCellKind,
 ) {
     let old_cells = std::mem::take(cells);
     let mut resized = vec![
@@ -157,8 +157,8 @@ fn resize_opening_cells(
 
 fn default_opening_cell_kind(
     kind: OpeningKind,
-) -> crate::modules::aec::engine::opening_style::OpeningCellKind {
-    use crate::modules::aec::engine::opening_style::OpeningCellKind;
+) -> crate::app::aec::engine::opening_style::OpeningCellKind {
+    use crate::app::aec::engine::opening_style::OpeningCellKind;
     match kind {
         OpeningKind::Window => OpeningCellKind::Glass,
         OpeningKind::Door => OpeningCellKind::DoorLeaf,
@@ -178,7 +178,7 @@ fn symbol_from(name: &str, placement: FamilyPlacement) -> Option<FamilySymbol> {
 fn load_part_buffers(app: &mut OpenCADStudio, style: &OpeningStyle) {
     let parts = &style.parts;
     let division = project_division_sized(&style.grid, style.default_width, style.default_height);
-    use crate::modules::aec::engine::opening_style::OpeningProfilePart as Part;
+    use crate::app::aec::engine::opening_style::OpeningProfilePart as Part;
     app.aec.styles.opening_frame = format_dim(parts.fixed_frame.face_width);
     app.aec.styles.opening_frame_depth = format_dim(parts.fixed_frame.wall_depth);
     app.aec.styles.opening_frame_offset = format_dim(parts.fixed_frame.axis_offset);
@@ -326,7 +326,7 @@ fn opening_look_buffers_from_style(
                         .line_color
                         .as_ref()
                         .map(|color| {
-                            crate::modules::aec::ui::aec_ui_util::acad_color_to_editor_string(
+                            crate::app::aec::ui::aec_ui_util::acad_color_to_editor_string(
                                 color.clone(),
                             )
                         })
@@ -349,7 +349,7 @@ pub fn opening_looks_from_buffers(
         let look = looks.get_mut(*role);
         look.line_type = (!buffer.line_type.trim().is_empty())
             .then(|| buffer.line_type.trim().to_string());
-        look.line_color = crate::modules::aec::ui::aec_ui_util::editor_string_to_acad_color(
+        look.line_color = crate::app::aec::ui::aec_ui_util::editor_string_to_acad_color(
             &buffer.line_color,
         );
         look.material_id = (!buffer.material_id.trim().is_empty())
@@ -359,7 +359,7 @@ pub fn opening_looks_from_buffers(
 }
 
 fn parts_from_buffers(app: &OpenCADStudio) -> OpeningParts {
-    use crate::modules::aec::engine::opening_style::OpeningProfilePart as Part;
+    use crate::app::aec::engine::opening_style::OpeningProfilePart as Part;
     let s = &app.aec.styles;
     let mut parts = OpeningParts::default();
     parts.fixed_frame.profile_id = s.opening_profile_ids.get(&Part::FixedFrame).cloned();
@@ -459,7 +459,7 @@ fn grid_from_buffers(app: &OpenCADStudio, height: f64) -> Result<DivisionGrid, S
     );
     grid.profile_id = s
         .opening_profile_ids
-        .get(&crate::modules::aec::engine::opening_style::OpeningProfilePart::Division)
+        .get(&crate::app::aec::engine::opening_style::OpeningProfilePart::Division)
         .cloned();
     grid.validate(height)?;
     Ok(grid)
@@ -544,9 +544,9 @@ fn horizontal_muntin_position_fields(values: &[f64], cell_bottom: f64) -> Vec<St
 fn mutate_current_grid_cell(
     app: &mut OpenCADStudio,
     index: usize,
-    mut update: impl FnMut(&mut crate::modules::aec::engine::construction_grid::GridCell),
+    mut update: impl FnMut(&mut crate::app::aec::engine::construction_grid::GridCell),
 ) {
-    use crate::modules::aec::engine::construction_grid::{
+    use crate::app::aec::engine::construction_grid::{
         ensure_explicit_cells, resolve_grid, with_grid_at_path,
     };
     let width = parse_dim(&app.aec.styles.opening_width).unwrap_or(1.2).max(0.08);
@@ -587,7 +587,7 @@ fn mutate_current_grid_cell(
 }
 
 fn refresh_opening_grid_measure(app: &mut OpenCADStudio) {
-    use crate::modules::aec::engine::construction_grid::{
+    use crate::app::aec::engine::construction_grid::{
         format_track_measure, grid_at_path,
     };
     let Some((vertical, index)) = app.aec.styles.opening_selected_grid_edge else {
@@ -641,7 +641,7 @@ fn refresh_opening_division_measure_buffers(app: &mut OpenCADStudio) {
         .opening_authored_grid
         .as_ref()
         .and_then(|grid| {
-            crate::modules::aec::engine::construction_grid::grid_at_path(
+            crate::app::aec::engine::construction_grid::grid_at_path(
                 grid,
                 width,
                 height,
@@ -649,7 +649,7 @@ fn refresh_opening_division_measure_buffers(app: &mut OpenCADStudio) {
             )
         })
         .map(|(level, level_width, level_height)| {
-            crate::modules::aec::engine::construction_grid::resolve_grid(
+            crate::app::aec::engine::construction_grid::resolve_grid(
                 level,
                 level_width,
                 level_height,
@@ -948,13 +948,13 @@ pub fn draft_opening_style(
         0.0
     };
     let id = editing_id.unwrap_or_else(|| {
-        crate::modules::aec::engine::xdata::unique_id("ostyle", name)
+        crate::app::aec::engine::xdata::unique_id("ostyle", name)
     });
     Ok(OpeningStyle {
         style: Style {
             id,
             name: name.to_string(),
-            category: crate::modules::aec::engine::style_common::CATEGORY_OPENING.to_string(),
+            category: crate::app::aec::engine::style_common::CATEGORY_OPENING.to_string(),
             origin: Default::default(),
             parent: parent_id,
         },
@@ -965,20 +965,20 @@ pub fn draft_opening_style(
         hinge,
         swing_side,
         parts: OpeningParts {
-            fixed_frame: crate::modules::aec::engine::opening_style::FixedFrameDimensions {
+            fixed_frame: crate::app::aec::engine::opening_style::FixedFrameDimensions {
                 face_width: frame_thickness.max(0.0),
                 ..Default::default()
             },
             ..OpeningParts::default()
         },
-        looks: crate::modules::aec::engine::opening_style::OpeningLooks::default(),
+        looks: crate::app::aec::engine::opening_style::OpeningLooks::default(),
         grid: Default::default(),
         division_presets: Vec::new(),
         opening_angle_deg,
         shape,
         spring_height,
-        suggested_levels: crate::modules::aec::engine::opening_style::OpeningRepresentationLevels::suggested_for(kind),
-        suggested_section: crate::modules::aec::engine::opening_style::SectionRoleSwitches::default(),
+        suggested_levels: crate::app::aec::engine::opening_style::OpeningRepresentationLevels::suggested_for(kind),
+        suggested_section: crate::app::aec::engine::opening_style::SectionRoleSwitches::default(),
         family_symbols: OpeningFamilySymbols::default(),
     })
 }
@@ -1342,7 +1342,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                 );
             }
 
-            if crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+            if crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                 &style.parts,
                 style.kind,
                 OpeningLookRole::ExteriorSill,
@@ -1350,13 +1350,13 @@ pub fn preview_baked_paths_for_mode_with_library(
             ) {
                 let sill = &style.parts.exterior_sill;
                 let (y_min, y_max) =
-                    crate::modules::aec::engine::opening_display::exterior_sill_y_bounds(
+                    crate::app::aec::engine::opening_display::exterior_sill_y_bounds(
                         -ht,
                         ht,
                         sill.overhang,
                         fixed_frame_section.depth,
                     );
-                let (x_min, x_max) = crate::modules::aec::engine::opening_display::sill_x_span(
+                let (x_min, x_max) = crate::app::aec::engine::opening_display::sill_x_span(
                     hw,
                     sill.side_overhang_left,
                     sill.side_overhang_right,
@@ -1370,7 +1370,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                     let frame_outer = (-fixed_frame_section.depth * 0.5).clamp(-ht, ht);
                     let profile_outer = frame_outer - exterior_sill_section.depth;
                     let y_min = (-ht - sill.overhang.max(0.0)).min(profile_outer);
-                    if let Some(body) = crate::modules::aec::engine::opening_display::build_opening_profile_prism_3d(
+                    if let Some(body) = crate::app::aec::engine::opening_display::build_opening_profile_prism_3d(
                         x_max - x_min,
                         &exterior_sill_section,
                         profile_outer,
@@ -1413,7 +1413,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                     );
                     if sill.upstand > 0.0 {
                         let frame_outer = (-fixed_frame_section.depth * 0.5).clamp(-ht, ht);
-                        let (up_min, up_max) = crate::modules::aec::engine::opening_display::sill_upstand_interval(
+                        let (up_min, up_max) = crate::app::aec::engine::opening_display::sill_upstand_interval(
                             frame_outer,
                             -1.0,
                             exterior_sill_section.depth,
@@ -1434,7 +1434,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                     }
                 }
             }
-            if crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+            if crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                 &style.parts,
                 style.kind,
                 OpeningLookRole::InteriorBoard,
@@ -1442,13 +1442,13 @@ pub fn preview_baked_paths_for_mode_with_library(
             ) {
                 let board = &style.parts.interior_board;
                 let (y_min, y_max) =
-                    crate::modules::aec::engine::opening_display::interior_board_y_bounds(
+                    crate::app::aec::engine::opening_display::interior_board_y_bounds(
                         -ht,
                         ht,
                         board.overhang,
                         fixed_frame_section.depth,
                     );
-                let (x_min, x_max) = crate::modules::aec::engine::opening_display::sill_x_span(
+                let (x_min, x_max) = crate::app::aec::engine::opening_display::sill_x_span(
                     hw,
                     board.side_overhang_left,
                     board.side_overhang_right,
@@ -1462,7 +1462,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                     let frame_inner = (fixed_frame_section.depth * 0.5).clamp(-ht, ht);
                     let profile_inner = frame_inner + interior_board_section.depth;
                     let y_max = (ht + board.overhang.max(0.0)).max(profile_inner);
-                    if let Some(body) = crate::modules::aec::engine::opening_display::build_opening_profile_prism_3d(
+                    if let Some(body) = crate::app::aec::engine::opening_display::build_opening_profile_prism_3d(
                         x_max - x_min,
                         &interior_board_section,
                         frame_inner,
@@ -1505,7 +1505,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                     );
                     if board.upstand > 0.0 {
                         let frame_inner = (fixed_frame_section.depth * 0.5).clamp(-ht, ht);
-                        let (up_min, up_max) = crate::modules::aec::engine::opening_display::sill_upstand_interval(
+                        let (up_min, up_max) = crate::app::aec::engine::opening_display::sill_upstand_interval(
                             frame_inner,
                             1.0,
                             interior_board_section.depth,
@@ -1526,7 +1526,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                     }
                 }
             }
-            if crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+            if crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                 &style.parts,
                 style.kind,
                 OpeningLookRole::Threshold,
@@ -1545,19 +1545,19 @@ pub fn preview_baked_paths_for_mode_with_library(
                     Some(OpeningLookRole::Threshold),
                 );
             }
-            if crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+            if crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                 &style.parts,
                 style.kind,
                 OpeningLookRole::ShutterBox,
                 library,
             ) {
-                let (y_min, y_max) = crate::modules::aec::engine::opening_display::wall_clamped_interval(
+                let (y_min, y_max) = crate::app::aec::engine::opening_display::wall_clamped_interval(
                     -ht,
                     ht,
                     -ht + shutter.installation_depth.max(0.0),
                     shutter_section.depth,
                 );
-                let z_min = crate::modules::aec::engine::opening_display::accessory_bottom(
+                let z_min = crate::app::aec::engine::opening_display::accessory_bottom(
                     head_z,
                     shutter.seat_above_frame,
                 );
@@ -1574,7 +1574,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                     Some(OpeningLookRole::ShutterBox),
                 );
             }
-            if crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+            if crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                 &style.parts,
                 style.kind,
                 OpeningLookRole::Lintel,
@@ -1582,7 +1582,7 @@ pub fn preview_baked_paths_for_mode_with_library(
             ) {
                 let left = lintel.bearing_left.max(0.0);
                 let right = lintel.bearing_right.max(0.0);
-                let (y_min, y_max) = crate::modules::aec::engine::opening_display::lintel_depth_interval(
+                let (y_min, y_max) = crate::app::aec::engine::opening_display::lintel_depth_interval(
                     -ht,
                     ht,
                     lintel_section.depth,
@@ -1610,7 +1610,7 @@ pub fn preview_baked_paths_for_mode_with_library(
             let project_opening = iso_proj;
 
             if let Some(frame_solid) =
-                crate::modules::aec::engine::opening_display::build_opening_frame_3d(
+                crate::app::aec::engine::opening_display::build_opening_frame_3d(
                     width,
                     h,
                     ft,
@@ -1630,8 +1630,8 @@ pub fn preview_baked_paths_for_mode_with_library(
                 );
             }
             let division_visible = style.suggested_levels.divisions
-                != crate::modules::aec::engine::opening_style::DivisionLevel::Off
-                && crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+                != crate::app::aec::engine::opening_style::DivisionLevel::Off
+                && crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                     &style.parts,
                     style.kind,
                     OpeningLookRole::Division,
@@ -1643,7 +1643,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                 fixed_frame_section.face
             };
             let overlap = style.parts.leaf_frame.lateral_overlap.max(0.0);
-            let leaf_cells = crate::modules::aec::engine::opening_display::leaf_cells_with_bar_offsets(
+            let leaf_cells = crate::app::aec::engine::opening_display::leaf_cells_with_bar_offsets(
                 &style.grid,
                 width,
                 h,
@@ -1651,7 +1651,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                 division_visible.then_some(division_face),
                 leaf_frame_section.face,
                 overlap,
-                crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+                crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                     &style.parts,
                     style.kind,
                     OpeningLookRole::FixedFrame,
@@ -1659,13 +1659,13 @@ pub fn preview_baked_paths_for_mode_with_library(
                 ),
                 style.kind == OpeningKind::Door,
             );
-            let leaf_glass_visible = crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+            let leaf_glass_visible = crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                 &style.parts,
                 style.kind,
                 OpeningLookRole::Glazing,
                 library,
             );
-            let leaf_component_visible = crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+            let leaf_component_visible = crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                 &style.parts,
                 style.kind,
                 OpeningLookRole::Leaf,
@@ -1673,14 +1673,14 @@ pub fn preview_baked_paths_for_mode_with_library(
             );
             for cell in leaf_cells.iter() {
                 let fill = cell.cell.cell.fill.clone();
-                if matches!(fill, crate::modules::aec::engine::construction_grid::CellFill::Glass) {
+                if matches!(fill, crate::app::aec::engine::construction_grid::CellFill::Glass) {
                     let top = cell
                         .top
-                        .min(crate::modules::aec::engine::opening_display::arch_height_at_x(
+                        .min(crate::app::aec::engine::opening_display::arch_height_at_x(
                             params,
                             cell.left,
                         ))
-                        .min(crate::modules::aec::engine::opening_display::arch_height_at_x(
+                        .min(crate::app::aec::engine::opening_display::arch_height_at_x(
                             params,
                             cell.right,
                         ));
@@ -1702,14 +1702,14 @@ pub fn preview_baked_paths_for_mode_with_library(
                         .angle_deg
                         .unwrap_or(angle);
                     let pivot_x = match operation.bearing() {
-                        crate::modules::aec::engine::construction_grid::TrackEnd::Start => {
+                        crate::app::aec::engine::construction_grid::TrackEnd::Start => {
                             cell.pivot_start - center_x
                         }
-                        crate::modules::aec::engine::construction_grid::TrackEnd::End => {
+                        crate::app::aec::engine::construction_grid::TrackEnd::End => {
                             cell.pivot_end - center_x
                         }
                     };
-                    if let Some((leaf, glass)) = crate::modules::aec::engine::opening_display::build_opening_leaf_components_3d(
+                    if let Some((leaf, glass)) = crate::app::aec::engine::opening_display::build_opening_leaf_components_3d(
                         leaf_width,
                         leaf_height,
                         leaf_frame_section.face,
@@ -1751,14 +1751,14 @@ pub fn preview_baked_paths_for_mode_with_library(
                             );
                         }
                     }
-                } else if matches!(fill, crate::modules::aec::engine::construction_grid::CellFill::Door) {
+                } else if matches!(fill, crate::app::aec::engine::construction_grid::CellFill::Door) {
                     let top = cell
                         .top
-                        .min(crate::modules::aec::engine::opening_display::arch_height_at_x(
+                        .min(crate::app::aec::engine::opening_display::arch_height_at_x(
                             params,
                             cell.left,
                         ))
-                        .min(crate::modules::aec::engine::opening_display::arch_height_at_x(
+                        .min(crate::app::aec::engine::opening_display::arch_height_at_x(
                             params,
                             cell.right,
                         ));
@@ -1780,14 +1780,14 @@ pub fn preview_baked_paths_for_mode_with_library(
                         .angle_deg
                         .unwrap_or(angle);
                     let pivot_x = match operation.bearing() {
-                        crate::modules::aec::engine::construction_grid::TrackEnd::Start => {
+                        crate::app::aec::engine::construction_grid::TrackEnd::Start => {
                             cell.pivot_start - center_x
                         }
-                        crate::modules::aec::engine::construction_grid::TrackEnd::End => {
+                        crate::app::aec::engine::construction_grid::TrackEnd::End => {
                             cell.pivot_end - center_x
                         }
                     };
-                    if let Some((leaf, _)) = crate::modules::aec::engine::opening_display::build_opening_leaf_components_3d(
+                    if let Some((leaf, _)) = crate::app::aec::engine::opening_display::build_opening_leaf_components_3d(
                         leaf_width,
                         leaf_height,
                         leaf_frame_section.face,
@@ -1820,7 +1820,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                 }
             }
 
-            let fixed_cells = crate::modules::aec::engine::opening_display::leaf_cells_with_bar_offsets(
+            let fixed_cells = crate::app::aec::engine::opening_display::leaf_cells_with_bar_offsets(
                 &style.grid,
                 width,
                 h,
@@ -1828,7 +1828,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                 division_visible.then_some(division_face),
                 leaf_frame_section.face,
                 0.0,
-                crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+                crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                     &style.parts,
                     style.kind,
                     OpeningLookRole::FixedFrame,
@@ -1840,12 +1840,12 @@ pub fn preview_baked_paths_for_mode_with_library(
                 for cell in fixed_cells {
                     let is_leaf_glass = matches!(
                         cell.cell.cell.fill,
-                        crate::modules::aec::engine::construction_grid::CellFill::Glass
+                        crate::app::aec::engine::construction_grid::CellFill::Glass
                     );
                     if (!is_leaf_glass
                         && !matches!(
                             cell.cell.cell.fill,
-                            crate::modules::aec::engine::construction_grid::CellFill::Fixed
+                            crate::app::aec::engine::construction_grid::CellFill::Fixed
                         ))
                         || (is_leaf_glass && leaf_component_visible)
                     {
@@ -1857,11 +1857,11 @@ pub fn preview_baked_paths_for_mode_with_library(
                     let bottom = cell.bottom + inset;
                     let top = cell
                         .top
-                        .min(crate::modules::aec::engine::opening_display::arch_height_at_x(
+                        .min(crate::app::aec::engine::opening_display::arch_height_at_x(
                             params,
                             left,
                         ))
-                        .min(crate::modules::aec::engine::opening_display::arch_height_at_x(
+                        .min(crate::app::aec::engine::opening_display::arch_height_at_x(
                             params,
                             right,
                         ))
@@ -1869,7 +1869,7 @@ pub fn preview_baked_paths_for_mode_with_library(
                     if right <= left || top <= bottom {
                         continue;
                     }
-                    if let Some(glass) = crate::modules::aec::engine::opening_display::build_opening_box_3d(
+                    if let Some(glass) = crate::app::aec::engine::opening_display::build_opening_box_3d(
                         right - left,
                         top - bottom,
                         style.parts.glazing.thickness,
@@ -1889,7 +1889,7 @@ pub fn preview_baked_paths_for_mode_with_library(
 
             if division_visible {
                 for (bar, center_x, center_z) in
-                    crate::modules::aec::engine::opening_display::build_opening_grid_bars_3d(
+                    crate::app::aec::engine::opening_display::build_opening_grid_bars_3d(
                         &style.grid,
                         params,
                         division_face,
@@ -1916,7 +1916,7 @@ pub fn preview_baked_paths_for_mode_with_library(
 
             paths.retain(|path| {
                 path.resolved_look_role().map_or(true, |role| {
-                    crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+                    crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
                         &style.parts,
                         style.kind,
                         role,
@@ -1934,9 +1934,9 @@ fn resolve_profile_section(
     profile_id: Option<&str>,
     fallback_face: f64,
     fallback_depth: f64,
-) -> crate::modules::aec::engine::section_profile::ResolvedSection {
+) -> crate::app::aec::engine::section_profile::ResolvedSection {
     let profile = profile_id.and_then(|id| library?.find_section_profile(id));
-    crate::modules::aec::engine::section_profile::resolve_section(
+    crate::app::aec::engine::section_profile::resolve_section(
         profile,
         fallback_face,
         fallback_depth,
@@ -2024,7 +2024,7 @@ fn section_preview_paths(style: &OpeningStyle, library: Option<&StyleLibrary>) -
     };
 
     if frame_face > 0.0
-        && crate::modules::aec::engine::opening_display::opening_component_should_render_with_library(
+        && crate::app::aec::engine::opening_display::opening_component_should_render_with_library(
             &style.parts,
             style.kind,
             OpeningLookRole::FixedFrame,
@@ -2092,7 +2092,7 @@ fn section_preview_paths(style: &OpeningStyle, library: Option<&StyleLibrary>) -
                 filled: true,
             });
             if let Some((gap_lo, gap_hi)) =
-                crate::modules::aec::engine::opening_display::sill_profile_gap(
+                crate::app::aec::engine::opening_display::sill_profile_gap(
                     profile_outer,
                     requested_outer,
                     -1.0,
@@ -2117,7 +2117,7 @@ fn section_preview_paths(style: &OpeningStyle, library: Option<&StyleLibrary>) -
                 sill_z + exterior_sill.thickness,
             );
             if exterior_sill.upstand > 0.0 {
-                let (up_min, up_max) = crate::modules::aec::engine::opening_display::sill_upstand_interval(
+                let (up_min, up_max) = crate::app::aec::engine::opening_display::sill_upstand_interval(
                     frame_x0,
                     -1.0,
                     section.depth,
@@ -2175,7 +2175,7 @@ fn section_preview_paths(style: &OpeningStyle, library: Option<&StyleLibrary>) -
                 filled: true,
             });
             if let Some((gap_lo, gap_hi)) =
-                crate::modules::aec::engine::opening_display::sill_profile_gap(
+                crate::app::aec::engine::opening_display::sill_profile_gap(
                     profile_outer,
                     requested_inner,
                     1.0,
@@ -2200,7 +2200,7 @@ fn section_preview_paths(style: &OpeningStyle, library: Option<&StyleLibrary>) -
                 sill_z + interior_board.thickness,
             );
             if interior_board.upstand > 0.0 {
-                let (up_min, up_max) = crate::modules::aec::engine::opening_display::sill_upstand_interval(
+                let (up_min, up_max) = crate::app::aec::engine::opening_display::sill_upstand_interval(
                     frame_x1,
                     1.0,
                     section.depth,
@@ -2231,13 +2231,13 @@ fn section_preview_paths(style: &OpeningStyle, library: Option<&StyleLibrary>) -
     }
 
     if opening_component_should_render(&style.parts, style.kind, OpeningLookRole::ShutterBox) {
-        let (x0, x1) = crate::modules::aec::engine::opening_display::wall_clamped_interval(
+        let (x0, x1) = crate::app::aec::engine::opening_display::wall_clamped_interval(
             -wall_half,
             wall_half,
             -wall_half + shutter.installation_depth.max(0.0),
             shutter.depth,
         );
-        let z0 = crate::modules::aec::engine::opening_display::accessory_bottom(
+        let z0 = crate::app::aec::engine::opening_display::accessory_bottom(
             head_z,
             shutter.seat_above_frame,
         );
@@ -2259,7 +2259,7 @@ fn section_preview_paths(style: &OpeningStyle, library: Option<&StyleLibrary>) -
             PREVIEW_WALL_THICKNESS
         };
         let (lintel_x0, lintel_x1) =
-            crate::modules::aec::engine::opening_display::lintel_depth_interval(
+            crate::app::aec::engine::opening_display::lintel_depth_interval(
                 -wall_half,
                 wall_half,
                 lintel_depth,
@@ -2337,7 +2337,7 @@ fn apply_size_lock(app: &mut OpenCADStudio, prefer_width: bool) {
             }
         }
         OpeningShape::Triangle(
-            crate::modules::aec::engine::opening_shape::TriangleVariant::Equilateral,
+            crate::app::aec::engine::opening_shape::TriangleVariant::Equilateral,
         ) => {
             if let Some(w) = width.filter(|v| *v > 0.0) {
                 app.aec.styles.opening_height =
@@ -2373,16 +2373,16 @@ impl OpenCADStudio {
         self.aec.styles.opening_default_profile = None;
         self.aec.styles.opening_profile_selected = None;
         self.aec.aec_plan_library = Some(
-            crate::modules::aec::engine::project::resolve_display_config_library(
+            crate::app::aec::engine::project::resolve_display_config_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             ),
         );
-        self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+        self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
         Task::none()
     }
 
     pub(crate) fn aec_opening_style_manager_select(&mut self, id: String) -> Task<Message> {
-        let style = crate::modules::aec::engine::library::combined_opening_style_entries_with_session(
+        let style = crate::app::aec::engine::library::combined_opening_style_entries_with_session(
             self.aec.aec_project_explorer_file.as_ref(),
             self.aec.aec_session_style_library.as_ref(),
         )
@@ -2699,7 +2699,7 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_opening_style_manager_cell_select(&mut self, index: usize) {
-        use crate::modules::aec::engine::construction_grid::{grid_at_path, resolve_grid};
+        use crate::app::aec::engine::construction_grid::{grid_at_path, resolve_grid};
         let width = parse_dim(&self.aec.styles.opening_width).unwrap_or(1.2).max(0.08);
         let height = parse_dim(&self.aec.styles.opening_height).unwrap_or(1.2).max(0.08);
         let grid = self.aec.styles.opening_authored_grid.clone().unwrap_or_else(|| {
@@ -2730,7 +2730,7 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_opening_style_manager_division_preset(&mut self, name: &str) {
-        use crate::modules::aec::engine::construction_grid::{division_preset, CellFill};
+        use crate::app::aec::engine::construction_grid::{division_preset, CellFill};
         let fill = match self.aec.styles.opening_kind {
             OpeningKind::Door => CellFill::Door,
             _ => CellFill::Glass,
@@ -2763,7 +2763,7 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_opening_style_manager_cell_span(&mut self, action: &str) {
-        use crate::modules::aec::engine::construction_grid::{
+        use crate::app::aec::engine::construction_grid::{
             merge_cell_toward, nest_empty_grid, split_cell_span,
         };
         let width = parse_dim(&self.aec.styles.opening_width).unwrap_or(1.2).max(0.08);
@@ -2783,13 +2783,13 @@ impl OpenCADStudio {
             return;
         }
         let index = self.aec.styles.opening_selected_cell.unwrap_or(0);
-        let changed = crate::modules::aec::engine::construction_grid::with_grid_at_path(
+        let changed = crate::app::aec::engine::construction_grid::with_grid_at_path(
             &mut grid,
             width,
             height,
             &path,
             |level, level_width, level_height| {
-                let resolved = crate::modules::aec::engine::construction_grid::resolve_grid(
+                let resolved = crate::app::aec::engine::construction_grid::resolve_grid(
                     level,
                     level_width,
                     level_height,
@@ -2816,7 +2816,7 @@ impl OpenCADStudio {
                             } else {
                                 (cell.bottom + cell.top) * 0.5
                             };
-                            crate::modules::aec::engine::construction_grid::insert_axis_division(
+                            crate::app::aec::engine::construction_grid::insert_axis_division(
                                 level,
                                 horizontal_split,
                                 position,
@@ -2841,7 +2841,7 @@ impl OpenCADStudio {
             return;
         };
         self.mutate_current_grid(|level, width, height| {
-            crate::modules::aec::engine::construction_grid::insert_axis_division(
+            crate::app::aec::engine::construction_grid::insert_axis_division(
                 level,
                 axis == "vertical",
                 position,
@@ -2863,7 +2863,7 @@ impl OpenCADStudio {
             return;
         };
         self.mutate_current_grid(|level, width, height| {
-            crate::modules::aec::engine::construction_grid::move_axis_division(
+            crate::app::aec::engine::construction_grid::move_axis_division(
                 level,
                 axis == "vertical",
                 index,
@@ -2891,7 +2891,7 @@ impl OpenCADStudio {
         value: &str,
     ) {
         self.aec.styles.opening_grid_measure = Some(value.to_string());
-        let Some(measure) = crate::modules::aec::engine::construction_grid::parse_track_measure(value)
+        let Some(measure) = crate::app::aec::engine::construction_grid::parse_track_measure(value)
         else {
             return;
         };
@@ -2915,7 +2915,7 @@ impl OpenCADStudio {
         index: usize,
         value: &str,
     ) {
-        use crate::modules::aec::engine::construction_grid::{TrackEnd, TrackMeeting};
+        use crate::app::aec::engine::construction_grid::{TrackEnd, TrackMeeting};
         let meeting = match value {
             "stulp-left" => TrackMeeting::Stulp {
                 bearer: TrackEnd::Start,
@@ -2944,7 +2944,7 @@ impl OpenCADStudio {
         if self.aec.styles.opening_grid_path.len() >= 2 {
             return;
         }
-        use crate::modules::aec::engine::construction_grid::{
+        use crate::app::aec::engine::construction_grid::{
             ensure_explicit_cells, grid_at_path, resolve_grid, with_grid_at_path, CellFill,
             ConstructionGrid, GridCell,
         };
@@ -3016,7 +3016,7 @@ impl OpenCADStudio {
         self.aec.styles.opening_grid_measure = None;
     }
 
-    fn mutate_current_grid(&mut self, action: impl FnMut(&mut crate::modules::aec::engine::construction_grid::ConstructionGrid, f64, f64) -> bool) {
+    fn mutate_current_grid(&mut self, action: impl FnMut(&mut crate::app::aec::engine::construction_grid::ConstructionGrid, f64, f64) -> bool) {
         let width = parse_dim(&self.aec.styles.opening_width).unwrap_or(1.2).max(0.08);
         let height = parse_dim(&self.aec.styles.opening_height).unwrap_or(1.2).max(0.08);
         if self.aec.styles.opening_authored_grid.is_none() {
@@ -3037,7 +3037,7 @@ impl OpenCADStudio {
             .opening_authored_grid
             .as_mut()
             .and_then(|grid| {
-                crate::modules::aec::engine::construction_grid::with_grid_at_path(
+                crate::app::aec::engine::construction_grid::with_grid_at_path(
                     grid,
                     width,
                     height,
@@ -3060,13 +3060,13 @@ impl OpenCADStudio {
             let path = self.aec.styles.opening_grid_path.clone();
             let vertical = axis == "vertical";
             if let Some(grid) = self.aec.styles.opening_authored_grid.as_mut() {
-                let _ = crate::modules::aec::engine::construction_grid::with_grid_at_path(
+                let _ = crate::app::aec::engine::construction_grid::with_grid_at_path(
                     grid,
                     width,
                     height,
                     &path,
                     |level, level_width, level_height| {
-                        let resolved = crate::modules::aec::engine::construction_grid::resolve_grid(
+                        let resolved = crate::app::aec::engine::construction_grid::resolve_grid(
                             level,
                             level_width,
                             level_height,
@@ -3078,7 +3078,7 @@ impl OpenCADStudio {
                         };
                         if let Some(last) = tracks.last() {
                             let mid = (last.start + last.end) * 0.5;
-                            crate::modules::aec::engine::construction_grid::insert_axis_division(
+                            crate::app::aec::engine::construction_grid::insert_axis_division(
                                 level,
                                 vertical,
                                 mid,
@@ -3208,7 +3208,7 @@ impl OpenCADStudio {
             && self.aec.styles.opening_authored_grid.is_some()
         {
             self.mutate_current_grid(|level, _, _| {
-                crate::modules::aec::engine::construction_grid::remove_axis_division_at(
+                crate::app::aec::engine::construction_grid::remove_axis_division_at(
                     level,
                     axis == "vertical",
                     index,
@@ -3343,7 +3343,7 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_opening_style_manager_cell_kind(&mut self, index: usize, value: &str) {
-        use crate::modules::aec::engine::opening_style::OpeningCellKind;
+        use crate::app::aec::engine::opening_style::OpeningCellKind;
         let kind = OpeningCellKind::from_str(value);
         if self.aec.styles.opening_grid_path.is_empty() {
             if self.aec.styles.opening_cells.len() <= index {
@@ -3365,16 +3365,16 @@ impl OpenCADStudio {
         mutate_current_grid_cell(self, index, |cell| {
             cell.fill = match kind {
                 OpeningCellKind::Opaque => {
-                    crate::modules::aec::engine::construction_grid::CellFill::Opaque
+                    crate::app::aec::engine::construction_grid::CellFill::Opaque
                 }
                 OpeningCellKind::DoorLeaf => {
-                    crate::modules::aec::engine::construction_grid::CellFill::Door
+                    crate::app::aec::engine::construction_grid::CellFill::Door
                 }
                 OpeningCellKind::Fixed => {
-                    crate::modules::aec::engine::construction_grid::CellFill::Fixed
+                    crate::app::aec::engine::construction_grid::CellFill::Fixed
                 }
                 OpeningCellKind::Glass => {
-                    crate::modules::aec::engine::construction_grid::CellFill::Glass
+                    crate::app::aec::engine::construction_grid::CellFill::Glass
                 }
             };
             if !kind.permits_hinge() {
@@ -3442,7 +3442,7 @@ impl OpenCADStudio {
     }
 
     pub(crate) fn aec_opening_style_manager_cell_add(&mut self) {
-        use crate::modules::aec::engine::opening_style::OpeningCellKind;
+        use crate::app::aec::engine::opening_style::OpeningCellKind;
         self.aec.styles.opening_cells.push(AecOpeningCellBuffer {
             kind: OpeningCellKind::Glass,
             hinge: None,
@@ -3669,7 +3669,7 @@ impl OpenCADStudio {
 
     pub(crate) fn aec_opening_style_manager_save_internal(
         &mut self,
-    ) -> Option<(String, crate::modules::aec::engine::library::StyleLibrary)> {
+    ) -> Option<(String, crate::app::aec::engine::library::StyleLibrary)> {
         apply_current_buffers_to_store(self);
         let style = match self.aec_opening_style_from_form() {
             Ok(style) => style,
@@ -3706,8 +3706,8 @@ impl OpenCADStudio {
                 }
             }
             styles.insert(style.style.id.clone(), style.style.clone());
-            if crate::modules::aec::engine::style::resolve_chain(&styles, &style.style.id)
-                == Err(crate::modules::aec::engine::style::StyleError::CycleDetected)
+            if crate::app::aec::engine::style::resolve_chain(&styles, &style.style.id)
+                == Err(crate::app::aec::engine::style::StyleError::CycleDetected)
             {
                 self.command_line.push_error(
                     crate::t!("AEC Style Manager: cycle detected in opening style inheritance.")
@@ -3719,13 +3719,13 @@ impl OpenCADStudio {
 
         let id = style.style.id.clone();
         let source =
-            crate::modules::aec::engine::library::opening_style_library_source_with_session(
+            crate::app::aec::engine::library::opening_style_library_source_with_session(
                 self.aec.aec_project_explorer_file.as_ref(),
                 self.aec.aec_session_style_library.as_ref(),
                 &id,
             );
         let cow_from_standard =
-            source == Some(crate::modules::aec::engine::library::LibrarySource::Standard);
+            source == Some(crate::app::aec::engine::library::LibrarySource::Standard);
 
         if self.aec.aec_project_explorer_file.is_some() {
             match self.aec_upsert_opening_style_into_project(style) {
@@ -3749,7 +3749,7 @@ impl OpenCADStudio {
                         .aec
                         .aec_style_library
                         .clone()
-                        .unwrap_or_else(crate::modules::aec::engine::library::StyleLibrary::empty);
+                        .unwrap_or_else(crate::app::aec::engine::library::StyleLibrary::empty);
                     Some((id, lib_snapshot))
                 }
                 Err(e) => {
@@ -3768,7 +3768,7 @@ impl OpenCADStudio {
                 .aec
                 .aec_style_library
                 .clone()
-                .unwrap_or_else(crate::modules::aec::engine::library::StyleLibrary::empty);
+                .unwrap_or_else(crate::app::aec::engine::library::StyleLibrary::empty);
             Some((id, lib_snapshot))
         }
     }
@@ -3805,8 +3805,8 @@ impl OpenCADStudio {
         let Some(id) = self.aec.styles.opening_selected.clone() else {
             return Task::none();
         };
-        let global_lib = crate::modules::aec::engine::library::load_or_seed();
-        let project_lib = crate::modules::aec::engine::project::resolve_style_library(
+        let global_lib = crate::app::aec::engine::library::load_or_seed();
+        let project_lib = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (source_lib, target_lib) = if to_project {
@@ -3822,19 +3822,19 @@ impl OpenCADStudio {
         else {
             return Task::none();
         };
-        let conflict = crate::modules::aec::engine::library::opening_style_copy_conflict(
+        let conflict = crate::app::aec::engine::library::opening_style_copy_conflict(
             target_lib,
             &opening_style,
         );
         match conflict {
-            crate::modules::aec::engine::library::CopyConflict::DifferentContentCollision => {
+            crate::app::aec::engine::library::CopyConflict::DifferentContentCollision => {
                 self.aec.styles.pending_copy = Some(AecPendingCopy::OpeningStyle {
                     opening_style,
                     to_project,
                 });
                 self.aec.styles.copy_conflict_open = true;
                 self.active_modal =
-                    Some(crate::app::ModalKind::Aec(AecModalKind::StyleCopyConflict));
+                    Some(crate::app::aec::ui::modal(AecModalKind::StyleCopyConflict));
             }
             _ => {
                 self.aec_execute_copy(AecPendingCopy::OpeningStyle {
@@ -3854,19 +3854,19 @@ impl OpenCADStudio {
         self.push_undo_snapshot(i, "CHPROP");
         let handles = self.aec.aec_style_picker_wall_handles.clone();
         for handle in handles {
-            let owner = crate::modules::aec::engine::opening_display::resolve_opening_package(
+            let owner = crate::app::aec::engine::opening_display::resolve_opening_package(
                 &self.tabs[i].scene,
                 handle,
             );
-            let Some(entity) = self.tabs[i].scene.document.get_entity(owner).cloned() else {
+            let Some(entity) = self.tabs[i].scene.session.document.get_entity(owner).cloned() else {
                 continue;
             };
             let Some(mut opening) =
-                crate::modules::aec::engine::opening_xdata::opening_from_entity(&entity, owner)
+                crate::app::aec::engine::opening_xdata::opening_from_entity(&entity, owner)
             else {
                 continue;
             };
-            crate::modules::aec::properties::apply_opening_property(
+            crate::app::aec::properties::apply_opening_property(
                 &mut opening,
                 "opening_style",
                 &selection,
@@ -3874,7 +3874,7 @@ impl OpenCADStudio {
             );
             let (rules, _) =
                 self.resolve_active_display_config_wall_rules(i, Some(opening.host_wall));
-            let _ = crate::modules::aec::engine::opening_display::commit_opening_instance(
+            let _ = crate::app::aec::engine::opening_display::commit_opening_instance(
                 &mut self.tabs[i].scene,
                 &opening,
                 Some(&lib),
@@ -3916,7 +3916,7 @@ mod tests {
     #[test]
     fn parts_grid_and_family_block_persist() {
         use crate::app::{AecMessage, OpenCADStudio};
-        use crate::modules::aec::engine::opening_style::{FamilyPlacement, OpeningCellKind};
+        use crate::app::aec::engine::opening_style::{FamilyPlacement, OpeningCellKind};
 
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -3970,7 +3970,7 @@ mod tests {
         );
         app.aec_opening_style_manager_look_line_color_changed(
             OpeningLookRole::FixedFrame,
-            crate::modules::aec::ui::aec_ui_util::acad_color_to_editor_string(
+            crate::app::aec::ui::aec_ui_util::acad_color_to_editor_string(
                 acadrust::types::Color::Index(3),
             ),
         );
@@ -3989,13 +3989,13 @@ mod tests {
             .unwrap();
         assert!((stored.parts.fixed_frame.face_width - 0.08).abs() < 1e-9);
         assert!(!stored.parts.fixed_frame.enabled);
-        let stored_grid = crate::modules::aec::engine::opening_style::project_division(&stored.grid);
+        let stored_grid = crate::app::aec::engine::opening_style::project_division(&stored.grid);
         assert!((stored_grid.vertical[0] - 0.5833).abs() < 1e-4);
         assert!((stored_grid.vertical.iter().sum::<f64>() - 1.0).abs() < 1e-6);
         assert_eq!(stored_grid.cells.len(), 2);
         assert_eq!(stored_grid.cells[0].kind, OpeningCellKind::DoorLeaf);
         assert_eq!(stored_grid.cells[1].kind, OpeningCellKind::DoorLeaf);
-        assert_eq!(stored_grid.cells[1].hinge, Some(crate::modules::aec::engine::opening_style::LeafOperation::right()));
+        assert_eq!(stored_grid.cells[1].hinge, Some(crate::app::aec::engine::opening_style::LeafOperation::right()));
         let symbol = stored.family_symbols.plan.as_ref().unwrap();
         assert_eq!(symbol.block_name, "Fenster");
         assert_eq!(symbol.placement, FamilyPlacement::JambPair);
@@ -4014,7 +4014,7 @@ mod tests {
     #[test]
     fn span_and_nested_grid_survive_save() {
         use crate::app::OpenCADStudio;
-        use crate::modules::aec::engine::construction_grid::{
+        use crate::app::aec::engine::construction_grid::{
             CellFill, ConstructionGrid, GridCell, GridTrack, TrackMeasure,
         };
 
@@ -4087,7 +4087,7 @@ mod tests {
     #[test]
     fn profile_ids_round_trip_through_opening_style_editor_buffers() {
         use crate::app::OpenCADStudio;
-        use crate::modules::aec::engine::opening_style::OpeningProfilePart as Part;
+        use crate::app::aec::engine::opening_style::OpeningProfilePart as Part;
 
         let mut app = OpenCADStudio::new_for_test();
         let mut style = OpeningStyle::standard_window();
@@ -4136,7 +4136,7 @@ mod tests {
 
     #[test]
     fn section_preview_contains_the_opening_component_roles() {
-        use crate::modules::aec::engine::opening_style::{
+        use crate::app::aec::engine::opening_style::{
             LintelDimensions, ShutterBoxDimensions, SillDimensions, ThresholdDimensions,
         };
 
@@ -4247,8 +4247,8 @@ mod tests {
     #[test]
     fn duplicate_and_new_do_not_inherit_plan_overrides() {
         use crate::app::{AecMessage, OpenCADStudio};
-        use crate::modules::aec::engine::library::DisplayConfigLibrary;
-        use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+        use crate::app::aec::engine::library::DisplayConfigLibrary;
+        use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
 
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);
@@ -4293,7 +4293,7 @@ mod tests {
         let cfg = app.aec.aec_plan_library.as_ref().unwrap().find("Dup plan").unwrap();
         assert!(cfg.style_overrides.get(&new_id).and_then(|o| o.opening.as_ref()).is_none());
     }
-    use crate::modules::aec::engine::opening_style::DEFAULT_FRAME_THICKNESS;
+    use crate::app::aec::engine::opening_style::DEFAULT_FRAME_THICKNESS;
 
     #[test]
     fn circle_width_edit_locks_height_in_draft() {
@@ -4332,7 +4332,7 @@ mod tests {
             0.06,
             90.0,
             OpeningShape::Triangle(
-                crate::modules::aec::engine::opening_shape::TriangleVariant::Equilateral,
+                crate::app::aec::engine::opening_shape::TriangleVariant::Equilateral,
             ),
             0.0,
         )
@@ -4418,7 +4418,7 @@ mod tests {
         legacy.cells = vec![OpeningCell::default(), OpeningCell::default()];
         style.grid = construction_from_division(&legacy, 1.2, style.default_height);
         style.suggested_levels.divisions =
-            crate::modules::aec::engine::opening_style::DivisionLevel::PostsAndMuntins;
+            crate::app::aec::engine::opening_style::DivisionLevel::PostsAndMuntins;
         assert_eq!(
             project_division_sized(&style.grid, 1.2, style.default_height)
                 .layout(1.2, style.default_height, style.kind)
@@ -4470,12 +4470,12 @@ mod tests {
     fn form_grid_fields_build_two_columns_for_preview_and_save() {
         let cells = [
             AecOpeningCellBuffer {
-                kind: crate::modules::aec::engine::opening_style::OpeningCellKind::Glass,
+                kind: crate::app::aec::engine::opening_style::OpeningCellKind::Glass,
                 hinge: None,
                 sill: "0".to_string(),
             },
             AecOpeningCellBuffer {
-                kind: crate::modules::aec::engine::opening_style::OpeningCellKind::Glass,
+                kind: crate::app::aec::engine::opening_style::OpeningCellKind::Glass,
                 hinge: None,
                 sill: "0".to_string(),
             },
@@ -4493,7 +4493,7 @@ mod tests {
         let mut style = OpeningStyle::standard_window();
         style.grid = construction_from_division(&grid, 1.2, 1.4);
         style.suggested_levels.divisions =
-            crate::modules::aec::engine::opening_style::DivisionLevel::PostsAndMuntins;
+            crate::app::aec::engine::opening_style::DivisionLevel::PostsAndMuntins;
         let paths = preview_baked_paths_for_mode(&style, 1.2, AecOpeningPreviewMode::Plan2D);
         assert!(paths.iter().any(|path| {
             path.resolved_look_role() == Some(OpeningLookRole::Division)
@@ -4696,10 +4696,10 @@ mod tests {
         profile_style.parts.exterior_sill.profile_id = Some("sill_profile".into());
         let mut library = StyleLibrary::default();
         assert!(library.upsert_section_profile(
-            crate::modules::aec::engine::section_profile::SectionProfile::new(
+            crate::app::aec::engine::section_profile::SectionProfile::new(
                 "sill_profile",
                 "Sill profile",
-                crate::modules::aec::engine::section_profile::SectionShape::Triangle {
+                crate::app::aec::engine::section_profile::SectionShape::Triangle {
                     base: 0.08,
                     height: 0.04,
                 },

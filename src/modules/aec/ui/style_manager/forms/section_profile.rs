@@ -7,16 +7,16 @@ use iced::widget::{
 use iced::{Color, Element, Fill, Point, Rectangle, Theme};
 
 use crate::app::{AecMessage, Message};
-use crate::modules::aec::engine::library::{
+use crate::app::aec::engine::library::{
     LibrarySource, StyleLibrary, combined_section_profile_entries_with_session,
 };
-use crate::modules::aec::engine::project::ProjectFile;
-use crate::modules::aec::engine::section_profile::{SectionProfile, SectionShape, resolve_section};
-use crate::modules::aec::engine::style_common::StyleOrigin;
-use crate::modules::aec::state::AecSectionProfileShape;
-use crate::modules::aec::ui::aec_ui_util::{muted, section_title};
-use crate::modules::aec::ui::style_manager::StyleParts;
-use crate::modules::aec::ui::style_manager::list::{self, ListEntry, ListSpec, filter_entries};
+use crate::app::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::section_profile::{SectionProfile, SectionShape, resolve_section};
+use crate::app::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::state::AecSectionProfileShape;
+use crate::app::aec::ui::aec_ui_util::{muted, section_title};
+use crate::app::aec::ui::style_manager::StyleParts;
+use crate::app::aec::ui::style_manager::list::{self, ListEntry, ListSpec, filter_entries};
 use crate::t;
 use crate::tr;
 
@@ -76,9 +76,9 @@ pub fn parts<'a>(
             new_label: tr!("aec", "section-profile-new"),
             filter,
             selected: selected_id,
-            on_filter: |value| Message::Aec(AecMessage::AecSectionProfileFilter(value)),
-            on_select: |id| Message::Aec(AecMessage::AecSectionProfileSelect(id)),
-            on_new: Message::Aec(AecMessage::AecSectionProfileNew),
+            on_filter: |value| crate::app::aec::msg(AecMessage::AecSectionProfileFilter(value)),
+            on_select: |id| crate::app::aec::msg(AecMessage::AecSectionProfileSelect(id)),
+            on_new: crate::app::aec::msg(AecMessage::AecSectionProfileNew),
         },
         &rows,
     );
@@ -100,17 +100,17 @@ pub fn parts<'a>(
             button(text(t!("Save")).size(11))
                 .style(iced::widget::button::primary)
                 .padding([5, 12])
-                .on_press(Message::Aec(AecMessage::AecSectionProfileSave)),
+                .on_press(crate::app::aec::msg(AecMessage::AecSectionProfileSave)),
             (!is_new).then(|| {
                 button(text(t!("Duplicate")).size(11))
                     .padding([5, 12])
-                    .on_press(Message::Aec(AecMessage::AecSectionProfileDuplicate))
+                    .on_press(crate::app::aec::msg(AecMessage::AecSectionProfileDuplicate))
             }),
             (!is_new).then(|| {
                 button(text(t!("Delete")).size(11))
                     .style(iced::widget::button::danger)
                     .padding([5, 12])
-                    .on_press(Message::Aec(AecMessage::AecSectionProfileDelete))
+                    .on_press(crate::app::aec::msg(AecMessage::AecSectionProfileDelete))
             }),
         ]
         .spacing(8)
@@ -151,7 +151,7 @@ fn form_view<'a>(form: SectionProfileFormState<'a>) -> Element<'a, Message> {
         shapes,
         |(_, label): &(AecSectionProfileShape, String)| label.clone(),
     )
-    .on_select(|(shape, _)| Message::Aec(AecMessage::AecSectionProfileShapeChanged(shape)))
+    .on_select(|(shape, _)| crate::app::aec::msg(AecMessage::AecSectionProfileShapeChanged(shape)))
     .text_size(11)
     .width(220);
 
@@ -159,7 +159,7 @@ fn form_view<'a>(form: SectionProfileFormState<'a>) -> Element<'a, Message> {
         row![
             text(t!("Name")).size(10).style(muted).width(100),
             text_input("", form.name)
-                .on_input(|value| Message::Aec(AecMessage::AecSectionProfileNameChanged(value)))
+                .on_input(|value| crate::app::aec::msg(AecMessage::AecSectionProfileNameChanged(value)))
                 .size(11)
                 .padding([4, 6]),
         ]
@@ -216,7 +216,7 @@ fn form_view<'a>(form: SectionProfileFormState<'a>) -> Element<'a, Message> {
             fields.push(text(info).size(11).style(muted)).push(
                 button(text(tr!("aec", "section-profile-pick-button")).size(11))
                     .padding([4, 8])
-                    .on_press(Message::Aec(AecMessage::AecSectionProfilePickFromDrawing)),
+                    .on_press(crate::app::aec::msg(AecMessage::AecSectionProfilePickFromDrawing)),
             )
         }
     };
@@ -246,7 +246,7 @@ fn dimension_row<'a>(label: String, field: &'static str, value: &'a str) -> Elem
         text(label).size(10).style(muted).width(100),
         text_input("0.070", value)
             .on_input(
-                move |value| Message::Aec(AecMessage::AecSectionProfileDimensionChanged(
+                move |value| crate::app::aec::msg(AecMessage::AecSectionProfileDimensionChanged(
                     field.to_string(),
                     value,
                 ))

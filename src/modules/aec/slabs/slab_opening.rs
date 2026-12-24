@@ -16,17 +16,17 @@ use glam::DVec3;
 use std::f64::consts::PI;
 
 use crate::command::{CadCommand, CmdOption, CmdResult, LiveCommandField, LiveCommandProperties, LiveFieldValue, WorkingPlane};
-use crate::modules::aec::engine::geometry::{point_in_polygon, signed_area};
-use crate::modules::aec::engine::slab_opening::{SlabOpening, SlabOpeningDepth, SlabOpeningKind};
-use crate::modules::aec::engine::slab_package::{
+use crate::app::aec::engine::geometry::{point_in_polygon, signed_area};
+use crate::app::aec::engine::slab_opening::{SlabOpening, SlabOpeningDepth, SlabOpeningKind};
+use crate::app::aec::engine::slab_package::{
     resolve_slab_package, AEC_SLAB_OPENING_LAYER,
 };
-use crate::modules::aec::engine::slab_regen::regenerate_slab_opening_representation;
-use crate::modules::aec::engine::slab_xdata::{
+use crate::app::aec::engine::slab_regen::regenerate_slab_opening_representation;
+use crate::app::aec::engine::slab_xdata::{
     add_slab_opening_handle, slab_from_entity, slab_opening_from_entity, slab_opening_record,
     write_slab_opening_record,
 };
-use crate::modules::aec::engine::{self, StyleLibrary};
+use crate::app::aec::engine::{self, StyleLibrary};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -110,7 +110,7 @@ impl SlabOpeningCommand {
         let local_pt = self.plane.to_local(world_pt);
         let pt2d = (local_pt.x, local_pt.y);
 
-        for entity in scene.document.entities() {
+        for entity in scene.session.document.entities() {
             let handle = entity.common().handle;
             if let Some(_slab) = slab_from_entity(entity) {
                 if let EntityType::LwPolyline(pl) = entity {
@@ -126,7 +126,7 @@ impl SlabOpeningCommand {
             }
         }
         // Fallback: return the first slab carrier in the scene if available
-        for entity in scene.document.entities() {
+        for entity in scene.session.document.entities() {
             if slab_from_entity(entity).is_some() {
                 return Some(entity.common().handle);
             }
@@ -143,7 +143,7 @@ impl SlabOpeningCommand {
         let Some(host_h) = self.host_slab else {
             return Err(crate::t!("No host slab selected for opening.").into_owned());
         };
-        let Some(host_entity) = scene.document.get_entity(host_h) else {
+        let Some(host_entity) = scene.session.document.get_entity(host_h) else {
             return Err(crate::tf!("Host slab {host_h} does not exist.").into_owned());
         };
         if slab_from_entity(host_entity).is_none() {
@@ -176,8 +176,8 @@ impl SlabOpeningCommand {
         };
 
         let handle = scene.add_entity(entity);
-        write_slab_opening_record(&mut scene.document, handle, &opening);
-        add_slab_opening_handle(&mut scene.document, host_h, handle);
+        write_slab_opening_record(&mut scene.session.document, handle, &opening);
+        add_slab_opening_handle(&mut scene.session.document, host_h, handle);
 
         // Regenerate opening 2D DIN 1356 symbols and host slab cutout
         let _ = regenerate_slab_opening_representation(scene, handle, self.library.as_ref(), None);
@@ -551,13 +551,10 @@ impl CadCommand for SlabOpeningCommand {
         self.host_slab.is_none()
     }
 
-    fn entity_pick_highlights_hover(&self) -> bool {
-        self.host_slab.is_none()
-    }
 
     fn entity_pick_hover_highlights_handle(&self, scene: &Scene, handle: Handle) -> bool {
         let owner = resolve_slab_package(scene, handle);
-        scene.document.get_entity(owner).and_then(slab_from_entity).is_some()
+        scene.session.document.get_entity(owner).and_then(slab_from_entity).is_some()
     }
 
     fn on_entity_pick(&mut self, handle: Handle, _pt: DVec3) -> CmdResult {
@@ -575,13 +572,13 @@ impl CadCommand for SlabOpeningCommand {
             let Some(host) = self.host_slab.map(|picked| resolve_slab_package(scene, picked)) else {
                 continue;
             };
-            if scene.document.get_entity(host).and_then(slab_from_entity).is_none() {
+            if scene.session.document.get_entity(host).and_then(slab_from_entity).is_none() {
                 continue;
             }
-            if let Some(mut opening) = scene.document.get_entity(h).and_then(slab_opening_from_entity) {
+            if let Some(mut opening) = scene.session.document.get_entity(h).and_then(slab_opening_from_entity) {
                 opening.host_slab = host;
-                write_slab_opening_record(&mut scene.document, h, &opening);
-                add_slab_opening_handle(&mut scene.document, host, h);
+                write_slab_opening_record(&mut scene.session.document, h, &opening);
+                add_slab_opening_handle(&mut scene.session.document, host, h);
             }
             let _ = regenerate_slab_opening_representation(scene, h, self.library.as_ref(), None);
         }
@@ -681,6 +678,18 @@ impl CadCommand for SlabOpeningCommand {
         let _ = changed;
         CmdResult::NeedPoint
     }
+    fn entity_pick_options(&self) -> Option<&dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+    fn entity_pick_options_mut(&mut self) -> Option<&mut dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+}
+
+impl crate::command::EntityPickOptions for SlabOpeningCommand {
+    fn entity_pick_highlights_hover(&self) -> bool {
+        self.host_slab.is_none()
+    }
 }
 
 impl SlabOpeningCommand {
@@ -712,7 +721,7 @@ impl SlabOpeningCommand {
         self.rect_corner = None;
         self.circle_center = None;
 
-        CmdResult::CommitEntity(entity)
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity))
     }
 }
 
@@ -721,8 +730,8 @@ inventory::submit!(crate::command::CommandRegistration { names: &["AEC_SLABOPENI
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::slab::Slab;
-    use crate::modules::aec::engine::slab_xdata::{slab_from_entity, slab_opening_from_entity, write_slab_record};
+    use crate::app::aec::engine::slab::Slab;
+    use crate::app::aec::engine::slab_xdata::{slab_from_entity, slab_opening_from_entity, write_slab_record};
 
     #[test]
     fn test_slab_opening_commit_and_cutout() {
@@ -739,7 +748,7 @@ mod tests {
         let slab_h = scene.add_entity(EntityType::LwPolyline(pl));
 
         let slab = Slab::new("style_slab_concrete_20", 0);
-        write_slab_record(&mut scene.document, slab_h, &slab);
+        write_slab_record(&mut scene.session.document, slab_h, &slab);
 
         // 2. Commit an opening inside the slab
         let mut cmd = SlabOpeningCommand::new_with_library(Some(lib)).with_host_slab(slab_h);
@@ -747,13 +756,13 @@ mod tests {
         let op_h = cmd.commit_opening(&mut scene, &opening_boundary).expect("commit opening");
 
         // 3. Verify opening XDATA and linkage
-        let op_entity = scene.document.get_entity(op_h).expect("get opening entity");
+        let op_entity = scene.session.document.get_entity(op_h).expect("get opening entity");
         let op = slab_opening_from_entity(op_entity).expect("parse opening");
         assert_eq!(op.host_slab, slab_h);
         assert_eq!(op.kind, SlabOpeningKind::Stairwell);
         assert_eq!(op.boundary.len(), 4);
 
-        let updated_slab_entity = scene.document.get_entity(slab_h).expect("get slab entity");
+        let updated_slab_entity = scene.session.document.get_entity(slab_h).expect("get slab entity");
         let updated_slab = slab_from_entity(updated_slab_entity).expect("parse slab");
         assert!(updated_slab.opening_handles.contains(&op_h));
     }

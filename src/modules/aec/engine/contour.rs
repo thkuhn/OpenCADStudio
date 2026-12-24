@@ -226,7 +226,7 @@ pub fn closed_layer_footprint(b1: &OffsetPolyline, b2: &OffsetPolyline) -> Offse
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::arc::{bulge_to_arc, arc_point_at};
+    use crate::app::aec::engine::arc::{bulge_to_arc, arc_point_at};
     use std::f64::consts::PI;
 
     fn approx(a: f64, b: f64) -> bool {

@@ -186,9 +186,9 @@ pub(super) fn wall_axis_and_bulges(scene: &Scene, h: Handle) -> (Vec<DVec3>, Vec
 }
 
 pub(super) fn wall_contours_with_bulges(scene: &Scene, h: Handle) -> Vec<Vec<(f64, f64, f64)>> {
-    let wall = wall_from_entity(scene.document.get_entity(h).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(h).unwrap()).unwrap();
     wall.derived_handles.iter().filter_map(|child| {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*child) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*child) {
             Some(pl.vertices.iter().map(|v| (v.location.x, v.location.y, v.bulge)).collect())
         } else {
             None

@@ -7,7 +7,7 @@ use iced::{Background, Border, Color, Element, Fill, Theme};
 
 use super::super::aec_ui_util::{list_style, muted, no_matches, section_title};
 use crate::app::Message;
-use crate::modules::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::engine::style_common::StyleOrigin;
 use crate::t;
 
 /// One row of the list, independent of the style kind.

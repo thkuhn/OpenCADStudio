@@ -78,10 +78,10 @@ pub fn contour_from_entity(
         }
         _ => return Err(PickError::Unsupported),
     };
-    let profile = crate::modules::aec::engine::section_profile::SectionProfile::new(
+    let profile = crate::app::aec::engine::section_profile::SectionProfile::new(
         "pick",
         "pick",
-        crate::modules::aec::engine::section_profile::SectionShape::Contour {
+        crate::app::aec::engine::section_profile::SectionShape::Contour {
             vertices: vertices.clone(),
         },
     );
@@ -168,7 +168,7 @@ impl OpenCADStudio {
                 .push_error(crate::t!("AEC_SECTIONPROFILE_PICK: malformed arguments.").as_ref());
             return Task::none();
         };
-        let result = match self.tabs[tab].scene.document.get_entity(Handle::new(raw)) {
+        let result = match self.tabs[tab].scene.session.document.get_entity(Handle::new(raw)) {
             Some(entity) => contour_from_entity(entity, (x, y)),
             None => Err(PickError::Unsupported),
         };
@@ -176,7 +176,7 @@ impl OpenCADStudio {
             Ok(vertices) => {
                 self.aec_refresh_combined_style_library();
                 let styles = &mut self.aec.styles;
-                styles.node = crate::modules::aec::ui::style_manager::StylesNode::Profiles;
+                styles.node = crate::app::aec::ui::style_manager::StylesNode::Profiles;
                 styles.section_profile_selected = None;
                 styles.section_profile_editing_id = None;
                 styles.section_profile_form_open = true;
@@ -185,7 +185,7 @@ impl OpenCADStudio {
                     styles.section_profile_name = "Contour".into();
                 }
                 self.active_modal =
-                    Some(crate::app::ModalKind::Aec(crate::app::AecModalKind::Styles));
+                    Some(crate::app::aec::ui::modal(crate::app::AecModalKind::Styles));
                 self.command_line
                     .push_info(crate::t!("Profile taken from drawing object.").as_ref());
             }
@@ -254,8 +254,8 @@ mod tests {
         let h = app.tabs[0].scene.add_entity(EntityType::Circle(c));
         let _ = app.aec_section_profile_pick_do(0, &format!("{}|5|5", h.value()));
         assert!(matches!(
-            app.active_modal,
-            Some(crate::app::ModalKind::Aec(crate::app::AecModalKind::Styles))
+            crate::app::aec::ui::open_modal(app.active_modal.clone()),
+            Some(crate::app::AecModalKind::Styles)
         ));
         assert!(app.aec.styles.section_profile_form_open);
         assert_eq!(

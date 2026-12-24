@@ -8,25 +8,25 @@ use uuid::Uuid;
 
 use crate::app::{Message, OpenCADStudio};
 use crate::command::CadCommand;
-use crate::modules::aec::engine::join_ops::aec_walljoin_do;
-use crate::modules::aec::engine::storey_xdata::{linked_storey, write_storey_link};
-use crate::modules::aec::engine::xdata::ensure_wall_app_id;
-use crate::modules::aec::engine::wall_package::{is_wall_pick_target, resolve_wall_package};
-use crate::modules::aec::engine::wall_regen::toggle_controlplanes_layer;
-use crate::modules::aec::ifc::export::aec_ifc_export;
-use crate::modules::aec::walls::refresh::aec_wall_refresh;
-use crate::modules::aec::walls::extend::aec_wallextend_do;
-use crate::modules::aec::walls::window::aec_wallopening_do;
-use crate::modules::aec::walls::reverse::aec_wallreverse_do;
-use crate::modules::aec::walls::wall::WallCommand;
-use crate::modules::aec::slabs::slab::{aec_slab_autodetect_do, aec_slab_convert_do, SlabCommand};
-use crate::modules::aec::slabs::slab_opening::SlabOpeningCommand;
-use crate::modules::aec::rooms::room::RoomCommand;
-use crate::modules::aec::engine::project::{ProjectFile, StoreyRef};
-use crate::modules::aec::message::AecMessage;
-use crate::modules::aec::ui::style_manager::StylesNode;
-use crate::modules::aec::walls::reverse::WallReverseCommand;
-use crate::modules::aec::walls::{WallExtendCommand, WallJoinCommand, WallOpeningCommand};
+use crate::app::aec::engine::join_ops::aec_walljoin_do;
+use crate::app::aec::engine::storey_xdata::{linked_storey, write_storey_link};
+use crate::app::aec::engine::xdata::ensure_wall_app_id;
+use crate::app::aec::engine::wall_package::{is_wall_pick_target, resolve_wall_package};
+use crate::app::aec::engine::wall_regen::toggle_controlplanes_layer;
+use crate::app::aec::ifc::export::aec_ifc_export;
+use crate::app::aec::walls::refresh::aec_wall_refresh;
+use crate::app::aec::walls::extend::aec_wallextend_do;
+use crate::app::aec::walls::window::aec_wallopening_do;
+use crate::app::aec::walls::reverse::aec_wallreverse_do;
+use crate::app::aec::walls::wall::WallCommand;
+use crate::app::aec::slabs::slab::{aec_slab_autodetect_do, aec_slab_convert_do, SlabCommand};
+use crate::app::aec::slabs::slab_opening::SlabOpeningCommand;
+use crate::app::aec::rooms::room::RoomCommand;
+use crate::app::aec::engine::project::{ProjectFile, StoreyRef};
+use crate::app::aec::message::AecMessage;
+use crate::app::aec::ui::style_manager::StylesNode;
+use crate::app::aec::walls::reverse::WallReverseCommand;
+use crate::app::aec::walls::{WallExtendCommand, WallJoinCommand, WallOpeningCommand};
 
 /// Construct an interactive AEC `CadCommand` by verb name.
 ///
@@ -43,24 +43,24 @@ pub fn spawn_command(name: &str) -> Option<Box<dyn CadCommand>> {
         "AEC_OPENING" => Some(Box::new(WallOpeningCommand::new_opening())),
         "AEC_SLAB" => Some(Box::new(SlabCommand::new())),
         "AEC_SLABOPENING" => Some(Box::new(SlabOpeningCommand::new())),
-        "AEC_ROOM" | "AEC_ROOM_PICK" => Some(Box::new(RoomCommand::new().with_mode(crate::modules::aec::rooms::room::RoomDrawMode::PickPoint))),
-        "AEC_ROOM_RECT" => Some(Box::new(RoomCommand::new().with_mode(crate::modules::aec::rooms::room::RoomDrawMode::Rectangle))),
-        "AEC_ROOM_POLY" => Some(Box::new(RoomCommand::new().with_mode(crate::modules::aec::rooms::room::RoomDrawMode::Polygon))),
-        "AEC_ROOM_OBJECT" => Some(Box::new(RoomCommand::new().with_mode(crate::modules::aec::rooms::room::RoomDrawMode::SelectPolyline))),
-        "AEC_ROOMSCHEDULE" => Some(Box::new(crate::modules::aec::rooms::schedule::RoomScheduleCommand::new())),
-        "AEC_PLANE_3POINT" => Some(Box::new(crate::modules::aec::project::plane_3point::Plane3PointCommand::new())),
-        "AEC_PLANE_FACET" => Some(Box::new(crate::modules::aec::project::plane_facet::PlaneFacetCommand::new())),
-        "AEC_PLANE_ASSIGN" => Some(Box::new(crate::modules::aec::project::plane_assign::PlaneAssignCommand::new())),
+        "AEC_ROOM" | "AEC_ROOM_PICK" => Some(Box::new(RoomCommand::new().with_mode(crate::app::aec::rooms::room::RoomDrawMode::PickPoint))),
+        "AEC_ROOM_RECT" => Some(Box::new(RoomCommand::new().with_mode(crate::app::aec::rooms::room::RoomDrawMode::Rectangle))),
+        "AEC_ROOM_POLY" => Some(Box::new(RoomCommand::new().with_mode(crate::app::aec::rooms::room::RoomDrawMode::Polygon))),
+        "AEC_ROOM_OBJECT" => Some(Box::new(RoomCommand::new().with_mode(crate::app::aec::rooms::room::RoomDrawMode::SelectPolyline))),
+        "AEC_ROOMSCHEDULE" => Some(Box::new(crate::app::aec::rooms::schedule::RoomScheduleCommand::new())),
+        "AEC_PLANE_3POINT" => Some(Box::new(crate::app::aec::project::plane_3point::Plane3PointCommand::new())),
+        "AEC_PLANE_FACET" => Some(Box::new(crate::app::aec::project::plane_facet::PlaneFacetCommand::new())),
+        "AEC_PLANE_ASSIGN" => Some(Box::new(crate::app::aec::project::plane_assign::PlaneAssignCommand::new())),
         "AEC_SECTIONPROFILE_PICK" => Some(Box::new(
-            crate::modules::aec::styles::section_profile_pick::SectionProfilePickCommand::new(),
+            crate::app::aec::styles::section_profile_pick::SectionProfilePickCommand::new(),
         )),
-        "AEC_SECTION" => Some(Box::new(crate::modules::aec::views::SectionCommand::new())),
-        "AEC_ELEVATION" => Some(Box::new(crate::modules::aec::views::ElevationCommand::new())),
-        "AEC_FLOORPLAN" => Some(Box::new(crate::modules::aec::views::FloorPlanCommand::new_floorplan())),
-        "AEC_RCP" => Some(Box::new(crate::modules::aec::views::FloorPlanCommand::new_rcp())),
-        "AEC_VIEWUPDATE" => Some(Box::new(crate::modules::aec::views::ViewUpdateCommand::new())),
-        "AEC_PLACE_VIEW" => Some(Box::new(crate::modules::aec::views::PlaceViewCommand::new())),
-        "AEC_TITLEBLOCK" => Some(Box::new(crate::modules::aec::views::TitleBlockCommand::new())),
+        "AEC_SECTION" => Some(Box::new(crate::app::aec::views::SectionCommand::new())),
+        "AEC_ELEVATION" => Some(Box::new(crate::app::aec::views::ElevationCommand::new())),
+        "AEC_FLOORPLAN" => Some(Box::new(crate::app::aec::views::FloorPlanCommand::new_floorplan())),
+        "AEC_RCP" => Some(Box::new(crate::app::aec::views::FloorPlanCommand::new_rcp())),
+        "AEC_VIEWUPDATE" => Some(Box::new(crate::app::aec::views::ViewUpdateCommand::new())),
+        "AEC_PLACE_VIEW" => Some(Box::new(crate::app::aec::views::PlaceViewCommand::new())),
+        "AEC_TITLEBLOCK" => Some(Box::new(crate::app::aec::views::TitleBlockCommand::new())),
         _ => None,
     }
 }
@@ -69,24 +69,24 @@ fn view_display_context(
     app: &OpenCADStudio,
     tab: usize,
 ) -> (
-    crate::modules::aec::engine::library::DisplayConfigLibrary,
-    crate::modules::aec::engine::library::StyleLibrary,
+    crate::app::aec::engine::library::DisplayConfigLibrary,
+    crate::app::aec::engine::library::StyleLibrary,
     Option<String>,
 ) {
     let project = app.aec.aec_project_explorer_file.as_ref();
     (
-        crate::modules::aec::engine::project::resolve_display_config_library(project),
-        crate::modules::aec::engine::project::resolve_style_library(project),
+        crate::app::aec::engine::project::resolve_display_config_library(project),
+        crate::app::aec::engine::project::resolve_style_library(project),
         app.aec_tab_display_state(tab).0,
     )
 }
 
 fn active_plan_stage_value(app: &OpenCADStudio, tab: usize) -> Option<String> {
-    let library = crate::modules::aec::engine::project::resolve_display_config_library(
+    let library = crate::app::aec::engine::project::resolve_display_config_library(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     let active_name = app.aec_tab_display_state(tab).0;
-    crate::modules::aec::views::title_block::active_stage_value(&library, active_name.as_deref())
+    crate::app::aec::views::title_block::active_stage_value(&library, active_name.as_deref())
 }
 
 /// One-shot / interactive AEC dispatch. `None` means core should keep looking.
@@ -99,13 +99,13 @@ pub(crate) fn try_dispatch(
         return None;
     }
     match cmd {
-        "AEC_STYLES" => Some(Task::done(Message::Aec(AecMessage::AecStylesOpen(
+        "AEC_STYLES" => Some(Task::done(crate::app::aec::msg(AecMessage::AecStylesOpen(
             Default::default(),
         )))),
-        "AEC_MATERIALMANAGER" => Some(Task::done(Message::Aec(AecMessage::AecStylesOpen(
+        "AEC_MATERIALMANAGER" => Some(Task::done(crate::app::aec::msg(AecMessage::AecStylesOpen(
             StylesNode::Materials,
         )))),
-        "AEC_SECTIONPROFILEMANAGER" => Some(Task::done(Message::Aec(
+        "AEC_SECTIONPROFILEMANAGER" => Some(Task::done(crate::app::aec::msg(
             AecMessage::AecStylesOpen(StylesNode::Profiles),
         ))),
         "AEC_SECTIONPROFILE_PICK" => Some(install_spawned(app, tab, cmd, "AEC_SECTIONPROFILE_PICK")),
@@ -115,24 +115,24 @@ pub(crate) fn try_dispatch(
             let finish = app.finish_dispatch(cmd);
             Some(Task::batch([pick, finish]))
         }
-        "AEC_PROJECTEXPLORER" => Some(Task::done(Message::Aec(AecMessage::AecProjectExplorerOpen))),
+        "AEC_PROJECTEXPLORER" => Some(Task::done(crate::app::aec::msg(AecMessage::AecProjectExplorerOpen))),
         "AEC_STOREY" => Some(dispatch_storey(app, tab, cmd)),
-        "AEC_STYLEMANAGER" => Some(Task::done(Message::Aec(AecMessage::AecStylesOpen(
+        "AEC_STYLEMANAGER" => Some(Task::done(crate::app::aec::msg(AecMessage::AecStylesOpen(
             StylesNode::Wall,
         )))),
-        "AEC_OPENINGSTYLEMANAGER" => Some(Task::done(Message::Aec(AecMessage::AecStylesOpen(
+        "AEC_OPENINGSTYLEMANAGER" => Some(Task::done(crate::app::aec::msg(AecMessage::AecStylesOpen(
             StylesNode::Opening,
         )))),
-        "AEC_SLABSTYLEMANAGER" => Some(Task::done(Message::Aec(AecMessage::AecStylesOpen(
+        "AEC_SLABSTYLEMANAGER" => Some(Task::done(crate::app::aec::msg(AecMessage::AecStylesOpen(
             StylesNode::Slab,
         )))),
-        "AEC_SLABSTRUCTURALSTYLEMANAGER" => Some(Task::done(Message::Aec(
+        "AEC_SLABSTRUCTURALSTYLEMANAGER" => Some(Task::done(crate::app::aec::msg(
             AecMessage::AecStylesOpen(StylesNode::SlabStructural),
         ))),
-        "AEC_FLOORFINISHSTYLEMANAGER" => Some(Task::done(Message::Aec(
+        "AEC_FLOORFINISHSTYLEMANAGER" => Some(Task::done(crate::app::aec::msg(
             AecMessage::AecStylesOpen(StylesNode::FloorFinish),
         ))),
-        "AEC_PLANMANAGER" => Some(Task::done(Message::Aec(AecMessage::AecPlanManagerOpen))),
+        "AEC_PLANMANAGER" => Some(Task::done(crate::app::aec::msg(AecMessage::AecPlanManagerOpen))),
         "AEC_CONTROLPLANES" => Some(dispatch_control_planes(app, tab)),
         "AEC_WALL" => Some(dispatch_wall(app, tab, cmd)),
         "AEC_WALLJOIN" => Some(dispatch_walljoin(app, tab, cmd)),
@@ -160,7 +160,7 @@ pub(crate) fn try_dispatch(
             if let (Some(x), Some(y)) = (values.next(), values.next()) {
                 if let (Ok(x), Ok(y)) = (x.parse::<f64>(), y.parse::<f64>()) {
                     let active_stage = active_plan_stage_value(app, tab);
-                    let handle = crate::modules::aec::views::title_block::aec_title_block_at_point(
+                    let handle = crate::app::aec::views::title_block::aec_title_block_at_point(
                         &mut app.tabs[tab].scene,
                         acadrust::types::Vector3::new(x, y, 0.0),
                         active_stage.as_deref(),
@@ -200,7 +200,7 @@ pub(crate) fn try_dispatch(
             Some(app.finish_dispatch(cmd))
         }
         "AEC_WALL_REFRESH" => {
-            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+            let style_library = crate::app::aec::engine::project::resolve_style_library(
                 app.aec.aec_project_explorer_file.as_ref(),
             );
             aec_wall_refresh(
@@ -210,10 +210,10 @@ pub(crate) fn try_dispatch(
             );
             Some(app.finish_dispatch(cmd))
         }
-        "AEC_ROOM" | "AEC_ROOM_PICK" => Some(dispatch_room(app, tab, cmd, crate::modules::aec::rooms::room::RoomDrawMode::PickPoint)),
-        "AEC_ROOM_RECT" => Some(dispatch_room(app, tab, cmd, crate::modules::aec::rooms::room::RoomDrawMode::Rectangle)),
-        "AEC_ROOM_POLY" => Some(dispatch_room(app, tab, cmd, crate::modules::aec::rooms::room::RoomDrawMode::Polygon)),
-        "AEC_ROOM_OBJECT" => Some(dispatch_room(app, tab, cmd, crate::modules::aec::rooms::room::RoomDrawMode::SelectPolyline)),
+        "AEC_ROOM" | "AEC_ROOM_PICK" => Some(dispatch_room(app, tab, cmd, crate::app::aec::rooms::room::RoomDrawMode::PickPoint)),
+        "AEC_ROOM_RECT" => Some(dispatch_room(app, tab, cmd, crate::app::aec::rooms::room::RoomDrawMode::Rectangle)),
+        "AEC_ROOM_POLY" => Some(dispatch_room(app, tab, cmd, crate::app::aec::rooms::room::RoomDrawMode::Polygon)),
+        "AEC_ROOM_OBJECT" => Some(dispatch_room(app, tab, cmd, crate::app::aec::rooms::room::RoomDrawMode::SelectPolyline)),
         "AEC_ROOMSCHEDULE" => Some(install_spawned(app, tab, cmd, "AEC_ROOMSCHEDULE")),
         cmd if cmd.starts_with("AEC_ROOMSCHEDULE_DO ") => {
             let args = cmd["AEC_ROOMSCHEDULE_DO ".len()..].to_string();
@@ -225,12 +225,12 @@ pub(crate) fn try_dispatch(
             };
             let at = acadrust::types::Vector3::new(x, y, 0.0);
             let active_stage = active_plan_stage_value(app, tab);
-            if let Some(handle) = crate::modules::aec::rooms::schedule::aec_room_schedule_at_point_with_stage(
+            if let Some(handle) = crate::app::aec::rooms::schedule::aec_room_schedule_at_point_with_stage(
                 &mut app.tabs[tab].scene,
                 at,
                 active_stage.as_deref(),
             ) {
-                let count = crate::modules::aec::rooms::schedule::collect_all_rooms(&app.tabs[tab].scene).len();
+                let count = crate::app::aec::rooms::schedule::collect_all_rooms(&app.tabs[tab].scene).len();
                 app.command_line.push_info(&crate::tr!(
                     "aec",
                     "schedule-created",
@@ -319,7 +319,7 @@ pub(crate) fn try_dispatch(
         }
         cmd if cmd.starts_with("AEC_WALLOPENING_DO ") => {
             let args = cmd["AEC_WALLOPENING_DO ".len()..].to_string();
-            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+            let style_library = crate::app::aec::engine::project::resolve_style_library(
                 app.aec.aec_project_explorer_file.as_ref(),
             );
             let (display_rules, style_substitutions) =
@@ -344,7 +344,7 @@ pub(crate) fn try_dispatch(
         }
         cmd if cmd.starts_with("AEC_SLAB_CONVERT_DO ") => {
             let args = cmd["AEC_SLAB_CONVERT_DO ".len()..].to_string();
-            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+            let style_library = crate::app::aec::engine::project::resolve_style_library(
                 app.aec.aec_project_explorer_file.as_ref(),
             );
             aec_slab_convert_do(
@@ -358,7 +358,7 @@ pub(crate) fn try_dispatch(
         }
         cmd if cmd.starts_with("AEC_SLAB_AUTODETECT_DO ") => {
             let args = cmd["AEC_SLAB_AUTODETECT_DO ".len()..].to_string();
-            let style_library = crate::modules::aec::engine::project::resolve_style_library(
+            let style_library = crate::app::aec::engine::project::resolve_style_library(
                 app.aec.aec_project_explorer_file.as_ref(),
             );
             aec_slab_autodetect_do(
@@ -405,7 +405,7 @@ pub(crate) fn try_dispatch(
                         .and_then(|b| b.storeys.iter_mut().find(|s| s.id == sid));
                 }
             }
-            crate::modules::aec::project::plane_3point::aec_plane_3point_do(
+            crate::app::aec::project::plane_3point::aec_plane_3point_do(
                 &mut app.tabs[tab].scene,
                 &mut app.command_line,
                 storey_opt,
@@ -418,7 +418,7 @@ pub(crate) fn try_dispatch(
         cmd if cmd.starts_with("AEC_SECTION_DO ") => {
             let args = cmd["AEC_SECTION_DO ".len()..].to_string();
             let (display_config_library, style_library, active_name) = view_display_context(app, tab);
-            crate::modules::aec::views::aec_section_do(
+            crate::app::aec::views::aec_section_do(
                 &mut app.tabs[tab].scene,
                 &mut app.command_line,
                 &args,
@@ -432,7 +432,7 @@ pub(crate) fn try_dispatch(
         cmd if cmd.starts_with("AEC_ELEVATION_DO ") => {
             let args = cmd["AEC_ELEVATION_DO ".len()..].to_string();
             let (display_config_library, style_library, active_name) = view_display_context(app, tab);
-            crate::modules::aec::views::aec_elevation_do(
+            crate::app::aec::views::aec_elevation_do(
                 &mut app.tabs[tab].scene,
                 &mut app.command_line,
                 &args,
@@ -446,7 +446,7 @@ pub(crate) fn try_dispatch(
         cmd if cmd.starts_with("AEC_FLOORPLAN_DO ") => {
             let args = cmd["AEC_FLOORPLAN_DO ".len()..].to_string();
             let (display_config_library, style_library, active_name) = view_display_context(app, tab);
-            crate::modules::aec::views::aec_floorplan_do(
+            crate::app::aec::views::aec_floorplan_do(
                 &mut app.tabs[tab].scene,
                 &mut app.command_line,
                 &args,
@@ -491,11 +491,11 @@ fn dispatch_control_planes(app: &mut OpenCADStudio, tab: usize) -> Task<Message>
                     .find(|b| b.id == bid)
                     .and_then(|b| b.storeys.iter_mut().find(|s| s.id == sid))
                 {
-                    crate::modules::aec::project::drawing_sync::sync_storey_planes_from_drawing(
+                    crate::app::aec::project::drawing_sync::sync_storey_planes_from_drawing(
                         &app.tabs[tab].scene,
                         storey,
                     );
-                    crate::modules::aec::project::preview::regenerate_control_plane_previews(
+                    crate::app::aec::project::preview::regenerate_control_plane_previews(
                         &mut app.tabs[tab].scene,
                         storey,
                     );
@@ -519,8 +519,8 @@ fn dispatch_wall(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Message
         // that the verb was unmatched and can fall into autocomplete.
         return Task::none();
     }
-    ensure_wall_app_id(&mut app.tabs[tab].scene.document);
-    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+    ensure_wall_app_id(&mut app.tabs[tab].scene.session.document);
+    let style_library = crate::app::aec::engine::project::resolve_style_library(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     let mut new_cmd = WallCommand::new()
@@ -568,7 +568,7 @@ fn dispatch_opening(
     cmd: &str,
     new_cmd: WallOpeningCommand,
 ) -> Task<Message> {
-    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+    let style_library = crate::app::aec::engine::project::resolve_style_library(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     let new_cmd = new_cmd.with_library(style_library);
@@ -579,7 +579,7 @@ fn dispatch_opening(
 }
 
 fn dispatch_slab(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Message> {
-    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+    let style_library = crate::app::aec::engine::project::resolve_style_library(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     let new_cmd = SlabCommand::new().with_library(style_library);
@@ -590,7 +590,7 @@ fn dispatch_slab(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Message
 }
 
 fn dispatch_section(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Message> {
-    let new_cmd = crate::modules::aec::views::SectionCommand::new_with_project(
+    let new_cmd = crate::app::aec::views::SectionCommand::new_with_project(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     app.command_line.push_info(&new_cmd.prompt());
@@ -600,7 +600,7 @@ fn dispatch_section(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Mess
 }
 
 fn dispatch_elevation(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Message> {
-    let new_cmd = crate::modules::aec::views::ElevationCommand::new_with_project(
+    let new_cmd = crate::app::aec::views::ElevationCommand::new_with_project(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     app.command_line.push_info(&new_cmd.prompt());
@@ -613,9 +613,9 @@ fn dispatch_room(
     app: &mut OpenCADStudio,
     tab: usize,
     cmd: &str,
-    mode: crate::modules::aec::rooms::room::RoomDrawMode,
+    mode: crate::app::aec::rooms::room::RoomDrawMode,
 ) -> Task<Message> {
-    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+    let style_library = crate::app::aec::engine::project::resolve_style_library(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     let new_cmd = RoomCommand::new_with_library(Some(style_library))
@@ -631,7 +631,7 @@ fn dispatch_walljoin(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Mes
     // Context menu on a multi-wall selection never delivers a second pick.
     let wall_handles = selected_wall_handles(app, tab);
     if wall_handles.len() >= 2 {
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             app.aec.aec_project_explorer_file.as_ref(),
         );
         let (display_rules, style_substitutions) =
@@ -654,7 +654,7 @@ fn dispatch_walljoin(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Mes
 fn dispatch_wallreverse(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Message> {
     let wall_handles = selected_wall_handles(app, tab);
     if !wall_handles.is_empty() {
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             app.aec.aec_project_explorer_file.as_ref(),
         );
         let (display_rules, style_substitutions) =
@@ -677,7 +677,7 @@ fn dispatch_wallreverse(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<
 }
 
 fn dispatch_viewupdate(app: &mut OpenCADStudio, tab: usize, cmd: &str) -> Task<Message> {
-    let mut cmd_obj = crate::modules::aec::views::ViewUpdateCommand::new();
+    let mut cmd_obj = crate::app::aec::views::ViewUpdateCommand::new();
     cmd_obj.force_all = true;
     let (display_config_library, style_library, active_name) = view_display_context(app, tab);
     let count = cmd_obj.update_all(
@@ -702,7 +702,7 @@ fn dispatch_walljoin_do(
     cmd: &str,
     args: &str,
 ) -> Option<Task<Message>> {
-    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+    let style_library = crate::app::aec::engine::project::resolve_style_library(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     let join_handles: Vec<Handle> = args
@@ -734,7 +734,7 @@ fn dispatch_wallextend_do(
     cmd: &str,
     args: &str,
 ) -> Option<Task<Message>> {
-    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+    let style_library = crate::app::aec::engine::project::resolve_style_library(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     let first = args
@@ -766,7 +766,7 @@ fn dispatch_wallreverse_do(
     cmd: &str,
     args: &str,
 ) -> Option<Task<Message>> {
-    let style_library = crate::modules::aec::engine::project::resolve_style_library(
+    let style_library = crate::app::aec::engine::project::resolve_style_library(
         app.aec.aec_project_explorer_file.as_ref(),
     );
     let first = args
@@ -855,7 +855,7 @@ pub(crate) fn dispatch_plane_facet_do_helper(
     let coord_args: String;
 
     if first_token.contains('|') {
-        match crate::modules::aec::project::plane_facet::parse_plane_target(first_token) {
+        match crate::app::aec::project::plane_facet::parse_plane_target(first_token) {
             Ok(Some((bid, sid, pid))) => {
                 target_bid_sid = Some((bid, sid));
                 target_plane_id = Some(pid);
@@ -925,8 +925,8 @@ pub(crate) fn dispatch_plane_facet_do_helper(
             None
         };
 
-        let facet_opt = crate::modules::aec::project::plane_facet::aec_plane_facet_do(
-            preview_scene,
+        let facet_opt = crate::app::aec::project::plane_facet::aec_plane_facet_do(
+            preview_scene.map(|s| &mut **s),
             &mut app.command_line,
             Some(storey),
             target_plane_id,
@@ -944,8 +944,8 @@ pub(crate) fn dispatch_plane_facet_do_helper(
     if let Some((bid, sid)) = target_bid_sid {
         return (
             PlaneTargetDispatchOutcome::ReopenStoreySettings(bid, sid),
-            Task::done(crate::app::Message::Aec(
-                crate::modules::aec::message::AecMessage::AecStoreySettingsOpen(bid, sid),
+            Task::done(crate::app::aec::msg(
+                crate::app::aec::message::AecMessage::AecStoreySettingsOpen(bid, sid),
             )),
         );
     }
@@ -967,7 +967,7 @@ pub(crate) fn dispatch_plane_assign_do_helper(
     let mut target_plane_id = None;
     let mut target_bid_sid = None;
     if target_str.contains('|') {
-        match crate::modules::aec::project::plane_facet::parse_plane_target(target_str) {
+        match crate::app::aec::project::plane_facet::parse_plane_target(target_str) {
             Ok(Some((bid, sid, pid))) => {
                 target_bid_sid = Some((bid, sid));
                 target_plane_id = Some(pid);
@@ -1031,7 +1031,7 @@ pub(crate) fn dispatch_plane_assign_do_helper(
             .map(|p| drawing_path_matches_storey(p, &storey.drawing_path, base_dir))
             .unwrap_or(false);
 
-        let count = crate::modules::aec::project::plane_assign::aec_plane_assign_do(
+        let count = crate::app::aec::project::plane_assign::aec_plane_assign_do(
             &mut app.tabs[tab].scene,
             &mut app.command_line,
             Some(storey),
@@ -1051,8 +1051,8 @@ pub(crate) fn dispatch_plane_assign_do_helper(
     if let Some((bid, sid)) = target_bid_sid {
         return (
             PlaneTargetDispatchOutcome::ReopenStoreySettings(bid, sid),
-            Task::done(crate::app::Message::Aec(
-                crate::modules::aec::message::AecMessage::AecStoreySettingsOpen(bid, sid),
+            Task::done(crate::app::aec::msg(
+                crate::app::aec::message::AecMessage::AecStoreySettingsOpen(bid, sid),
             )),
         );
     }
@@ -1064,7 +1064,7 @@ fn drawing_path_matches_storey(
     drawing_path: &str,
     base_dir: Option<&Path>,
 ) -> bool {
-    crate::modules::aec::engine::project::storey_matches_drawing_path(
+    crate::app::aec::engine::project::storey_matches_drawing_path(
         drawing_path,
         base_dir,
         current,
@@ -1101,12 +1101,12 @@ fn sync_project_storey_link(
     tab: usize,
     storey: &StoreyRef,
 ) -> Option<Handle> {
-    let cached_storey = crate::modules::aec::engine::Storey::new(
+    let cached_storey = crate::app::aec::engine::Storey::new(
         storey.name.clone(),
         storey.derived_elevation(),
         storey.derived_height(),
     );
-    let link_is_current = linked_storey(&app.tabs.get(tab)?.scene.document)
+    let link_is_current = linked_storey(&app.tabs.get(tab)?.scene.session.document)
         .is_some_and(|(_, cached, id)| id == storey.id && cached == cached_storey);
     let handle = write_storey_link(&mut app.tabs.get_mut(tab)?.scene, storey);
     if !link_is_current {
@@ -1159,7 +1159,7 @@ fn resolve_control_plane_storey_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::project::Building;
+    use crate::app::aec::engine::project::Building;
     use std::path::PathBuf;
     use acadrust::types::Vector3;
     use acadrust::entities::EntityType;
@@ -1254,11 +1254,11 @@ mod tests {
 
         assert!(try_dispatch(&mut app, "AEC_STOREY", tab).is_some());
 
-        let linked = linked_storey(&app.tabs[tab].scene.document).unwrap();
+        let linked = linked_storey(&app.tabs[tab].scene.session.document).unwrap();
         assert_eq!(linked.2, storey_id);
         assert_eq!(linked.1.name, "EG");
         assert!(app.tabs[tab].dirty);
-        assert_eq!(app.tabs[tab].scene.document.entities().count(), 1);
+        assert_eq!(app.tabs[tab].scene.session.document.entities().count(), 1);
     }
 
     #[test]
@@ -1268,8 +1268,8 @@ mod tests {
 
         assert!(try_dispatch(&mut app, "AEC_STOREY", tab).is_some());
 
-        assert!(linked_storey(&app.tabs[tab].scene.document).is_none());
-        assert_eq!(app.tabs[tab].scene.document.entities().count(), 0);
+        assert!(linked_storey(&app.tabs[tab].scene.session.document).is_none());
+        assert_eq!(app.tabs[tab].scene.session.document.entities().count(), 0);
     }
 
     #[test]
@@ -1306,7 +1306,7 @@ mod tests {
         );
 
         let (storey_id_on_drawing, linked, linked_project_id) =
-            linked_storey(&app.tabs[tab].scene.document).unwrap();
+            linked_storey(&app.tabs[tab].scene.session.document).unwrap();
         assert_eq!(storey_id_on_drawing, 0);
         assert_eq!(linked_project_id, storey_id);
         assert_eq!(linked.name, "Current");
@@ -1385,7 +1385,7 @@ mod tests {
         project.buildings.push(b);
         app.aec.aec_project_explorer_file = Some(project);
 
-        let initial_entities_count = app.tabs[tab].scene.document.entities().count();
+        let initial_entities_count = app.tabs[tab].scene.session.document.entities().count();
 
         let cmd = format!("AEC_PLANE_FACET_DO {bid}|{sid}|{pid} 0.0 0.0 0.0 4.0 0.0 0.0 4.0 4.0 0.5");
         let (outcome, _task) = dispatch_plane_facet_do_helper(&mut app, tab, &cmd);
@@ -1414,7 +1414,7 @@ mod tests {
             "preview handle should be assigned when tab matches"
         );
         assert!(
-            app.tabs[tab].scene.document.entities().count() > initial_entities_count,
+            app.tabs[tab].scene.session.document.entities().count() > initial_entities_count,
             "preview entity should be generated in scene"
         );
         let saved = load_persisted_project(&project_path);
@@ -1598,7 +1598,7 @@ mod tests {
         project.buildings.push(b_b);
         app.aec.aec_project_explorer_file = Some(project);
 
-        let initial_entities_count = app.tabs[tab].scene.document.entities().count();
+        let initial_entities_count = app.tabs[tab].scene.session.document.entities().count();
 
         let cmd = format!("AEC_PLANE_FACET_DO {bid_b}|{sid_b}|{pid_b} 0.0 0.0 0.0 4.0 0.0 0.0 4.0 4.0 0.5");
         let (outcome, _task) = dispatch_plane_facet_do_helper(&mut app, tab, &cmd);
@@ -1613,7 +1613,7 @@ mod tests {
             "foreign tab must NOT be marked dirty even with identical filename"
         );
         assert_eq!(
-            app.tabs[tab].scene.document.entities().count(),
+            app.tabs[tab].scene.session.document.entities().count(),
             initial_entities_count,
             "foreign tab scene must not have preview entities added"
         );
@@ -1702,13 +1702,13 @@ mod tests {
 
         // Case 2: Foreign tab assignment (same filename EG.dwg in different folder HausB)
         app.tabs[tab].dirty = false;
-        let initial_entities = app.tabs[tab].scene.document.entities().count();
+        let initial_entities = app.tabs[tab].scene.session.document.entities().count();
         let cmd_foreign = format!("AEC_PLANE_ASSIGN_DO {bid_b}|{sid_b}|{pid_b} {}", poly_handle.value());
         let (outcome_f, _task) = dispatch_plane_assign_do_helper(&mut app, tab, &cmd_foreign);
         assert_eq!(outcome_f, PlaneTargetDispatchOutcome::ReopenStoreySettings(bid_b, sid_b));
         assert!(!app.tabs[tab].dirty, "foreign tab must NOT be dirty on assign");
         assert_eq!(
-            app.tabs[tab].scene.document.entities().count(),
+            app.tabs[tab].scene.session.document.entities().count(),
             initial_entities,
             "foreign tab scene must not have previews generated"
         );

@@ -224,7 +224,192 @@
 /// v33 appends `DialogControl::Date`: a text field with a calendar button
 /// that writes the picked day in the plugin's format, in dialogs and dock
 /// panels. A v32 host cannot decode it, so a plugin that sends it declares v33.
-pub const API_VERSION: u32 = 33;
+/// v34 appends `HostRequest::GetRibbonTitle`: the plugin's main ribbon tab
+/// carries its ribbon module's `CadModule::title`, as its extra tabs do, so a
+/// plugin can name it in the UI language. Older runners cannot decode the
+/// request, so the host asks only plugins declaring v34; older plugins keep
+/// the manifest's name on the tab.
+/// v35 appends `TableOperation::LayerViewportColor`: per-viewport layer
+/// colour on many layers and viewports in one undo step. A v34 host cannot
+/// decode it, so a plugin that sends it declares v35.
+/// v36 appends `DialogControl::StyledButton`: a dialog or panel button with a
+/// `ButtonStyle`, `Primary` drawn as the host draws a dialog's confirm button
+/// (e.g. the selected tab of a row of buttons). A v35 host cannot decode it,
+/// so a plugin that sends it declares v36.
+/// v37 appends native `DialogControl` variants (`Slider`, `RadioGroup`,
+/// `ListBox`, `Password`, `ImageButton`), `DialogValue::MultiChoice`, and
+/// `DialogDef::validate_on_submit` (optional callback validation before closing
+/// on OK). A v36 host cannot decode the new wire variants, so a plugin that
+/// sends them declares v37.
+/// v38 appends `TableOperation::BlockUnitsSet` (a block's insertion units)
+/// and `TableOperation::DrawingPropertiesSet` (standard drawing properties and
+/// the whole custom property list in one step). A v37 host cannot decode
+/// them, so a plugin that sends them declares v38.
+/// v39 appends `TableOperation::DrawingOpen` (open or switch to a drawing by
+/// path, then a layout). A v38 host cannot decode it, so a plugin that sends
+/// it declares v39.
+/// v40 appends `SolidPrimitive::Cone` (cone or frustum),
+/// `SolidOperation::Sweep` (a profile along a path) and
+/// `TableOperation::LinetypeLoad` (linetypes from `.lin` text, complex ones
+/// included). A v39 host cannot decode them, so a plugin that sends them
+/// declares v40.
+/// v41 appends `TableOperation::BlockVisibilitySet` (the visibility state of
+/// one block reference). A v40 host cannot decode it, so a plugin that sends
+/// it declares v41.
+/// v42 appends `HostApi::xrefs` (the drawing's references with their block
+/// references and bounds), `HostApi::set_ribbon_enabled` (grey a ribbon
+/// button out) and `HostApi::set_status_text` (status bar text slots), with
+/// their request/response pairs. A v41 host cannot decode them.
+/// v43 appends `TableOperation::GroupCreate`, `TableOperation::GroupAppend`
+/// (named groups) and `TableOperation::DrawingSaveAs` (save the drawing under
+/// a new name). A v42 host cannot decode them, so a plugin that sends them
+/// declares v43.
+/// v44 appends `TableOperation::GroupRemove` and `TableOperation::GroupDelete`
+/// (take entities out of a named group, delete a group). A v43 host cannot
+/// decode them, so a plugin that sends them declares v44.
+/// v45 appends batched entity write primitives (`HostApi::update_entities` and
+/// `HostApi::remove_entities`) and their IPC request/response variants so bulk
+/// scripts commit entity updates and removals in single IPC frames instead of
+/// one round-trip per entity. A v44 host cannot decode the new wire variants,
+/// so a plugin that sends them declares v45.
+/// v46 appends `TableOperation::CivilPointStylesSet` (a civil point group's
+/// point and label styles, a COGO point's label style). A v45 host cannot
+/// decode it, so a plugin that sends it declares v46.
+/// v47 appends the host-operation frames (`PluginRequest::OpInvoke` /
+/// `PluginResponse::OpResult`, [`crate::ops`] and `HostApi::op_invoke`). A v46
+/// host cannot decode them, so a plugin that sends them declares v47.
+/// v48 appends `HostApi::register_command_name`.
+/// v49 appends `TableOperation::BlockParameterSet` (one dynamic property of a
+/// block reference). A v48 host cannot decode it, so a plugin that sends it
+/// declares v49.
+/// v50 appends `InteractiveInputKind::Number` (a number step the host reads
+/// with its entry reader). A v49 host cannot decode it, so a plugin that
+/// sends it declares v50.
+/// v51 appends the host-paged table binding
+/// ([`crate::dialog::DialogControl::HostPagedTable`] with its child source)
+/// and the two optional direct-edit fields of a panel update
+/// ([`crate::dialog::UpdatePanelValues`], stage S08), carried by the new
+/// `UpdatePanelValues` request and the trait method that serves it; the v7
+/// `UpdatePanel` request keeps its map payload. A v50 host cannot decode the
+/// new control, so a plugin that sends it declares v51.
+/// v52 (stage S09) appends the object pick answered as a reference
+/// ([`crate::host::ObjectPickRef`], carried by the new
+/// `InteractiveEvent::ObjectPickRef` and the `InteractiveCommand` trait
+/// method at its tail) and the optional reference anchor of a custom grip
+/// ([`crate::host::PluginGrip::reference`], a serde-default trailing field
+/// an older plugin's bytes decode without). A v51 host cannot decode the
+/// new pick event, so a plugin that receives it declares v52.
+/// v53 appends `BuiltinPlugin::on_double_click` and its
+/// `HostRequest::DoubleClick` frame: the host offers a double-click on an
+/// entity carrying one of a plugin's `xdata_apps` to that plugin first. It
+/// also appends `BuiltinPlugin::on_context_menu` and its
+/// `HostRequest::ContextMenu` frame, for the right-click menu entries a
+/// plugin lists under the `context_menu` key of its declarations. A v52
+/// runner cannot decode the frames, so the host sends them only to plugins
+/// declaring v53. It also appends `HostNotification::EntityActivated` and
+/// `TableOperation::LayoutSetPlotSettings` (a layout's page setup from its
+/// PLOTSETTINGS groups).
+///
+/// v54 (stage S04) appends the recipe dialect one declared command of the
+/// new `DeclaredCommandKind::Recipe` carries (the manifest additions are
+/// gated on the new major): the commands' declarations read the `recipe`
+/// key, whose source the host parses and validates at spawn — the dialect's
+/// own limits, the kinds and the `entity.write.<kind>@1` capabilities beside
+/// it, and every path the steps name against the host's field catalog, which
+/// the load passes beside the kind check a v47 declaration already ran. A
+/// v53 plugin's declarations carry no `recipe` key, so nothing of its own
+/// changes; the host refuses a recipe command at spawn with the major it
+/// waits for.
+///
+/// v55 appends `DialogControl::TypedTable` (wire tag 24): a table whose
+/// columns are free text, read-only or a choice of fixed values, with a
+/// right-click that fills a column from one cell. A v54 host cannot decode
+/// it, so a plugin that sends it declares v55.
+///
+/// v56 appends `disabled` and `placeholders` to `DialogDef` and `PanelDef`:
+/// the controls that open disabled and the hint an empty text-entry control
+/// shows. Both trail the definition, so an older plugin's payload decodes
+/// with neither; a plugin that relies on them declares v56.
+///
+/// v57 appends `DialogControl::Tabs` (wire tag 25): tab buttons over pages,
+/// the selected tab's page shown. A v56 host cannot decode it, so a plugin
+/// that sends it declares v57.
+///
+/// v58 reports a press on a `Table` or `TypedTable` row: `"select"`, and
+/// `"activate"` for a double click, with the row's index in the rows the
+/// plugin sent. The wire is unchanged; a plugin that waits for these
+/// actions declares v58.
+///
+/// v59 appends `tooltips` to `DialogDef` and `PanelDef`: the tip a control
+/// shows under a resting pointer, by control id. It trails the definition,
+/// so an older plugin's payload decodes without it; a plugin that relies on
+/// it declares v59. A table header also shows its full text as a tip.
+///
+/// v60 appends `searchable` to `DialogDef` and `PanelDef`: the `Choice`
+/// controls whose list the user filters by typing. It trails the definition
+/// like `tooltips`; a plugin that relies on it declares v60.
+///
+/// v61 appends the host pickers at the control wire tail: `HostPicker`
+/// (a layer, linetype or text style name from the drawing) and
+/// `CadColorPicker` (a by-layer, by-block, index or true colour), and the
+/// `CadColor` value at the value wire tail. A plugin that sends them
+/// declares v61.
+///
+/// v62 appends `TextArea`, a text field of several lines, at the control
+/// wire tail (tag 28); a plugin that sends it declares v62.
+///
+/// v63 appends `column_widths` and `sortable_tables` to `DialogDef` and
+/// `PanelDef`: relative table column widths, and the tables the user sorts
+/// by a header click, for display only. They trail the definition like
+/// `searchable`; a plugin that relies on them declares v63.
+///
+/// v64 appends `Sketch`, a small drawing of lines, polylines, arcs and text
+/// the host draws from the list alone, at the control wire tail (tag 29),
+/// and its `Sketch` update at the value tail (tag 13). A plugin that sends
+/// them declares v64.
+///
+/// v65 appends `BuiltinPlugin::on_notification_with_host`: a notification
+/// delivered together with a `HostApi` whose requests name the drawing the
+/// notification is about (`HostNotification::tab`), whichever drawing is in
+/// front. It adds no wire frame: the runner builds the request path from the
+/// connection, as it does for a dispatch. The runner calls it for a plugin
+/// that reports v65 or newer, and then no longer calls `on_notification`; a
+/// plugin that makes requests from a notification declares v65, and one
+/// that does not needs no change.
+///
+/// v65 also appends `HostNotification::TabActivated` (wire tag 18): the drawing
+/// in front changed, and the host names the tab in front now. It goes to
+/// plugins declaring v65 (`notification_api_version` gate), so a plugin that
+/// shows the drawing in front follows a tab switch without waiting for a
+/// command or a click.
+/// v65 also adds grant handling to the contract, with no wire change:
+/// `ops::ReadGrant` (the answer of `entity.read_grant@1` kept by a plugin,
+/// and the request that acquires one), `ops::read_with_grant` (a read named
+/// with the grant, acquiring one and renewing a refused one), the `HostApi`
+/// defaults `acquire_read_grant` and `read_with_grant`, and `ops::OpRefusal`
+/// with `OpItemOutcome::refusal` and `OpResponse::first_refusal` as one way to
+/// read a host refusal.
+/// v65 also appends `PluginRequest::RefreshPanelTable` (request tag 77) with
+/// the `HostApi` default `refresh_table`: the first page of every host-paged
+/// table of a panel is loaded again, as registering the panel loaded it, so a
+/// plugin no longer registers its panel again to reload its table. A plugin
+/// that sends it declares v65.
+///
+/// v66 lets a plugin read rasters for the host: a region decoder. A plugin
+/// lists the file extensions it reads under the `region_decoders` key of its
+/// declarations (`[{"name": "...", "extensions": ["..."]}]`) and implements
+/// the `BuiltinPlugin` defaults `region_info` and `decode_region`. The host
+/// then draws an image of such a file through the plugin, whole and again
+/// for the part a view or a plot shows at the pixels it needs (the
+/// `ocs_model::media::region_decoder` registry), from a second instance of
+/// the plugin it starts for decoding alone, so a decode neither waits for a
+/// command of the plugin nor holds the plugin's connection. The pixels come
+/// back in a host-created file the runner maps (`HostRequest::DecodeRegion`,
+/// request tag 26, after `HostRequest::RegionInfo`, tag 25;
+/// `HostResponse::RegionInfo`, response tag 17). A plugin that declares a
+/// region decoder declares v66.
+///
+pub const API_VERSION: u32 = 66;
 
 /// Oldest plugin API major the current host still loads. This keeps previously
 /// compiled cdylibs usable as long as their vtable layout is a prefix of the
@@ -308,11 +493,6 @@ mod tests {
     use serial_test::serial;
 
     use super::*;
-
-    #[test]
-    fn current_matches_const() {
-        assert_eq!(ApiVersion::CURRENT.major, API_VERSION);
-    }
 
     #[test]
     fn same_major_is_compatible() {

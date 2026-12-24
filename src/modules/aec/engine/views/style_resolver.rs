@@ -17,35 +17,35 @@ use std::rc::Rc;
 
 use acadrust::types::Color;
 
-use crate::modules::aec::engine::display_apply::{
+use crate::app::aec::engine::display_apply::{
     apply_phase_filter, layer_ref_matches, resolve_layer_style_override,
 };
-use crate::modules::aec::engine::display_component::{
+use crate::app::aec::engine::display_component::{
     ComponentRuleSet, ComponentStyleOverride, LayerSelection, OpeningComponentSlot,
     RepresentationMode, SlabComponentSlot, WallComponentSlot,
 };
-use crate::modules::aec::engine::join::LayerRef;
-use crate::modules::aec::engine::library::{
+use crate::app::aec::engine::join::LayerRef;
+use crate::app::aec::engine::library::{
     build_effective_rule_set, build_effective_slab_rule_set, effective_representation,
     resolve_effective_rule_set, DisplayConfigLibrary, StyleLibrary,
 };
-use crate::modules::aec::engine::material::Material;
-use crate::modules::aec::engine::opening_style::{
+use crate::app::aec::engine::material::Material;
+use crate::app::aec::engine::opening_style::{
     apply_plan_visibility, default_style_for_kind, OpeningLookRole, OpeningStyle,
 };
-use crate::modules::aec::engine::plan_view::{
+use crate::app::aec::engine::plan_view::{
     DisplayConfig, LayerDetail, PlanningStage, ViewType,
 };
-use crate::modules::aec::engine::slab_style::SlabStyle;
-use crate::modules::aec::engine::views::model_view::{
+use crate::app::aec::engine::slab_style::SlabStyle;
+use crate::app::aec::engine::views::model_view::{
     GraphicOverride, GraphicPatch, ModelView, OverrideSelector, StyleOverride,
 };
-use crate::modules::aec::engine::views::provenance::{ResolvedStyle, Rgba8};
-use crate::modules::aec::engine::views::scene_collector::{
+use crate::app::aec::engine::views::provenance::{ResolvedStyle, Rgba8};
+use crate::app::aec::engine::views::scene_collector::{
     CollectedOpening, CollectedSlab, CollectedWall,
 };
-use crate::modules::aec::engine::views::{ComponentId, ElementRef};
-use crate::modules::aec::engine::wall_style::WallStyle;
+use crate::app::aec::engine::views::{ComponentId, ElementRef};
+use crate::app::aec::engine::wall_style::WallStyle;
 
 use super::PaperMm;
 
@@ -208,7 +208,7 @@ impl<'a> ViewStyleContext<'a> {
     /// Detail switches then force-hide their slots.
     fn opening_rules(&self, opening: &CollectedOpening) -> Rc<ComponentRuleSet> {
         let style_id = opening.style_id.clone().unwrap_or_else(|| {
-            crate::modules::aec::engine::opening_style::seed_style_id_for_kind(opening.kind)
+            crate::app::aec::engine::opening_style::seed_style_id_for_kind(opening.kind)
                 .to_string()
         });
         self.cached(format!("o:{style_id}"), || {
@@ -667,7 +667,7 @@ pub fn resolve_opening_style(ctx: &ViewStyleContext, opening: &CollectedOpening)
     ctx.style_library
         .and_then(|library| {
             let id = opening.style_id.as_deref().unwrap_or_else(|| {
-                crate::modules::aec::engine::opening_style::seed_style_id_for_kind(opening.kind)
+                crate::app::aec::engine::opening_style::seed_style_id_for_kind(opening.kind)
             });
             library.find_opening_style(id)
         })
@@ -678,8 +678,8 @@ pub fn resolve_opening_style(ctx: &ViewStyleContext, opening: &CollectedOpening)
 pub fn resolve_opening_representation_levels(
     ctx: &ViewStyleContext,
     opening: &CollectedOpening,
-    _grid: &crate::modules::aec::engine::opening_style::DivisionGrid,
-) -> crate::modules::aec::engine::opening_style::OpeningRepresentationLevels {
+    _grid: &crate::app::aec::engine::opening_style::DivisionGrid,
+) -> crate::app::aec::engine::opening_style::OpeningRepresentationLevels {
     let style = resolve_opening_style(ctx, opening);
     let plan = ctx.config().opening_levels;
     style.suggested_levels.resolve(plan)
@@ -688,7 +688,7 @@ pub fn resolve_opening_representation_levels(
 pub fn resolve_opening_section_roles(
     ctx: &ViewStyleContext,
     opening: &CollectedOpening,
-) -> crate::modules::aec::engine::opening_style::SectionRoleSwitches {
+) -> crate::app::aec::engine::opening_style::SectionRoleSwitches {
     let style = resolve_opening_style(ctx, opening);
     ctx.config()
         .opening_levels
@@ -1078,36 +1078,36 @@ pub fn resolve_opening_view_fill_style(
 pub(crate) mod tests {
     use super::*;
     use acadrust::types::Color;
-    use crate::modules::aec::engine::display_component::{
+    use crate::app::aec::engine::display_component::{
         ComponentRuleSet, ComponentStyleOverride, LayerStyleOverride, OpeningComponentSlot,
         StyleDisplayOverlay,
     };
-    use crate::modules::aec::engine::join::LayerRef;
-    use crate::modules::aec::engine::library::StyleLibrary;
-    use crate::modules::aec::engine::library::DisplayConfigLibrary;
-    use crate::modules::aec::engine::material::Material;
-    use crate::modules::aec::engine::openings::{OpeningKind, OpeningReferenceSide};
-    use crate::modules::aec::engine::opening_shape::OpeningShape;
-    use crate::modules::aec::engine::opening_style::{LeafOperation, OpeningDisplayProfile, OpeningStyle};
-    use crate::modules::aec::engine::plan_view::{
+    use crate::app::aec::engine::join::LayerRef;
+    use crate::app::aec::engine::library::StyleLibrary;
+    use crate::app::aec::engine::library::DisplayConfigLibrary;
+    use crate::app::aec::engine::material::Material;
+    use crate::app::aec::engine::openings::{OpeningKind, OpeningReferenceSide};
+    use crate::app::aec::engine::opening_shape::OpeningShape;
+    use crate::app::aec::engine::opening_style::{LeafOperation, OpeningDisplayProfile, OpeningStyle};
+    use crate::app::aec::engine::plan_view::{
         DisplayConfig, LayerDetail, PhaseFilter, PlanPhase, PlanningStage, ViewType,
     };
-    use crate::modules::aec::engine::style::Style;
-    use crate::modules::aec::engine::views::model_view::{
+    use crate::app::aec::engine::style::Style;
+    use crate::app::aec::engine::views::model_view::{
         DetailPolicy, GraphicOverride, GraphicPatch, ModelView, OverrideSelector,
         StyleOverride, UpdatePolicy, ViewRevisions,
     };
-    use crate::modules::aec::engine::views::{
+    use crate::app::aec::engine::views::{
         ComponentId, ElementId, ElementRef, ModelId, ModelViewId, OverrideId, PaperMm, Point2,
         Point3, Rgba8, ScaleDenominator, ViewProfileId, ViewpointId,
     };
-    use crate::modules::aec::engine::display_component::{SlabComponentSlot, WallComponentSlot, LayerSelection};
-    use crate::modules::aec::engine::slab_style::SlabStyle;
-    use crate::modules::aec::engine::views::scene_collector::{
+    use crate::app::aec::engine::display_component::{SlabComponentSlot, WallComponentSlot, LayerSelection};
+    use crate::app::aec::engine::slab_style::SlabStyle;
+    use crate::app::aec::engine::views::scene_collector::{
         CollectedOpening, CollectedSlab, CollectedSlabLayer, CollectedWall, CollectedWallLayer,
     };
-    use crate::modules::aec::engine::wall::WallJustification;
-    use crate::modules::aec::engine::wall_style::WallStyle;
+    use crate::app::aec::engine::wall::WallJustification;
+    use crate::app::aec::engine::wall_style::WallStyle;
 
     fn make_test_mv() -> ModelView {
         ModelView {
@@ -1232,7 +1232,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn wall_style_for(wall: &CollectedWall) -> WallStyle {
-        use crate::modules::aec::engine::wall_style::{Layer, LayerFunction, LayerValue};
+        use crate::app::aec::engine::wall_style::{Layer, LayerFunction, LayerValue};
         WallStyle {
             style: Style {
                 id: wall.style_id.clone(),
@@ -1315,7 +1315,7 @@ pub(crate) mod tests {
                     is_structural: false,
                 },
             ],
-            justification: crate::modules::aec::engine::slab::SlabJustification::Top,
+            justification: crate::app::aec::engine::slab::SlabJustification::Top,
             openings: Vec::new(),
             phase: PlanPhase::New,
         }
@@ -1636,18 +1636,18 @@ pub(crate) mod tests {
             PlanningStage::Design,
             ViewType::FloorPlan,
         );
-        dc.opening_levels.swing = Some(crate::modules::aec::engine::opening_style::SwingGlyph::Off);
+        dc.opening_levels.swing = Some(crate::app::aec::engine::opening_style::SwingGlyph::Off);
 
         let ctx = ViewStyleContext::new(&mv, Some(&dc), None, false);
         let levels = resolve_opening_representation_levels(
             &ctx,
             &op,
-            &crate::modules::aec::engine::opening_style::DivisionGrid::default(),
+            &crate::app::aec::engine::opening_style::DivisionGrid::default(),
         );
-        assert_eq!(levels.swing, crate::modules::aec::engine::opening_style::SwingGlyph::Off);
+        assert_eq!(levels.swing, crate::app::aec::engine::opening_style::SwingGlyph::Off);
         assert_eq!(
             levels.plan_frame,
-            crate::modules::aec::engine::opening_style::OpeningRepresentationLevels::suggested_for(
+            crate::app::aec::engine::opening_style::OpeningRepresentationLevels::suggested_for(
                 OpeningKind::Door
             )
             .plan_frame
@@ -1905,7 +1905,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_style_overlay_layer_visibility_hides_layer() {
-        use crate::modules::aec::engine::display_component::LayerVis;
+        use crate::app::aec::engine::display_component::LayerVis;
         let mv = make_test_mv();
         let wall = make_three_layer_wall("Concrete");
         let mut lib = StyleLibrary::default();
@@ -1993,7 +1993,7 @@ pub(crate) mod tests {
 
     #[test]
     fn test_slab_style_overlay_layer_visibility_hides_layer() {
-        use crate::modules::aec::engine::display_component::LayerVis;
+        use crate::app::aec::engine::display_component::LayerVis;
 
         let mv = make_test_mv();
         let slab = make_test_slab("Beton");
@@ -2004,13 +2004,13 @@ pub(crate) mod tests {
             .layers
             .iter()
             .map(|layer| {
-                let mut style_layer = crate::modules::aec::engine::slab_style::SlabStyleLayer::new(
+                let mut style_layer = crate::app::aec::engine::slab_style::SlabStyleLayer::new(
                     layer.material.clone(),
-                    crate::modules::aec::engine::wall_style::LayerValue::Fixed(layer.thickness),
+                    crate::app::aec::engine::wall_style::LayerValue::Fixed(layer.thickness),
                     if layer.is_structural {
-                        crate::modules::aec::engine::wall_style::LayerFunction::Structural
+                        crate::app::aec::engine::wall_style::LayerFunction::Structural
                     } else {
-                        crate::modules::aec::engine::wall_style::LayerFunction::Finish
+                        crate::app::aec::engine::wall_style::LayerFunction::Finish
                     },
                 );
                 style_layer.layer_id = layer.layer_id;
@@ -2019,7 +2019,7 @@ pub(crate) mod tests {
             .collect();
         lib.slab_styles.push(slab_style);
         let mut dc = plan_dc();
-        let mut overlay = crate::modules::aec::engine::display_component::StyleDisplayOverlay::default();
+        let mut overlay = crate::app::aec::engine::display_component::StyleDisplayOverlay::default();
         overlay.layer_visibility.insert(
             slab.layers[0].layer_id,
             LayerVis {
@@ -2192,30 +2192,30 @@ pub(crate) mod tests {
     #[test]
     fn absent_plan_level_keeps_style_suggestion() {
         let opening = test_opening(None);
-        let grid = crate::modules::aec::engine::opening_style::DivisionGrid::default();
+        let grid = crate::app::aec::engine::opening_style::DivisionGrid::default();
         let config = plan_dc();
         let view = make_test_mv();
         let ctx = ViewStyleContext::new(&view, Some(&config), None, false);
         let resolved = resolve_opening_representation_levels(&ctx, &opening, &grid);
-        let suggested = crate::modules::aec::engine::opening_style::OpeningRepresentationLevels::suggested_for(
+        let suggested = crate::app::aec::engine::opening_style::OpeningRepresentationLevels::suggested_for(
             opening.kind,
         );
         assert_eq!(resolved, suggested);
-        assert_ne!(resolved.swing, crate::modules::aec::engine::opening_style::SwingGlyph::Off);
+        assert_ne!(resolved.swing, crate::app::aec::engine::opening_style::SwingGlyph::Off);
     }
 
     #[test]
     fn opening_representation_levels_do_not_follow_model_view_scale() {
         let opening = test_opening(None);
-        let grid = crate::modules::aec::engine::opening_style::DivisionGrid::default();
+        let grid = crate::app::aec::engine::opening_style::DivisionGrid::default();
         let config = plan_dc();
         let mut fine_view = make_test_mv();
-        fine_view.scale = crate::modules::aec::engine::views::ScaleDenominator::new(
+        fine_view.scale = crate::app::aec::engine::views::ScaleDenominator::new(
             50.0,
         )
         .unwrap();
         let mut coarse_view = fine_view.clone();
-        coarse_view.scale = crate::modules::aec::engine::views::ScaleDenominator::new(
+        coarse_view.scale = crate::app::aec::engine::views::ScaleDenominator::new(
             200.0,
         )
         .unwrap();
@@ -2290,7 +2290,7 @@ pub(crate) mod tests {
         let op = test_opening(Some("Door_Test"));
 
         let mut dc = plan_dc();
-        dc.opening_levels.swing = Some(crate::modules::aec::engine::opening_style::SwingGlyph::Off);
+        dc.opening_levels.swing = Some(crate::app::aec::engine::opening_style::SwingGlyph::Off);
         let mut overlay = StyleDisplayOverlay::default();
         let mut rules = ComponentRuleSet::default();
         rules.visibility.insert(OpeningComponentSlot::Swing2D.key().to_string(), true);
@@ -2302,10 +2302,10 @@ pub(crate) mod tests {
             resolve_opening_representation_levels(
                 &ctx,
                 &op,
-                &crate::modules::aec::engine::opening_style::DivisionGrid::default(),
+                &crate::app::aec::engine::opening_style::DivisionGrid::default(),
             )
             .swing,
-            crate::modules::aec::engine::opening_style::SwingGlyph::Off
+            crate::app::aec::engine::opening_style::SwingGlyph::Off
         );
     }
 

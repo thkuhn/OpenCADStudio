@@ -3,19 +3,19 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, AecProjectExplorerDeleteTarget, Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_project_explorer(&mut self, msg: AecMessage) -> Task<Message> {
         match msg {
             AecMessage::AecProjectExplorerOpen => {
                 self.ribbon.close_dropdown();
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::ProjectExplorer));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::ProjectExplorer));
                 Task::none()
             }
             AecMessage::AecProjectExplorerNew => {
                 self.aec.aec_project_explorer_file =
-                    Some(crate::modules::aec::engine::project::ProjectFile::default());
+                    Some(crate::app::aec::engine::project::ProjectFile::default());
                 self.aec.aec_project_explorer_path = None;
                 self.aec.aec_project_explorer_selected_building = None;
                 self.aec.aec_project_explorer_selected_storey = None;
@@ -30,7 +30,7 @@ impl OpenCADStudio {
                 // global/library-file entries until the Plan Manager is
                 // opened once.
                 self.aec.aec_plan_library = Some(
-                    crate::modules::aec::engine::project::resolve_display_config_library(
+                    crate::app::aec::engine::project::resolve_display_config_library(
                         self.aec.aec_project_explorer_file.as_ref(),
                     ),
                 );
@@ -39,13 +39,13 @@ impl OpenCADStudio {
                 // opening the explorer and leaving them stuck; fall back to
                 // opening the explorer if there is nothing to resume (i.e.
                 // this was invoked directly via AEC_PROJECTEXPLORER).
-                if self.active_modal == Some(crate::app::ModalKind::Aec(AecModalKind::ProjectRequired)) {
+                if self.active_modal == Some(crate::app::aec::ui::modal(AecModalKind::ProjectRequired)) {
                     self.reset_modal_geometry();
                     self.active_modal = None;
                     if let Some(resume) = self.aec.aec_project_required_resume.take() {
                         return Task::done(resume);
                     }
-                    self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::ProjectExplorer));
+                    self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::ProjectExplorer));
                 }
                 Task::none()
             }
@@ -59,11 +59,11 @@ impl OpenCADStudio {
                         .await
                         .map(|h| crate::sys::handle_path(&h))
                 },
-                |path| Message::Aec(AecMessage::AecProjectExplorerLoadResult(path)),
+                |path| crate::app::aec::msg(AecMessage::AecProjectExplorerLoadResult(path)),
             ),
             AecMessage::AecProjectExplorerLoadResult(None) => Task::none(),
             AecMessage::AecProjectExplorerLoadResult(Some(path)) => {
-                match crate::modules::aec::engine::project::ProjectFile::load(&path) {
+                match crate::app::aec::engine::project::ProjectFile::load(&path) {
                     Ok(project) => {
                         self.aec.aec_project_explorer_ffl0_nn = project
                             .ffl0_nn_m
@@ -78,20 +78,20 @@ impl OpenCADStudio {
                         // visible right away instead of only after the Plan
                         // Manager is opened once.
                         self.aec.aec_plan_library = Some(
-                            crate::modules::aec::engine::project::resolve_display_config_library(
+                            crate::app::aec::engine::project::resolve_display_config_library(
                                 self.aec.aec_project_explorer_file.as_ref(),
                             ),
                         );
                         // Same reasoning as `AecProjectExplorerNew`: replay
                         // the originally requested tool instead of just
                         // opening the explorer and leaving the user stuck.
-                        if self.active_modal == Some(crate::app::ModalKind::Aec(AecModalKind::ProjectRequired)) {
+                        if self.active_modal == Some(crate::app::aec::ui::modal(AecModalKind::ProjectRequired)) {
                             self.reset_modal_geometry();
                             self.active_modal = None;
                             if let Some(resume) = self.aec.aec_project_required_resume.take() {
                                 return Task::done(resume);
                             }
-                            self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::ProjectExplorer));
+                            self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::ProjectExplorer));
                         }
                     }
                     Err(e) => {
@@ -108,7 +108,7 @@ impl OpenCADStudio {
                     self.aec_project_explorer_persist();
                     Task::none()
                 } else {
-                    self.update(Message::Aec(AecMessage::AecProjectExplorerSaveAs))
+                    self.update(crate::app::aec::msg(AecMessage::AecProjectExplorerSaveAs))
                 }
             }
             AecMessage::AecProjectExplorerSaveAs => Task::perform(
@@ -122,7 +122,7 @@ impl OpenCADStudio {
                         .await
                         .map(|h| crate::sys::handle_path(&h))
                 },
-                |path| Message::Aec(AecMessage::AecProjectExplorerSaveAsResult(path)),
+                |path| crate::app::aec::msg(AecMessage::AecProjectExplorerSaveAsResult(path)),
             ),
             AecMessage::AecProjectExplorerSaveAsResult(None) => Task::none(),
             AecMessage::AecProjectExplorerSaveAsResult(Some(path)) => {
@@ -182,7 +182,7 @@ impl OpenCADStudio {
                     drawing
                 };
                 // Keep the explorer open; open the drawing in a new tab.
-                Task::done(Message::OpenExternal(resolved))
+                Task::done(Message::FileOpen(crate::ui::messages::FileOpenMsg::OpenExternal(resolved)))
             }
             AecMessage::AecProjectExplorerAddBuilding => {
                 let name = self.aec.aec_project_explorer_new_building_name.trim().to_string();
@@ -191,8 +191,8 @@ impl OpenCADStudio {
                 }
                 let project = self
                     .aec.aec_project_explorer_file
-                    .get_or_insert_with(crate::modules::aec::engine::project::ProjectFile::default);
-                let building = crate::modules::aec::engine::project::Building::new(name);
+                    .get_or_insert_with(crate::app::aec::engine::project::ProjectFile::default);
+                let building = crate::app::aec::engine::project::Building::new(name);
                 let bid = building.id;
                 project.buildings.push(building);
                 self.aec.aec_project_explorer_selected_building = Some(bid);
@@ -320,7 +320,7 @@ impl OpenCADStudio {
                 else {
                     return Task::none();
                 };
-                let storey = crate::modules::aec::engine::project::StoreyRef::new(
+                let storey = crate::app::aec::engine::project::StoreyRef::new(
                     name, elevation, drawing,
                 );
                 let sid = storey.id;
@@ -357,7 +357,7 @@ impl OpenCADStudio {
                         .await
                         .map(|h| crate::sys::handle_path(&h))
                 },
-                |path| Message::Aec(AecMessage::AecProjectExplorerPickStoreyDrawingResult(path)),
+                |path| crate::app::aec::msg(AecMessage::AecProjectExplorerPickStoreyDrawingResult(path)),
             ),
             AecMessage::AecProjectExplorerPickStoreyDrawingResult(None) => Task::none(),
             AecMessage::AecProjectExplorerPickStoreyDrawingResult(Some(path)) => {
@@ -391,7 +391,7 @@ impl OpenCADStudio {
                         .await
                         .map(|h| crate::sys::handle_path(&h))
                 },
-                |path| Message::Aec(AecMessage::AecProjectExplorerPickEditStoreyDrawingResult(path)),
+                |path| crate::app::aec::msg(AecMessage::AecProjectExplorerPickEditStoreyDrawingResult(path)),
             ),
             AecMessage::AecProjectExplorerPickEditStoreyDrawingResult(None) => Task::none(),
             AecMessage::AecProjectExplorerPickEditStoreyDrawingResult(Some(path)) => {
@@ -418,7 +418,7 @@ impl OpenCADStudio {
             }
             AecMessage::AecProjectExplorerMigrateLibraries => {
                 if let Some(project) = self.aec.aec_project_explorer_file.as_mut() {
-                    crate::modules::aec::engine::project::migrate_file_library_to_project(project);
+                    crate::app::aec::engine::project::migrate_file_library_to_project(project);
                     self.aec_project_explorer_persist_if_pathed();
                     self.command_line.push_info(
                         crate::t!("AEC Project Explorer: libraries migrated into project.").as_ref(),

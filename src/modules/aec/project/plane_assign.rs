@@ -6,9 +6,9 @@ use glam::DVec3;
 use uuid::Uuid;
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-use crate::modules::aec::engine::project::StoreyRef;
-use crate::modules::aec::project::preview::regenerate_control_plane_previews;
+use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+use crate::app::aec::engine::project::StoreyRef;
+use crate::app::aec::project::preview::regenerate_control_plane_previews;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::Scene;
 use crate::ui::command_line::CommandLine;
@@ -161,13 +161,7 @@ impl CadCommand for PlaneAssignCommand {
         true
     }
 
-    fn entity_pick_highlights_hover(&self) -> bool {
-        true
-    }
 
-    fn entity_pick_includes_fills(&self) -> bool {
-        true
-    }
 
     fn on_entity_pick(&mut self, handle: Handle, _pt: DVec3) -> CmdResult {
         if !handle.is_null() && !self.selected_handles.contains(&handle) {
@@ -192,6 +186,21 @@ impl CadCommand for PlaneAssignCommand {
             CmdResult::Cancel
         }
     }
+    fn entity_pick_options(&self) -> Option<&dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+    fn entity_pick_options_mut(&mut self) -> Option<&mut dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+}
+
+impl crate::command::EntityPickOptions for PlaneAssignCommand {
+    fn entity_pick_highlights_hover(&self) -> bool {
+        true
+    }
+    fn entity_pick_includes_fills(&self) -> bool {
+        true
+    }
 }
 
 pub fn aec_plane_assign_do(
@@ -207,7 +216,7 @@ pub fn aec_plane_assign_do(
     }
     let mut extracted_facets = Vec::new();
     for (idx, handle) in handles.iter().enumerate() {
-        if let Some(entity) = scene.document.get_entity(*handle) {
+        if let Some(entity) = scene.session.document.get_entity(*handle) {
             let prefix = format!("Facet_{}", idx + 1);
             let facets = extract_facets_from_entity(entity, &prefix);
             extracted_facets.extend(facets);

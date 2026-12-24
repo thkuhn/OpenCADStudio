@@ -2,13 +2,13 @@
 
 use acadrust::Handle;
 
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::engine::project::ProjectFile;
-use crate::modules::aec::engine::slab::{SLAB_BASE_OFFSET_KEYS, SLAB_TOP_OFFSET_KEYS};
-use crate::modules::aec::engine::slab_package::resolve_slab_package;
-use crate::modules::aec::engine::slab_regen::regenerate_slab_representation;
-use crate::modules::aec::engine::slab_xdata::{slab_from_entity, write_slab_model};
-use crate::modules::aec::project::wall_planes::{
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::slab::{SLAB_BASE_OFFSET_KEYS, SLAB_TOP_OFFSET_KEYS};
+use crate::app::aec::engine::slab_package::resolve_slab_package;
+use crate::app::aec::engine::slab_regen::regenerate_slab_representation;
+use crate::app::aec::engine::slab_xdata::{slab_from_entity, write_slab_model};
+use crate::app::aec::project::wall_planes::{
     parse_plane_choice, resolve_plane_stored_name,
 };
 use crate::scene::Scene;
@@ -21,10 +21,10 @@ pub fn apply_slab_plane_choice(
     base: bool,
     choice: &str,
     library: Option<&StyleLibrary>,
-    rules: Option<&crate::modules::aec::engine::display_component::ComponentRuleSet>,
+    rules: Option<&crate::app::aec::engine::display_component::ComponentRuleSet>,
 ) -> bool {
     let handle = resolve_slab_package(scene, handle);
-    let Some(entity) = scene.document.get_entity(handle) else {
+    let Some(entity) = scene.session.document.get_entity(handle) else {
         return false;
     };
     let (x, y) = match entity {
@@ -81,10 +81,10 @@ mod tests {
     use super::*;
     use acadrust::entities::{LwPolyline, LwVertex};
     use acadrust::types::Vector2;
-    use crate::modules::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
-    use crate::modules::aec::engine::project::{Building, StoreyRef};
-    use crate::modules::aec::engine::slab::{Slab, SlabLayer};
-    use crate::modules::aec::engine::wall_style::LayerFunction;
+    use crate::app::aec::engine::control_plane::{ControlPlane, ControlPlaneFacet};
+    use crate::app::aec::engine::project::{Building, StoreyRef};
+    use crate::app::aec::engine::slab::{Slab, SlabLayer};
+    use crate::app::aec::engine::wall_style::LayerFunction;
 
     #[test]
     fn slab_explicit_unbound_clears_plane_id_and_facets() {
@@ -122,7 +122,7 @@ mod tests {
         apply_slab_plane_choice(&mut scene, Some(&project), handle, false, "ShedRoof", None, None);
 
         // Set top_offset and formula on the bound slab (e.g. from user input)
-        let mut s_bound = slab_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let mut s_bound = slab_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         s_bound.top_offset = 0.25;
         s_bound.formulas.set("slab_top_offset", "_OFFSET + 0.05".to_string());
         write_slab_model(&mut scene, handle, &s_bound);
@@ -140,7 +140,7 @@ mod tests {
 
         // Explicit unbind to "(none)"
         apply_slab_plane_choice(&mut scene, Some(&project), handle, false, "(none)", None, None);
-        let s_unbound = slab_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let s_unbound = slab_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(s_unbound.top_plane_id, None);
         assert_eq!(s_unbound.top_plane_name, None);
         assert!(s_unbound.top_facets.is_empty());
@@ -185,13 +185,13 @@ mod tests {
 
         // 1. Bind base plane to CustomBasePlane (Z=1.50)
         apply_slab_plane_choice(&mut scene, Some(&project), handle, true, "CustomBasePlane", None, None);
-        let s_bound = slab_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let s_bound = slab_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(s_bound.base_plane_id, Some(base_id));
         assert!((s_bound.bottom_z_at_xy(0.0, 0.0, 0.0) - 1.50).abs() < 1e-9);
 
         // 2. Explicit unbind base plane to "(none)"
         apply_slab_plane_choice(&mut scene, Some(&project), handle, true, "(none)", None, None);
-        let s_unbound = slab_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let s_unbound = slab_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(s_unbound.base_plane_id, None);
         assert_eq!(s_unbound.base_plane_name, None);
         assert!(s_unbound.base_facets.is_empty());
@@ -226,7 +226,7 @@ mod tests {
 
         let solid_z_range = |scene: &Scene| -> Vec<(f64, f64)> {
             scene
-                .solid_models
+                .models.solid_models
                 .values()
                 .filter_map(|b| ocs_solid::model::aabb(b))
                 .map(|bb| (bb.min[2], bb.max[2]))
@@ -285,7 +285,7 @@ mod tests {
             None,
             None,
         );
-        let s_bound = slab_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let s_bound = slab_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(s_bound.top_plane_name, Some("Floor".to_string()));
 
         // Apply formatted choice with bracketed name
@@ -298,7 +298,7 @@ mod tests {
             None,
             None,
         );
-        let s_bound_roof = slab_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+        let s_bound_roof = slab_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
         assert_eq!(s_bound_roof.top_plane_name, Some("Dach (Sued)".to_string()));
     }
 }

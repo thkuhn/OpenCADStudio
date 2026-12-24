@@ -22,7 +22,7 @@ pub fn room_prop_section(
         field: "room_function",
         value: crate::scene::model::object::PropValue::Choice {
             selected: room.function.localized_name(),
-            options: crate::modules::aec::engine::room::RoomFunction::BUILT_IN
+            options: crate::app::aec::engine::room::RoomFunction::BUILT_IN
                 .iter()
                 .map(|f| f.localized_name())
                 .collect(),
@@ -107,7 +107,7 @@ pub fn room_prop_section(
     let (sx, sy) = room.stamp_pos.unwrap_or_else(|| {
         let pts = room_boundary_points(entity);
         if pts.len() >= 3 {
-            crate::modules::aec::engine::geometry::centroid(&pts)
+            crate::app::aec::engine::geometry::centroid(&pts)
         } else {
             (0.0, 0.0)
         }

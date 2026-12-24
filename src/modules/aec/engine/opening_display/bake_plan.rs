@@ -50,7 +50,7 @@ pub(super) fn rules_with_plan_visibility(
     let style_id = opening
         .style_id
         .as_deref()
-        .unwrap_or_else(|| crate::modules::aec::engine::opening_style::seed_style_id_for_kind(opening.kind));
+        .unwrap_or_else(|| crate::app::aec::engine::opening_style::seed_style_id_for_kind(opening.kind));
     if let Some(lib) = library {
         let map: HashMap<_, _> = lib
             .opening_styles
@@ -488,7 +488,7 @@ pub(super) fn representation_levels(
 
 pub(super) fn bake_plan_frame_level(
     params: OpeningBakeParams,
-    fixed_frame: &crate::modules::aec::engine::opening_style::FixedFrameDimensions,
+    fixed_frame: &crate::app::aec::engine::opening_style::FixedFrameDimensions,
     section: &ResolvedSection,
     level: PlanFrameLevel,
 ) -> Vec<BakedPath> {
@@ -581,8 +581,8 @@ pub(super) fn bake_grid_leaf_lines(
         let cell = &geo.cell;
         if !matches!(
             cell.cell.fill,
-            crate::modules::aec::engine::construction_grid::CellFill::Door
-                | crate::modules::aec::engine::construction_grid::CellFill::Glass
+            crate::app::aec::engine::construction_grid::CellFill::Door
+                | crate::app::aec::engine::construction_grid::CellFill::Glass
         ) {
             continue;
         }
@@ -603,10 +603,10 @@ pub(super) fn bake_grid_leaf_lines(
                 params.frame_thickness,
             );
             let start_x = match hinge.bearing() {
-                crate::modules::aec::engine::construction_grid::TrackEnd::Start => {
+                crate::app::aec::engine::construction_grid::TrackEnd::Start => {
                     left + params.frame_thickness * 0.5
                 }
-                crate::modules::aec::engine::construction_grid::TrackEnd::End => {
+                crate::app::aec::engine::construction_grid::TrackEnd::End => {
                     right - params.frame_thickness * 0.5
                 }
             };
@@ -639,8 +639,8 @@ pub(super) fn bake_grid_glazing_lines(
         .filter(|cell| {
             matches!(
                 cell.cell.fill,
-                crate::modules::aec::engine::construction_grid::CellFill::Glass
-                    | crate::modules::aec::engine::construction_grid::CellFill::Fixed
+                crate::app::aec::engine::construction_grid::CellFill::Glass
+                    | crate::app::aec::engine::construction_grid::CellFill::Fixed
             )
         })
         .filter_map(|cell| {
@@ -811,8 +811,8 @@ pub(super) fn bake_grid_swing_glyphs(
         }
         if matches!(
             cell.cell.kind,
-            crate::modules::aec::engine::opening_style::OpeningCellKind::Fixed
-                | crate::modules::aec::engine::opening_style::OpeningCellKind::Opaque
+            crate::app::aec::engine::opening_style::OpeningCellKind::Fixed
+                | crate::app::aec::engine::opening_style::OpeningCellKind::Opaque
         ) {
             continue;
         }
@@ -828,7 +828,7 @@ pub(super) fn bake_grid_swing_glyphs(
                 source.cell.angle_deg.unwrap_or(params.opening_angle_deg);
         }
         let is_door = cell.cell.kind
-            == crate::modules::aec::engine::opening_style::OpeningCellKind::DoorLeaf
+            == crate::app::aec::engine::opening_style::OpeningCellKind::DoorLeaf
             || params.kind == OpeningKind::Door;
         if !is_door && matches!(hinge, LeafOperation::Turn { .. }) && glyph == SwingGlyph::Arc {
             continue;
@@ -850,28 +850,28 @@ pub(super) fn bake_grid_swing_glyphs(
         cell_params.swing_side = cell.cell.swing.unwrap_or(params.swing_side);
         cell_params.opening_angle_deg = cell.cell.angle_deg.unwrap_or(params.opening_angle_deg);
         let kind = match cell.cell.fill {
-            crate::modules::aec::engine::construction_grid::CellFill::Opaque => {
-                crate::modules::aec::engine::opening_style::OpeningCellKind::Opaque
+            crate::app::aec::engine::construction_grid::CellFill::Opaque => {
+                crate::app::aec::engine::opening_style::OpeningCellKind::Opaque
             }
-            crate::modules::aec::engine::construction_grid::CellFill::Door => {
-                crate::modules::aec::engine::opening_style::OpeningCellKind::DoorLeaf
+            crate::app::aec::engine::construction_grid::CellFill::Door => {
+                crate::app::aec::engine::opening_style::OpeningCellKind::DoorLeaf
             }
-            crate::modules::aec::engine::construction_grid::CellFill::Fixed => {
-                crate::modules::aec::engine::opening_style::OpeningCellKind::Fixed
+            crate::app::aec::engine::construction_grid::CellFill::Fixed => {
+                crate::app::aec::engine::opening_style::OpeningCellKind::Fixed
             }
-            crate::modules::aec::engine::construction_grid::CellFill::Glass
-            | crate::modules::aec::engine::construction_grid::CellFill::Nested(_) => {
-                crate::modules::aec::engine::opening_style::OpeningCellKind::Glass
+            crate::app::aec::engine::construction_grid::CellFill::Glass
+            | crate::app::aec::engine::construction_grid::CellFill::Nested(_) => {
+                crate::app::aec::engine::opening_style::OpeningCellKind::Glass
             }
         };
-        let layout = crate::modules::aec::engine::opening_style::DivisionCellLayout {
+        let layout = crate::app::aec::engine::opening_style::DivisionCellLayout {
             column: cell.column,
             row: cell.row,
             left: cell.left,
             right: cell.right,
             bottom: cell.bottom,
             top: cell.top,
-            cell: crate::modules::aec::engine::opening_style::OpeningCell {
+            cell: crate::app::aec::engine::opening_style::OpeningCell {
                 kind,
                 hinge: cell.cell.operation,
                 sill: cell.cell.sill,
@@ -897,19 +897,19 @@ pub(super) enum ChainPlane {
     Elevation,
 }
 
-pub(super) fn cell_operation(cell: &crate::modules::aec::engine::construction_grid::ResolvedCell, fallback: LeafOperation) -> LeafOperation {
+pub(super) fn cell_operation(cell: &crate::app::aec::engine::construction_grid::ResolvedCell, fallback: LeafOperation) -> LeafOperation {
     cell.cell.operation.unwrap_or(fallback)
 }
 
 /// Only glazed or door cells carry a leaf; fixed and opaque cells get no
 /// swing, slide or fold symbol.
-pub(super) fn cell_fill_is_leaf(fill: &crate::modules::aec::engine::construction_grid::CellFill) -> bool {
-    use crate::modules::aec::engine::construction_grid::CellFill;
+pub(super) fn cell_fill_is_leaf(fill: &crate::app::aec::engine::construction_grid::CellFill) -> bool {
+    use crate::app::aec::engine::construction_grid::CellFill;
     !matches!(fill, CellFill::Fixed | CellFill::Opaque)
 }
 
 fn cell_slide_or_fold(
-    cell: &crate::modules::aec::engine::construction_grid::ResolvedCell,
+    cell: &crate::app::aec::engine::construction_grid::ResolvedCell,
     fallback: LeafOperation,
 ) -> Option<LeafOperation> {
     if !cell_fill_is_leaf(&cell.cell.fill) {
@@ -927,10 +927,10 @@ pub(super) fn slide_or_fold(operation: LeafOperation) -> Option<LeafOperation> {
 
 /// Adjacent cells of the same slide or fold kind, joined by a non-mullion edge.
 pub(super) fn chain_runs(
-    resolved: &crate::modules::aec::engine::construction_grid::ResolvedGrid,
+    resolved: &crate::app::aec::engine::construction_grid::ResolvedGrid,
     fallback: LeafOperation,
 ) -> Vec<Vec<usize>> {
-    use crate::modules::aec::engine::construction_grid::TrackMeeting;
+    use crate::app::aec::engine::construction_grid::TrackMeeting;
     let mut order: Vec<usize> = (0..resolved.cells.len()).collect();
     order.sort_by_key(|&index| (resolved.cells[index].row, resolved.cells[index].column));
     let mut runs = Vec::new();
@@ -938,7 +938,7 @@ pub(super) fn chain_runs(
     for index in order {
         let cell = &resolved.cells[index];
         let joins = current.last().is_some_and(|&previous| {
-            let left: &crate::modules::aec::engine::construction_grid::ResolvedCell =
+            let left: &crate::app::aec::engine::construction_grid::ResolvedCell =
                 &resolved.cells[previous];
             left.row == cell.row
                 && cell.column == left.column + 1
@@ -971,7 +971,7 @@ pub(super) fn chain_runs(
 }
 
 pub(super) fn chain_cells(
-    resolved: &crate::modules::aec::engine::construction_grid::ResolvedGrid,
+    resolved: &crate::app::aec::engine::construction_grid::ResolvedGrid,
     fallback: LeafOperation,
 ) -> std::collections::HashSet<(usize, usize)> {
     chain_runs(resolved, fallback)
@@ -984,12 +984,12 @@ pub(super) fn chain_cells(
 }
 
 pub(super) fn chain_schema_paths(
-    resolved: &crate::modules::aec::engine::construction_grid::ResolvedGrid,
+    resolved: &crate::app::aec::engine::construction_grid::ResolvedGrid,
     fallback: LeafOperation,
     slot: OpeningComponentSlot,
     plane: ChainPlane,
 ) -> Vec<BakedPath> {
-    use crate::modules::aec::engine::construction_grid::TrackEnd;
+    use crate::app::aec::engine::construction_grid::TrackEnd;
     let mut paths = Vec::new();
     for run in chain_runs(resolved, fallback) {
         let operation = cell_operation(&resolved.cells[run[0]], fallback);
@@ -1014,12 +1014,12 @@ pub(super) fn chain_schema_paths(
 }
 
 pub(super) fn plan_operation_schema(
-    cell: &crate::modules::aec::engine::opening_style::DivisionCellLayout,
+    cell: &crate::app::aec::engine::opening_style::DivisionCellLayout,
     hinge: LeafOperation,
     params: OpeningBakeParams,
     glyph: SwingGlyph,
 ) -> Vec<BakedPath> {
-    use crate::modules::aec::engine::construction_grid::TrackEnd;
+    use crate::app::aec::engine::construction_grid::TrackEnd;
     let width = cell.right - cell.left;
     let center_x = (cell.left + cell.right) * 0.5;
     let free_y = match params.swing_side {
@@ -1153,7 +1153,7 @@ pub(super) fn bake_grid_elevation_schema(
         }
         let mid_x = (left + right) * 0.5;
         let mid_z = (bottom + top) * 0.5;
-        use crate::modules::aec::engine::construction_grid::TrackEnd;
+        use crate::app::aec::engine::construction_grid::TrackEnd;
         match hinge {
             LeafOperation::Turn { side } | LeafOperation::TiltTurn { side } => {
                 let (hinge_x, strike_x) = match side {
@@ -1549,7 +1549,7 @@ pub(super) fn flatten_resolved_cells(
     grid: &ConstructionGrid,
     width: f64,
     height: f64,
-) -> Vec<crate::modules::aec::engine::construction_grid::ResolvedCell> {
+) -> Vec<crate::app::aec::engine::construction_grid::ResolvedCell> {
     let resolved = resolve_grid(grid, width, height);
     let mut cells = Vec::new();
     collect_parent_cells(&resolved, -width * 0.5, 0.0, &mut cells);
@@ -1560,7 +1560,7 @@ pub(super) fn collect_parent_cells(
     resolved: &ResolvedGrid,
     offset_x: f64,
     offset_z: f64,
-    cells: &mut Vec<crate::modules::aec::engine::construction_grid::ResolvedCell>,
+    cells: &mut Vec<crate::app::aec::engine::construction_grid::ResolvedCell>,
 ) {
     for cell in &resolved.cells {
         if let Some(nested) = &cell.nested {
@@ -1598,7 +1598,7 @@ pub(super) struct LeafCellBoundaries {
 
 #[derive(Clone)]
 pub(crate) struct LeafCellGeometry {
-    pub cell: crate::modules::aec::engine::construction_grid::ResolvedCell,
+    pub cell: crate::app::aec::engine::construction_grid::ResolvedCell,
     pub left: f64,
     pub right: f64,
     pub bottom: f64,

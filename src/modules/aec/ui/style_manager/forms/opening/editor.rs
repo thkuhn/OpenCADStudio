@@ -2,18 +2,18 @@ use super::*;
 use iced::widget::{column, row};
 
 pub(super) fn form_preview_style(form: &OpeningStyleFormState<'_>) -> OpeningStyle {
-    let width = crate::modules::aec::styles::opening_style_manager::parse_dim(form.width)
+    let width = crate::app::aec::styles::opening_style_manager::parse_dim(form.width)
         .unwrap_or(1.2);
-    let height = crate::modules::aec::styles::opening_style_manager::parse_dim(form.height)
+    let height = crate::app::aec::styles::opening_style_manager::parse_dim(form.height)
         .unwrap_or(1.2);
-    let sill = crate::modules::aec::styles::opening_style_manager::parse_dim(form.sill).unwrap_or(0.0);
+    let sill = crate::app::aec::styles::opening_style_manager::parse_dim(form.sill).unwrap_or(0.0);
     let frame =
-        crate::modules::aec::styles::opening_style_manager::parse_dim(form.frame).unwrap_or(0.06);
+        crate::app::aec::styles::opening_style_manager::parse_dim(form.frame).unwrap_or(0.06);
     let angle =
-        crate::modules::aec::styles::opening_style_manager::parse_dim(form.angle).unwrap_or(90.0);
+        crate::app::aec::styles::opening_style_manager::parse_dim(form.angle).unwrap_or(90.0);
     let spring =
-        crate::modules::aec::styles::opening_style_manager::parse_dim(form.spring).unwrap_or(0.0);
-    let mut style = crate::modules::aec::styles::opening_style_manager::draft_opening_style(
+        crate::app::aec::styles::opening_style_manager::parse_dim(form.spring).unwrap_or(0.0);
+    let mut style = crate::app::aec::styles::opening_style_manager::draft_opening_style(
         Some("preview".to_string()),
         if form.name.is_empty() { "preview" } else { form.name },
         form.parent_id.map(str::to_string),
@@ -29,7 +29,7 @@ pub(super) fn form_preview_style(form: &OpeningStyleFormState<'_>) -> OpeningSty
         spring,
     )
     .unwrap_or_else(|_| OpeningStyle::standard_window());
-    let mut division = crate::modules::aec::styles::opening_style_manager::opening_grid_from_fields(
+    let mut division = crate::app::aec::styles::opening_style_manager::opening_grid_from_fields(
         form.vertical,
         form.horizontal,
         form.vertical_muntins,
@@ -41,7 +41,7 @@ pub(super) fn form_preview_style(form: &OpeningStyleFormState<'_>) -> OpeningSty
         construction_from_division(&division, width.max(1e-6), height.max(1e-6))
     });
     let dim = |value: &str, fallback: f64| {
-        crate::modules::aec::styles::opening_style_manager::parse_dim(value).unwrap_or(fallback)
+        crate::app::aec::styles::opening_style_manager::parse_dim(value).unwrap_or(fallback)
     };
     style.parts.fixed_frame.face_width = frame.max(0.0);
     style.parts.fixed_frame.enabled = component_enabled(form, OpeningEditorGroup::FixedFrame);
@@ -88,7 +88,7 @@ pub(super) fn form_preview_style(form: &OpeningStyleFormState<'_>) -> OpeningSty
     style.parts.threshold.enabled = component_enabled(form, OpeningEditorGroup::Threshold);
     style.parts.shutter_box.enabled = component_enabled(form, OpeningEditorGroup::ShutterBox);
     style.parts.lintel.enabled = component_enabled(form, OpeningEditorGroup::Lintel);
-    style.looks = crate::modules::aec::styles::opening_style_manager::opening_looks_from_buffers(
+    style.looks = crate::app::aec::styles::opening_style_manager::opening_looks_from_buffers(
         form.look_buffers,
     );
     style
@@ -105,7 +105,7 @@ pub(super) struct PreviewLookColors {
 }
 
 pub(super) fn preview_color_from_acad(color: &acadrust::types::Color) -> Option<IcedColor> {
-    let rgba = crate::modules::aec::engine::views::style_resolver::color_to_rgba8_opt(color)?;
+    let rgba = crate::app::aec::engine::views::style_resolver::color_to_rgba8_opt(color)?;
     Some(IcedColor::from_rgba8(
         rgba.r,
         rgba.g,
@@ -210,7 +210,7 @@ pub(super) fn component_group_list<'a>(form: &OpeningStyleFormState<'a>) -> Elem
                 .style(if selected { button::primary } else { button::secondary })
                 .padding([4, 7])
                 .width(iced::Length::Shrink)
-                .on_press(Message::Aec(
+                .on_press(crate::app::aec::msg(
                     AecMessage::AecOpeningStyleManagerSetEditorTab(group),
                 )),
         ]
@@ -221,7 +221,7 @@ pub(super) fn component_group_list<'a>(form: &OpeningStyleFormState<'a>) -> Elem
             item = item.push(
                 iced::widget::checkbox(enabled)
                     .on_toggle(move |value| {
-                        Message::Aec(
+                        crate::app::aec::msg(
                             AecMessage::AecOpeningStyleManagerComponentEnabledChanged(
                                 group, value,
                             ),
@@ -312,7 +312,7 @@ pub(super) fn profile_picker<'a>(
         text(tr!("aec", "opening-profile")).size(10).style(muted).width(100),
         pick_list(selected, options, |option: &(String, String)| option.1.clone())
             .on_select(move |(id, _)| {
-                Message::Aec(AecMessage::AecOpeningStyleProfileChanged(
+                crate::app::aec::msg(AecMessage::AecOpeningStyleProfileChanged(
                     part,
                     (!id.is_empty()).then_some(id),
                 ))
@@ -450,7 +450,7 @@ pub(super) fn graphics_row<'a>(
     role: OpeningLookRole,
     buffer: &'a AecOpeningLookBuffer,
 ) -> Element<'a, Message> {
-    let line_color = crate::modules::aec::ui::aec_ui_util::editor_string_to_acad_color(
+    let line_color = crate::app::aec::ui::aec_ui_util::editor_string_to_acad_color(
         &buffer.line_color,
     )
     .unwrap_or(acadrust::types::Color::ByLayer);
@@ -459,29 +459,29 @@ pub(super) fn graphics_row<'a>(
         form.look_color_picker_role == Some(role),
         crate::ui::color_select::ColorExtras::default(),
         move |color| {
-            Message::Aec(AecMessage::AecOpeningStyleManagerLookLineColorChanged(
+            crate::app::aec::msg(AecMessage::AecOpeningStyleManagerLookLineColorChanged(
                 role,
-                crate::modules::aec::ui::aec_ui_util::acad_color_to_editor_string(color),
+                crate::app::aec::ui::aec_ui_util::acad_color_to_editor_string(color),
             ))
         },
-        Message::Aec(AecMessage::AecOpeningStyleManagerLookColorPickerToggle(role)),
-        Message::OpenColorWindow(
-            crate::app::ColorPickTarget::Aec(
-                crate::modules::aec::ui::color_pick::AecColorPickTarget::OpeningComponent(role),
+        crate::app::aec::msg(AecMessage::AecOpeningStyleManagerLookColorPickerToggle(role)),
+        Message::ColorWindow(crate::ui::messages::ColorWindowMsg::OpenColorWindow(
+            crate::app::aec::ui::color_target(
+                crate::app::aec::ui::color_pick::AecColorPickTarget::OpeningComponent(role),
             ),
             line_color,
-        ),
+        )),
     ))
     .width(FillLen);
 
     let fields = column![
         text(opening_look_role_label(role)).size(10).style(muted),
         row![
-            crate::modules::aec::ui::aec_ui_util::linetype_field(
+            crate::app::aec::ui::aec_ui_util::linetype_field(
                 &buffer.line_type,
                 form.linetype_items,
                 form.linetype_combo,
-                move |value| Message::Aec(AecMessage::AecOpeningStyleManagerLookLineTypeChanged(role, value)),
+                move |value| crate::app::aec::msg(AecMessage::AecOpeningStyleManagerLookLineTypeChanged(role, value)),
             ),
             color_field,
         ]
@@ -540,7 +540,7 @@ pub(super) fn material_row<'a>(
             material_name.to_string()
         }).size(11))
             .padding([3, 8])
-            .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
+            .on_press(crate::app::aec::msg(AecMessage::AecStylePickerOpen(
                 StylePickerTarget::OpeningComponentMaterial(role),
             ))),
     ]
@@ -551,7 +551,7 @@ pub(super) fn material_row<'a>(
             button(text("×").size(11))
                 .style(button::subtle)
                 .padding([2, 6])
-                .on_press(Message::Aec(
+                .on_press(crate::app::aec::msg(
                     AecMessage::AecOpeningStyleManagerLookMaterialClear(role),
                 )),
         );

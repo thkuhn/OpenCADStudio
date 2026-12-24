@@ -92,8 +92,8 @@ pub(crate) fn drop_orphaned_junction_overrides(scene: &mut Scene, wall_handle: H
 }
 
 pub(crate) fn wall_end_has_nearby_partner(scene: &Scene, wall_handle: Handle, pt: DVec3) -> bool {
-    let tol = crate::modules::aec::engine::join::JUNCTION_TOLERANCE.max(1e-4);
-    for entity in scene.document.entities() {
+    let tol = crate::app::aec::engine::join::JUNCTION_TOLERANCE.max(1e-4);
+    for entity in scene.session.document.entities() {
         let other = entity.common().handle;
         if other == wall_handle || !is_wall_axis_xdata(entity) {
             continue;
@@ -246,7 +246,7 @@ impl WallCandidateIndex {
     pub fn connected_neighbors(&self, scene: &Scene, handle: Handle, radius: f64) -> Vec<Handle> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
-        for peer in engine::owner_index::peers_of(&scene.document, handle) {
+        for peer in engine::owner_index::peers_of(&scene.session.document, handle) {
             if seen.insert(peer) {
                 out.push(peer);
             }
@@ -341,7 +341,7 @@ impl WallCandidateIndex {
 
         let layers_for = |handle: Handle| -> Vec<join::LayerRef> {
             scene
-                .document
+                .session.document
                 .get_entity(handle)
                 .and_then(wall_from_entity)
                 .map(|w| layer_refs_from_materials(w.layers.iter().map(|l| (l.material.as_str(), l.layer_id))))
@@ -456,7 +456,7 @@ pub(crate) fn collect_local_wall_network_with_index(
     let mut visited: HashMap<Handle, usize> = HashMap::new();
     let mut queue = VecDeque::new();
     for &h in start_walls {
-        if scene.document.get_entity(h).is_some_and(is_wall_axis_xdata) {
+        if scene.session.document.get_entity(h).is_some_and(is_wall_axis_xdata) {
             if visited.insert(h, 0).is_none() {
                 queue.push_back((h, 0usize));
             }
@@ -470,7 +470,7 @@ pub(crate) fn collect_local_wall_network_with_index(
             continue;
         }
         for peer in index.connected_neighbors(scene, current, snap_radius) {
-            if scene.document.get_entity(peer).is_some_and(is_wall_axis_xdata)
+            if scene.session.document.get_entity(peer).is_some_and(is_wall_axis_xdata)
                 && !visited.contains_key(&peer)
             {
                 visited.insert(peer, depth + 1);
@@ -596,7 +596,7 @@ fn cascade_solve_cluster(
                 if seed_walls.contains(&h) {
                     return true;
                 }
-                let peers = engine::owner_index::peers_of(&scene.document, h);
+                let peers = engine::owner_index::peers_of(&scene.session.document, h);
                 if part_handles.iter().any(|&other| seed_walls.contains(&other) && peers.contains(&other)) {
                     return true;
                 }
@@ -649,7 +649,7 @@ fn cascade_solve_cluster(
             // (dropping unlinked nearby intruder walls), recompute junction point, and verify
             // that all retained participants are strictly coincident.
             let has_any_peer_links = part_handles.iter().enumerate().any(|(i, &h_i)| {
-                let peers = engine::owner_index::peers_of(&scene.document, h_i);
+                let peers = engine::owner_index::peers_of(&scene.session.document, h_i);
                 part_handles.iter().skip(i + 1).any(|h_j| peers.contains(h_j))
             });
             if has_any_peer_links {
@@ -657,7 +657,7 @@ fn cascade_solve_cluster(
                     let Some(&h) = cluster.get(p.wall_index) else {
                         return false;
                     };
-                    let peers = engine::owner_index::peers_of(&scene.document, h);
+                    let peers = engine::owner_index::peers_of(&scene.session.document, h);
                     part_handles.iter().any(|&other| other != h && peers.contains(&other))
                 });
             }
@@ -788,7 +788,7 @@ fn cascade_solve_cluster(
                         let d_j = depth_map.get(&parts[j]).copied().unwrap_or(2);
                         // Only link if neither is depth 2 (halo) and at least one is depth 0
                         if d_i <= 1 && d_j <= 1 && (d_i == 0 || d_j == 0) {
-                            engine::owner_index::link_peers(&mut scene.document, parts[i], parts[j]);
+                            engine::owner_index::link_peers(&mut scene.session.document, parts[i], parts[j]);
                         }
                     }
                 }
@@ -864,12 +864,12 @@ pub fn try_auto_join_nearby_walls(
     let mut touched = Vec::new();
 
     // Symmetric peer unlinking for walls that are no longer nearby.
-    let old_peers = engine::owner_index::peers_of(&scene.document, wall_handle);
+    let old_peers = engine::owner_index::peers_of(&scene.session.document, wall_handle);
     let axis = get_wall_vertices(scene, wall_handle);
     for peer in old_peers {
         let peer_axis = get_wall_vertices(scene, peer);
         if wall_endpoint_to_axis_dist(&axis, &peer_axis) > WALL_JOIN_SNAP_RADIUS {
-            engine::owner_index::unlink_peers(&mut scene.document, wall_handle, peer);
+            engine::owner_index::unlink_peers(&mut scene.session.document, wall_handle, peer);
             drop_orphaned_junction_overrides(scene, wall_handle);
             drop_orphaned_junction_overrides(scene, peer);
             // Peer representation might be mitered against us; refresh it.
@@ -973,7 +973,7 @@ pub(crate) fn try_join_multi_wall_junctions(
         return Vec::new();
     };
 
-    let self_peers = engine::owner_index::peers_of(&scene.document, wall_handle);
+    let self_peers = engine::owner_index::peers_of(&scene.session.document, wall_handle);
     let strict_tol = join::JUNCTION_TOLERANCE.max(1e-4);
 
     let mut touched = Vec::new();
@@ -1077,7 +1077,7 @@ pub(crate) fn try_join_multi_wall_junctions(
             let mut existing_node_indices: Vec<usize> = Vec::new();
             for &oi in &other_part_indices {
                 let h_oi = handles[oi];
-                let oi_peers = engine::owner_index::peers_of(&scene.document, h_oi);
+                let oi_peers = engine::owner_index::peers_of(&scene.session.document, h_oi);
                 let linked_to_other = other_part_indices
                     .iter()
                     .any(|&oj| oj != oi && oi_peers.contains(&handles[oj]));
@@ -1468,7 +1468,7 @@ pub fn join_junction_in_document(
     // Symmetric pairwise peer links among all junction participants.
     for i in 0..handles.len() {
         for j in (i + 1)..handles.len() {
-            engine::owner_index::link_peers(&mut scene.document, handles[i], handles[j]);
+            engine::owner_index::link_peers(&mut scene.session.document, handles[i], handles[j]);
         }
     }
 
@@ -1664,7 +1664,7 @@ pub(crate) fn join_two_walls_in_document_inner(
             }
 
             // Symmetric peer links for the successful pairwise join.
-            engine::owner_index::link_peers(&mut scene.document, h_a, h_b);
+            engine::owner_index::link_peers(&mut scene.session.document, h_a, h_b);
 
             let refs_a = layer_refs_from_materials(
                 input_a.layers.iter().map(|l| (l.material.as_str(), l.layer_id)),
@@ -1811,7 +1811,7 @@ fn resolve_pair_x_crossings(
 /// Material-stack layers for the join-miter helper (geometry + identity).
 /// Empty when `handle` isn't a wall.
 pub(crate) fn wall_layer_data(scene: &Scene, handle: Handle) -> Vec<engine::miter::MiterLayer> {
-    let Some(entity) = scene.document.get_entity(handle) else {
+    let Some(entity) = scene.session.document.get_entity(handle) else {
         return Vec::new();
     };
     if let Some(wall) = wall_from_entity(entity) {
@@ -1862,7 +1862,7 @@ pub fn aec_walljoin_do(
         return;
     }
     let is_wall = |scene: &Scene, h: Handle| {
-        scene.document.get_entity(h).is_some_and(|e| {
+        scene.session.document.get_entity(h).is_some_and(|e| {
             matches!(
                 read_aec_record(e).and_then(|r| r.values.first()),
                 Some(XDataValue::String(kind)) if kind == "WALL"
@@ -1933,7 +1933,7 @@ pub fn reverse_wall_in_document(
 
     let rev_bulges = engine::arc::reverse_bulges(&old_bulges, axis.len());
     if rev_bulges.iter().any(|b| b.abs() > 1e-12) {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity_mut(wall_handle) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity_mut(wall_handle) {
             for (v, &b) in pl.vertices.iter_mut().zip(rev_bulges.iter()) {
                 v.bulge = b;
             }
@@ -1962,7 +1962,7 @@ pub fn reverse_wall_in_document(
     // unchanged (a previous bug). Interior/Exterior justification still
     // swaps with the direction since "interior"/"exterior" is direction-
     // relative.
-    if let Some(entity) = scene.document.get_entity(wall_handle) {
+    if let Some(entity) = scene.session.document.get_entity(wall_handle) {
         if let Some(mut v2) = wall_from_entity(entity) {
             v2.justification = match v2.justification {
                 WallJustification::Interior => WallJustification::Exterior,
@@ -1971,7 +1971,7 @@ pub fn reverse_wall_in_document(
             };
             let mut record = ExtendedDataRecord::new(AEC_APPID);
             record.values = wall_record_for_wall(&v2);
-            write_aec_record(&mut scene.document, wall_handle, record);
+            write_aec_record(&mut scene.session.document, wall_handle, record);
         }
     }
 

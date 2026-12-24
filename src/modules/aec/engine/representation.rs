@@ -465,7 +465,7 @@ fn simple_offset_directions(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::contour::{layer_contours, outer_contour};
+    use crate::app::aec::engine::contour::{layer_contours, outer_contour};
 
     fn pts_close(a: &[(f64, f64)], b: &[(f64, f64)]) -> bool {
         if a.len() != b.len() {
@@ -574,8 +574,8 @@ mod tests {
 
     #[test]
     fn build_wall_representation_with_openings_cuts_outer_and_layer() {
-        use crate::modules::aec::engine::geometry::area;
-        use crate::modules::aec::engine::openings::Opening;
+        use crate::app::aec::engine::geometry::area;
+        use crate::app::aec::engine::openings::Opening;
         use acadrust::Handle;
 
         let axis = vec![(0.0, 0.0), (10.0, 0.0)];
@@ -587,7 +587,7 @@ mod tests {
             1.2,
             1.2,
             0.9,
-            crate::modules::aec::engine::openings::OpeningKind::Window,
+            crate::app::aec::engine::openings::OpeningKind::Window,
         );
 
         let uncut = build_wall_representation(&axis, &layers, 0.0);
@@ -620,7 +620,7 @@ mod tests {
 
     #[test]
     fn build_wall_display_set_rest_solids_use_cut_pieces_plus_zone() {
-        use crate::modules::aec::engine::openings::Opening;
+        use crate::app::aec::engine::openings::Opening;
         use acadrust::Handle;
 
         let axis = vec![(0.0, 0.0), (10.0, 0.0)];
@@ -638,10 +638,10 @@ mod tests {
         assert_eq!(set.rep2d.cut_layer_pieces_2d[0].len(), 2);
         // Bounding-width 2D split unchanged.
         let cut_area: f64 = set.rep2d.cut_outer_pieces_2d.iter().map(|p| {
-            crate::modules::aec::engine::geometry::area(p)
+            crate::app::aec::engine::geometry::area(p)
         }).sum();
         let uncut = build_wall_representation(&axis, &layers, 0.0);
-        let uncut_area = crate::modules::aec::engine::geometry::area(&uncut.outer_contour_2d);
+        let uncut_area = crate::app::aec::engine::geometry::area(&uncut.outer_contour_2d);
         assert!((cut_area - (uncut_area - 1.2 * 0.4)).abs() < 1e-9);
         // Zone solids: sill + head, per layer.
         assert!(!set.zone_solids.is_empty());
@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn four_layer_wall_gets_zone_solids_on_every_layer() {
-        use crate::modules::aec::engine::openings::Opening;
+        use crate::app::aec::engine::openings::Opening;
         use acadrust::Handle;
 
         let axis = vec![(0.0, 0.0), (10.0, 0.0)];

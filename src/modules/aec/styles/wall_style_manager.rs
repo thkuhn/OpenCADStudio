@@ -1,13 +1,13 @@
 //! `AEC_STYLEMANAGER` / `AEC_STYLE` command.
 
 use crate::command::{CadCommand, CmdResult};
-use crate::modules::aec::engine::xdata::{layer_function_to_str, parse_layer_function, slugify, unique_id};
-use crate::modules::aec::walls::WallCommand;
+use crate::app::aec::engine::xdata::{layer_function_to_str, parse_layer_function, slugify, unique_id};
+use crate::app::aec::walls::WallCommand;
 use uuid::Uuid;
-use crate::modules::aec::engine::library::load_or_seed;
-use crate::modules::aec::engine::style::Style;
-use crate::modules::aec::engine::wall_style::{Layer, LayerFunction, LayerValue, WallStyle};
-use crate::modules::aec::engine;
+use crate::app::aec::engine::library::load_or_seed;
+use crate::app::aec::engine::style::Style;
+use crate::app::aec::engine::wall_style::{Layer, LayerFunction, LayerValue, WallStyle};
+use crate::app::aec::engine;
 use glam::DVec3;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::ui::command_line::CommandLine;

@@ -4,11 +4,11 @@ use acadrust::Handle;
 use glam::DVec3;
 
 use crate::command::{CadCommand, CmdOption, CmdResult};
-use crate::modules::aec::engine::xdata::{get_wall_vertices, update_wall_vertices};
-use crate::modules::aec::engine::wall_package::{is_wall_pick_target, resolve_wall_package};
-use crate::modules::aec::engine::wall_regen::regenerate_wall_representation_with_rules_and_substitutions;
-use crate::modules::aec::engine::join_ops::cascade_solve_and_rebuild_wall_network;
-use crate::modules::aec::engine::{self, join, StyleLibrary};
+use crate::app::aec::engine::xdata::{get_wall_vertices, update_wall_vertices};
+use crate::app::aec::engine::wall_package::{is_wall_pick_target, resolve_wall_package};
+use crate::app::aec::engine::wall_regen::regenerate_wall_representation_with_rules_and_substitutions;
+use crate::app::aec::engine::join_ops::cascade_solve_and_rebuild_wall_network;
+use crate::app::aec::engine::{self, join, StyleLibrary};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::Scene;
 use crate::ui::command_line::CommandLine;
@@ -110,22 +110,12 @@ impl CadCommand for WallExtendCommand {
         self.wall.is_none() || self.mode == WallExtendMode::ToWall
     }
 
-    /// Highlight wall packages for the source pick and the target-wall pick.
-    fn entity_pick_highlights_hover(&self) -> bool {
-        self.needs_entity_pick()
-    }
 
     /// Restrict the rollover highlight to wall packages (axis or derived).
     fn entity_pick_hover_highlights_handle(&self, scene: &Scene, handle: Handle) -> bool {
         is_wall_pick_target(scene, handle)
     }
 
-    /// Walls are rendered as filled contours, so a click anywhere inside the
-    /// wall's body (not just precisely on its outline) must resolve to the
-    /// wall entity; otherwise clicking a wall almost always misses.
-    fn entity_pick_includes_fills(&self) -> bool {
-        true
-    }
 
     fn on_entity_pick(&mut self, handle: Handle, _pt: DVec3) -> CmdResult {
         if self.wall.is_none() {
@@ -168,6 +158,25 @@ impl CadCommand for WallExtendCommand {
 
     fn on_enter(&mut self) -> CmdResult {
         CmdResult::Cancel
+    }
+    fn entity_pick_options(&self) -> Option<&dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+    fn entity_pick_options_mut(&mut self) -> Option<&mut dyn crate::command::EntityPickOptions> {
+        Some(self)
+    }
+}
+
+impl crate::command::EntityPickOptions for WallExtendCommand {
+    /// Highlight wall packages for the source pick and the target-wall pick.
+    fn entity_pick_highlights_hover(&self) -> bool {
+        self.needs_entity_pick()
+    }
+    /// Walls are rendered as filled contours, so a click anywhere inside the
+    /// wall's body (not just precisely on its outline) must resolve to the
+    /// wall entity; otherwise clicking a wall almost always misses.
+    fn entity_pick_includes_fills(&self) -> bool {
+        true
     }
 }
 
@@ -251,20 +260,20 @@ pub fn aec_wallextend_do(
         update_wall_vertices(scene, wall_handle, &axis);
         let mut touched = Vec::new();
         // Symmetric peer unlinking for walls that are no longer coincident after point extend.
-        let old_peers = engine::owner_index::peers_of(&scene.document, wall_handle);
-        let bulges = crate::modules::aec::engine::xdata::get_wall_bulges(scene, wall_handle);
+        let old_peers = engine::owner_index::peers_of(&scene.session.document, wall_handle);
+        let bulges = crate::app::aec::engine::xdata::get_wall_bulges(scene, wall_handle);
         for peer in old_peers {
             let peer_axis = get_wall_vertices(scene, peer);
-            let peer_bulges = crate::modules::aec::engine::xdata::get_wall_bulges(scene, peer);
+            let peer_bulges = crate::app::aec::engine::xdata::get_wall_bulges(scene, peer);
             let is_joined = !join::detect_junctions_with_bulges(
                 &[&axis, &peer_axis],
                 &[&bulges, &peer_bulges],
-                crate::modules::aec::engine::join::JUNCTION_TOLERANCE.max(1e-4),
+                crate::app::aec::engine::join::JUNCTION_TOLERANCE.max(1e-4),
             ).is_empty();
             if !is_joined {
-                engine::owner_index::unlink_peers(&mut scene.document, wall_handle, peer);
-                crate::modules::aec::engine::join_ops::drop_orphaned_junction_overrides(scene, wall_handle);
-                crate::modules::aec::engine::join_ops::drop_orphaned_junction_overrides(scene, peer);
+                engine::owner_index::unlink_peers(&mut scene.session.document, wall_handle, peer);
+                crate::app::aec::engine::join_ops::drop_orphaned_junction_overrides(scene, wall_handle);
+                crate::app::aec::engine::join_ops::drop_orphaned_junction_overrides(scene, peer);
                 if let Ok(t) = regenerate_wall_representation_with_rules_and_substitutions(
                     scene,
                     peer,
@@ -305,7 +314,7 @@ pub fn aec_wallextend_do(
         // Do not auto-join to a corner after a length-only extend.
         let changes: Vec<_> = touched
             .into_iter()
-            .filter(|h| scene.document.get_entity(*h).is_some())
+            .filter(|h| scene.session.document.get_entity(*h).is_some())
             .map(|handle| (handle, crate::scene::ChangeKind::Modified))
             .collect();
         if !changes.is_empty() {
@@ -326,7 +335,7 @@ pub fn aec_wallextend_do(
         match join::extend_axis_to_other(&axis, &target_axis) {
             Ok((new_axis, end_idx, _isect)) => {
                 update_wall_vertices(scene, wall_handle, &new_axis);
-                engine::owner_index::link_peers(&mut scene.document, wall_handle, target_handle);
+                engine::owner_index::link_peers(&mut scene.session.document, wall_handle, target_handle);
                 let frozen = [(wall_handle, end_idx)];
                 let touched = match cascade_solve_and_rebuild_wall_network(
                     scene,
@@ -345,7 +354,7 @@ pub fn aec_wallextend_do(
                 touched.dedup();
                 let changes: Vec<_> = touched
                     .into_iter()
-                    .filter(|h| scene.document.get_entity(*h).is_some())
+                    .filter(|h| scene.session.document.get_entity(*h).is_some())
                     .map(|handle| (handle, crate::scene::ChangeKind::Modified))
                     .collect();
                 if !changes.is_empty() {

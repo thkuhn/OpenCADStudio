@@ -208,7 +208,7 @@ pub fn subdivide_segments(segments: &[Segment], epsilon: f64) -> Vec<Segment> {
 ///
 /// Returns the loop as an ordered list of points (implicitly closed — the
 /// first point is not repeated at the end), suitable for
-/// [`crate::modules::aec::engine::room::Room::from_polygon`]. Returns `None`
+/// [`crate::app::aec::engine::room::Room::from_polygon`]. Returns `None`
 /// when the segments do not contain any closed loop (e.g. a single open wall
 /// run).
 pub fn find_closed_loop(segments: &[Segment], epsilon: f64) -> Option<Vec<Point>> {
@@ -386,7 +386,7 @@ pub fn find_all_closed_loops(segments: &[Segment], epsilon: f64) -> Vec<Vec<Poin
                 let poly: Vec<Point> = cycle.iter().map(|&id| points[id]).collect();
                 let simplified = simplify_collinear(&poly, epsilon);
                 if simplified.len() >= 3 {
-                    let s_area = crate::modules::aec::engine::geometry::signed_area(&simplified);
+                    let s_area = crate::app::aec::engine::geometry::signed_area(&simplified);
                     // Strictly positive signed area corresponds to an interior face (CCW winding)
                     if s_area > 1e-4 {
                         faces.push(simplified);
@@ -420,7 +420,7 @@ pub fn find_closed_loop_at_point(segments: &[Segment], pt: Point, epsilon: f64) 
     let loops = find_all_closed_loops(segments, epsilon);
     let mut candidates: Vec<Vec<Point>> = loops
         .into_iter()
-        .filter(|poly| crate::modules::aec::engine::geometry::point_in_polygon(pt, poly))
+        .filter(|poly| crate::app::aec::engine::geometry::point_in_polygon(pt, poly))
         .collect();
 
     if candidates.is_empty() {
@@ -428,8 +428,8 @@ pub fn find_closed_loop_at_point(segments: &[Segment], pt: Point, epsilon: f64) 
     }
 
     candidates.sort_by(|a, b| {
-        let area_a = crate::modules::aec::engine::geometry::area(a);
-        let area_b = crate::modules::aec::engine::geometry::area(b);
+        let area_a = crate::app::aec::engine::geometry::area(a);
+        let area_b = crate::app::aec::engine::geometry::area(b);
         area_a.partial_cmp(&area_b).unwrap_or(std::cmp::Ordering::Equal)
     });
 
@@ -454,7 +454,7 @@ mod tests {
 
         // The area of the returned polygon must match the rectangle,
         // independent of the exact starting point/winding order.
-        let area = crate::modules::aec::engine::geometry::area(&loop_points);
+        let area = crate::app::aec::engine::geometry::area(&loop_points);
         assert!((area - 12.0).abs() < 1e-6, "unexpected area: {area}");
     }
 
@@ -505,7 +505,7 @@ mod tests {
 
         let loop_points = find_closed_loop(&segments, 1e-3).expect("triangle loop expected");
         assert_eq!(loop_points.len(), 3);
-        let area = crate::modules::aec::engine::geometry::area(&loop_points);
+        let area = crate::app::aec::engine::geometry::area(&loop_points);
         assert!((area - 6.0).abs() < 1e-6, "unexpected area: {area}");
     }
 
@@ -528,11 +528,11 @@ mod tests {
         assert!(loops.len() >= 2, "must find at least 2 loops, got {}", loops.len());
 
         let loop1 = find_closed_loop_at_point(&segments, (2.0, 1.5), 1e-3).expect("room 1 loop");
-        let a1 = crate::modules::aec::engine::geometry::area(&loop1);
+        let a1 = crate::app::aec::engine::geometry::area(&loop1);
         assert!((a1 - 12.0).abs() < 1e-6, "room 1 area must be 12.0, got {a1}");
 
         let loop2 = find_closed_loop_at_point(&segments, (6.0, 1.5), 1e-3).expect("room 2 loop");
-        let a2 = crate::modules::aec::engine::geometry::area(&loop2);
+        let a2 = crate::app::aec::engine::geometry::area(&loop2);
         assert!((a2 - 12.0).abs() < 1e-6, "room 2 area must be 12.0, got {a2}");
 
         assert!(find_closed_loop_at_point(&segments, (10.0, 1.5), 1e-3).is_none());
@@ -554,17 +554,17 @@ mod tests {
 
         let loop_left = find_closed_loop_at_point(&segments, (2.0, 3.0), 1e-3)
             .expect("left room must be detected at (2, 3)");
-        let a_left = crate::modules::aec::engine::geometry::area(&loop_left);
+        let a_left = crate::app::aec::engine::geometry::area(&loop_left);
         assert!((a_left - 24.0).abs() < 1e-6, "left room area expected 24.0, got {a_left}");
 
         let loop_bottom_right = find_closed_loop_at_point(&segments, (7.0, 1.5), 1e-3)
             .expect("bottom right room must be detected at (7, 1.5)");
-        let a_br = crate::modules::aec::engine::geometry::area(&loop_bottom_right);
+        let a_br = crate::app::aec::engine::geometry::area(&loop_bottom_right);
         assert!((a_br - 18.0).abs() < 1e-6, "bottom right room area expected 18.0, got {a_br}");
 
         let loop_top_right = find_closed_loop_at_point(&segments, (7.0, 4.5), 1e-3)
             .expect("top right room must be detected at (7, 4.5)");
-        let a_tr = crate::modules::aec::engine::geometry::area(&loop_top_right);
+        let a_tr = crate::app::aec::engine::geometry::area(&loop_top_right);
         assert!((a_tr - 18.0).abs() < 1e-6, "top right room area expected 18.0, got {a_tr}");
     }
 
@@ -613,12 +613,12 @@ mod tests {
 
         let loop1 = find_closed_loop_at_point(&segments, (2.5, 3.0), 1e-3)
             .expect("room 1 must be detected at (2.5, 3.0)");
-        let a1 = crate::modules::aec::engine::geometry::area(&loop1);
+        let a1 = crate::app::aec::engine::geometry::area(&loop1);
         assert!((a1 - 27.4176).abs() < 1e-2, "room 1 area expected ~27.42, got {a1}");
 
         let loop2 = find_closed_loop_at_point(&segments, (7.5, 3.0), 1e-3)
             .expect("room 2 must be detected at (7.5, 3.0)");
-        let a2 = crate::modules::aec::engine::geometry::area(&loop2);
+        let a2 = crate::app::aec::engine::geometry::area(&loop2);
         assert!((a2 - 27.4176).abs() < 1e-2, "room 2 area expected ~27.42, got {a2}");
     }
 }

@@ -1,5 +1,5 @@
 //! AEC DisplayConfig Manager — browse and edit the `DisplayConfig` entries
-//! held in the [`crate::modules::aec::engine::library::DisplayConfigLibrary`]
+//! held in the [`crate::app::aec::engine::library::DisplayConfigLibrary`]
 //! (`AEC_PLANMANAGER`).
 //!
 //! Step 5 slims this manager down to stem/master-data
@@ -19,14 +19,14 @@ use iced::{Element, Fill};
 use uuid::Uuid;
 
 use crate::app::{AecColorPickTarget, AecMessage, Message};
-use crate::modules::aec::engine::display_component::{
+use crate::app::aec::engine::display_component::{
     ComponentStyleOverride, RepresentationMode, StyleDisplayOverlay, WallComponentKind,
 };
-use crate::modules::aec::engine::library::DisplayConfigLibrary;
-use crate::modules::aec::engine::plan_view::{
+use crate::app::aec::engine::library::DisplayConfigLibrary;
+use crate::app::aec::engine::plan_view::{
     DetailProfile, DetailSwitch, LayerDetail, PlanPhase, PlanningStage, ViewType,
 };
-use crate::modules::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::engine::style_common::StyleOrigin;
 use super::style_manager::actions::{self, ActionMessages};
 use super::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
 use super::style_manager::StyleParts;
@@ -53,7 +53,7 @@ pub struct PlanConfigFormState<'a> {
     pub scale: &'a str,
     pub planning_stage: PlanningStage,
     pub view_type: ViewType,
-    pub opening_levels: crate::modules::aec::engine::opening_style::OpeningLevelOverride,
+    pub opening_levels: crate::app::aec::engine::opening_style::OpeningLevelOverride,
     /// Two-stage phase-filter editor, Stage 1: which phases are currently
     /// checked as visible (`PhaseFilter::visible_phases`).
     pub phase_filter_visible_existing: bool,
@@ -129,9 +129,9 @@ pub fn parts<'a>(
             new_label: t!("+ Neue Planart").into_owned(),
             filter,
             selected: selected_name,
-            on_filter: |s| Message::Aec(AecMessage::AecPlanManagerFilter(s)),
-            on_select: |n| Message::Aec(AecMessage::AecPlanManagerSelect(n)),
-            on_new: Message::Aec(AecMessage::AecPlanManagerNew),
+            on_filter: |s| crate::app::aec::msg(AecMessage::AecPlanManagerFilter(s)),
+            on_select: |n| crate::app::aec::msg(AecMessage::AecPlanManagerSelect(n)),
+            on_new: crate::app::aec::msg(AecMessage::AecPlanManagerNew),
         },
         &rows,
     );
@@ -150,12 +150,12 @@ pub fn parts<'a>(
     let actions = open.then(|| {
         actions::view(
             ActionMessages {
-                save_apply: Message::Aec(AecMessage::AecPlanManagerApply),
-                save: Message::Aec(AecMessage::AecPlanManagerSave),
-                duplicate: Message::Aec(AecMessage::AecPlanManagerDuplicate),
-                delete: Message::Aec(AecMessage::AecPlanManagerDelete),
-                to_standard: Message::Aec(AecMessage::AecPlanManagerSave),
-                to_project: Message::Aec(AecMessage::AecPlanManagerSave),
+                save_apply: crate::app::aec::msg(AecMessage::AecPlanManagerApply),
+                save: crate::app::aec::msg(AecMessage::AecPlanManagerSave),
+                duplicate: crate::app::aec::msg(AecMessage::AecPlanManagerDuplicate),
+                delete: crate::app::aec::msg(AecMessage::AecPlanManagerDelete),
+                to_standard: crate::app::aec::msg(AecMessage::AecPlanManagerSave),
+                to_project: crate::app::aec::msg(AecMessage::AecPlanManagerSave),
             },
             is_new,
             None,
@@ -196,9 +196,9 @@ fn plan_opening_label(key: &str) -> String {
 
 fn opening_levels_section<'a>(
     view_type: ViewType,
-    levels: crate::modules::aec::engine::opening_style::OpeningLevelOverride,
+    levels: crate::app::aec::engine::opening_style::OpeningLevelOverride,
 ) -> Element<'a, Message> {
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::opening_style::{
         ElevationFrameLevel, PlanFrameLevel, SwingGlyph,
     };
     let inherit = tr!("aec", "opening-level-inherit");
@@ -262,10 +262,10 @@ fn opening_levels_section<'a>(
 }
 
 fn division_row<'a>(
-    value: Option<crate::modules::aec::engine::opening_style::DivisionLevel>,
+    value: Option<crate::app::aec::engine::opening_style::DivisionLevel>,
     inherit: &str,
 ) -> Element<'a, Message> {
-    use crate::modules::aec::engine::opening_style::DivisionLevel;
+    use crate::app::aec::engine::opening_style::DivisionLevel;
     level_row(
         "opening-level-divisions",
         "divisions",
@@ -289,7 +289,7 @@ fn level_row<'a>(
     row![
         text(plan_opening_label(label_key)).size(10).style(muted).width(140),
         pick_list(Some(shown), options.to_vec(), |v: &String| v.clone())
-            .on_select(move |v| Message::Aec(AecMessage::AecPlanManagerOpeningLevelChanged(field.into(), v)))
+            .on_select(move |v| crate::app::aec::msg(AecMessage::AecPlanManagerOpeningLevelChanged(field.into(), v)))
             .text_size(11)
             .width(160),
     ]
@@ -317,7 +317,7 @@ fn detail_section<'a>(detail: DetailProfile) -> Element<'a, Message> {
     let toggle = |label: String, value: bool, switch: DetailSwitch| {
         iced::widget::checkbox(value)
             .label(label)
-            .on_toggle(move |v| Message::Aec(AecMessage::AecPlanManagerDetailToggle(switch, v)))
+            .on_toggle(move |v| crate::app::aec::msg(AecMessage::AecPlanManagerDetailToggle(switch, v)))
             .size(13)
             .text_size(11)
     };
@@ -331,7 +331,7 @@ fn detail_section<'a>(detail: DetailProfile) -> Element<'a, Message> {
                     &LAYER_DETAILS[..],
                     |d: &LayerDetail| layer_detail_label(*d),
                 )
-                .on_select(|v| Message::Aec(AecMessage::AecPlanManagerDetailLayersChanged(v)))
+                .on_select(|v| crate::app::aec::msg(AecMessage::AecPlanManagerDetailLayersChanged(v)))
                 .text_size(11)
                 .width(160),
             ]
@@ -367,7 +367,7 @@ fn config_form_view<'a>(form: PlanConfigFormState<'a>) -> Element<'a, Message> {
         row![
             text(t!("Name")).size(10).style(muted).width(100),
             text_input("", form.name)
-                .on_input(|v| Message::Aec(AecMessage::AecPlanManagerNameChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecPlanManagerNameChanged(v)))
                 .size(11)
                 .padding([4, 6]),
         ]
@@ -375,7 +375,7 @@ fn config_form_view<'a>(form: PlanConfigFormState<'a>) -> Element<'a, Message> {
         row![
             text(t!("Disziplin")).size(10).style(muted).width(100),
             text_input("", form.discipline)
-                .on_input(|v| Message::Aec(AecMessage::AecPlanManagerDisciplineChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecPlanManagerDisciplineChanged(v)))
                 .size(11)
                 .padding([4, 6]),
         ]
@@ -383,7 +383,7 @@ fn config_form_view<'a>(form: PlanConfigFormState<'a>) -> Element<'a, Message> {
         row![
             text(t!("Maßstab")).size(10).style(muted).width(100),
             text_input(tr!("aec", "scale-placeholder").as_str(), form.scale)
-                .on_input(|v| Message::Aec(AecMessage::AecPlanManagerScaleChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecPlanManagerScaleChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(120),
@@ -396,7 +396,7 @@ fn config_form_view<'a>(form: PlanConfigFormState<'a>) -> Element<'a, Message> {
                 &PLANNING_STAGES[..],
                 |stage: &PlanningStage| planning_stage_label(*stage),
             )
-            .on_select(|v| Message::Aec(AecMessage::AecPlanManagerPlanningStageChanged(v)))
+            .on_select(|v| crate::app::aec::msg(AecMessage::AecPlanManagerPlanningStageChanged(v)))
             .text_size(11)
             .width(160),
         ]
@@ -408,7 +408,7 @@ fn config_form_view<'a>(form: PlanConfigFormState<'a>) -> Element<'a, Message> {
                 &VIEW_TYPES[..],
                 |view_type: &ViewType| view_type_label(*view_type),
             )
-            .on_select(|v| Message::Aec(AecMessage::AecPlanManagerViewTypeChanged(v)))
+            .on_select(|v| crate::app::aec::msg(AecMessage::AecPlanManagerViewTypeChanged(v)))
             .text_size(11)
             .width(160),
         ]
@@ -482,7 +482,7 @@ fn global_display_section<'a>(
         kinds = kinds.push(
             iced::widget::checkbox(checked)
                 .label(kind_label(*kind))
-                .on_toggle(move |v| Message::Aec(AecMessage::AecPlanManagerComponentVisibleToggle(*kind, v)))
+                .on_toggle(move |v| crate::app::aec::msg(AecMessage::AecPlanManagerComponentVisibleToggle(*kind, v)))
                 .size(13)
                 .text_size(11),
         );
@@ -497,7 +497,7 @@ fn global_display_section<'a>(
                     &REPRESENTATION_MODES[..],
                     |mode: &RepresentationMode| representation_label(*mode),
                 )
-                .on_select(|v| Message::Aec(AecMessage::AecPlanManagerRepresentationChanged(v)))
+                .on_select(|v| crate::app::aec::msg(AecMessage::AecPlanManagerRepresentationChanged(v)))
                 .text_size(11)
                 .width(120),
             ]
@@ -528,7 +528,7 @@ fn overlay_color_row<'a>(
             crate::ui::color_select::ColorExtras::default(),
             move |c| on_change(acad_color_to_editor_string(c)),
             on_toggle,
-            Message::OpenColorWindow(more, color),
+            Message::ColorWindow(crate::ui::messages::ColorWindowMsg::OpenColorWindow(more, color)),
         ))
         .width(180),
     ]
@@ -546,8 +546,8 @@ fn contour_hatch_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a,
                     form.contour_hatch_pattern,
                     form.contour_hatch_picker_open,
                     Some(tr!("aec", "inherit")),
-                    Message::Aec(AecMessage::AecPlanManagerContourHatchPickerToggle),
-                    |v| Message::Aec(AecMessage::AecPlanManagerContourHatchPatternChanged(v)),
+                    crate::app::aec::msg(AecMessage::AecPlanManagerContourHatchPickerToggle),
+                    |v| crate::app::aec::msg(AecMessage::AecPlanManagerContourHatchPatternChanged(v)),
                 ),
             ]
             .spacing(8),
@@ -555,14 +555,14 @@ fn contour_hatch_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a,
                 t!("Schraffurfarbe"),
                 form.contour_hatch_color,
                 form.contour_hatch_color_picker_open,
-                |v| Message::Aec(AecMessage::AecPlanManagerContourHatchColorChanged(v)),
-                Message::Aec(AecMessage::AecPlanManagerContourHatchColorPickerToggle),
-                crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanContourHatchColor),
+                |v| crate::app::aec::msg(AecMessage::AecPlanManagerContourHatchColorChanged(v)),
+                crate::app::aec::msg(AecMessage::AecPlanManagerContourHatchColorPickerToggle),
+                crate::app::aec::ui::color_target(AecColorPickTarget::PlanContourHatchColor),
             ),
             row![
                 text(t!("Schraffur-Skalierung")).size(10).style(muted).width(110),
                 text_input(t!("leer = erben").as_ref(), form.contour_hatch_scale)
-                    .on_input(|v| Message::Aec(AecMessage::AecPlanManagerContourHatchScaleChanged(v)))
+                    .on_input(|v| crate::app::aec::msg(AecMessage::AecPlanManagerContourHatchScaleChanged(v)))
                     .size(11)
                     .padding([4, 6])
                     .width(120),
@@ -571,7 +571,7 @@ fn contour_hatch_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a,
             row![
                 text(t!("Schraffurwinkel")).size(10).style(muted).width(110),
                 text_input(t!("leer = erben").as_ref(), form.contour_hatch_angle)
-                    .on_input(|v| Message::Aec(AecMessage::AecPlanManagerContourHatchAngleChanged(v)))
+                    .on_input(|v| crate::app::aec::msg(AecMessage::AecPlanManagerContourHatchAngleChanged(v)))
                     .size(11)
                     .padding([4, 6])
                     .width(120),
@@ -585,7 +585,7 @@ fn contour_hatch_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a,
                     |choice: &HatchAngleRelChoice| hatch_angle_relative_label(hatch_angle_rel_value(*choice)),
                 )
                 .on_select(|choice| {
-                    Message::Aec(AecMessage::AecPlanManagerContourHatchAngleRelativeChanged(
+                    crate::app::aec::msg(AecMessage::AecPlanManagerContourHatchAngleRelativeChanged(
                         hatch_angle_rel_value(choice),
                     ))
                 })
@@ -599,7 +599,7 @@ fn contour_hatch_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a,
 }
 
 fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Message> {
-    use crate::modules::aec::ui::style_manager::forms::plan_overrides::{override_list, OverrideChoice};
+    use crate::app::aec::ui::style_manager::forms::plan_overrides::{override_list, OverrideChoice};
     let style_label = |sid: &str| -> String {
         form.wall_styles
             .iter()
@@ -625,9 +625,9 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
         None,
         entries,
         form.overlay_style_id.map(str::to_string),
-        |id| Message::Aec(AecMessage::AecPlanManagerOverlayAddStyle(id)),
-        |id| Message::Aec(AecMessage::AecPlanManagerOverlayStyleSelect(id)),
-        |id| Message::Aec(AecMessage::AecPlanManagerOverlayRemoveStyle(id)),
+        |id| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayAddStyle(id)),
+        |id| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayStyleSelect(id)),
+        |id| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayRemoveStyle(id)),
     );
 
     let layers: Vec<(Uuid, String)> = form
@@ -659,7 +659,7 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
             };
             layer_col = layer_col.push(
                 button(text(shown).size(11))
-                    .on_press(Message::Aec(AecMessage::AecPlanManagerOverlayLayerSelect(lid)))
+                    .on_press(crate::app::aec::msg(AecMessage::AecPlanManagerOverlayLayerSelect(lid)))
                     .style(list_style(selected))
                     .padding([4, 8])
                     .width(Fill),
@@ -681,7 +681,7 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
                 form.overlay_line_type,
                 form.overlay_linetype_items,
                 form.overlay_linetype_combo,
-                |v| Message::Aec(AecMessage::AecPlanManagerOverlayLineTypeChanged(v)),
+                |v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayLineTypeChanged(v)),
             ),
         ]
         .spacing(8),
@@ -689,9 +689,9 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
             t!("Linienfarbe"),
             form.overlay_line_color,
             form.overlay_line_color_picker_open,
-            |v| Message::Aec(AecMessage::AecPlanManagerOverlayLineColorChanged(v)),
-            Message::Aec(AecMessage::AecPlanManagerOverlayLineColorPickerToggle),
-            crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanOverlayLineColor),
+            |v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayLineColorChanged(v)),
+            crate::app::aec::msg(AecMessage::AecPlanManagerOverlayLineColorPickerToggle),
+            crate::app::aec::ui::color_target(AecColorPickTarget::PlanOverlayLineColor),
         ),
         row![
             text(t!("Schraffurmuster")).size(10).style(muted).width(110),
@@ -699,8 +699,8 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
                 form.overlay_hatch_pattern,
                 form.overlay_hatch_picker_open,
                 Some(tr!("aec", "inherit")),
-                Message::Aec(AecMessage::AecPlanManagerOverlayHatchPickerToggle),
-                |v| Message::Aec(AecMessage::AecPlanManagerOverlayHatchPatternChanged(v)),
+                crate::app::aec::msg(AecMessage::AecPlanManagerOverlayHatchPickerToggle),
+                |v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayHatchPatternChanged(v)),
             ),
         ]
         .spacing(8),
@@ -708,14 +708,14 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
             t!("Schraffurfarbe"),
             form.overlay_hatch_color,
             form.overlay_hatch_color_picker_open,
-            |v| Message::Aec(AecMessage::AecPlanManagerOverlayHatchColorChanged(v)),
-            Message::Aec(AecMessage::AecPlanManagerOverlayHatchColorPickerToggle),
-            crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanOverlayHatchColor),
+            |v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayHatchColorChanged(v)),
+            crate::app::aec::msg(AecMessage::AecPlanManagerOverlayHatchColorPickerToggle),
+            crate::app::aec::ui::color_target(AecColorPickTarget::PlanOverlayHatchColor),
         ),
         row![
             text(t!("Schraffur-Skalierung")).size(10).style(muted).width(110),
             text_input(t!("leer = erben").as_ref(), form.overlay_hatch_scale)
-                .on_input(|v| Message::Aec(AecMessage::AecPlanManagerOverlayHatchScaleChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayHatchScaleChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(120),
@@ -724,7 +724,7 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
         row![
             text(t!("Schraffurwinkel")).size(10).style(muted).width(110),
             text_input(t!("leer = erben").as_ref(), form.overlay_hatch_angle)
-                .on_input(|v| Message::Aec(AecMessage::AecPlanManagerOverlayHatchAngleChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayHatchAngleChanged(v)))
                 .size(11)
                 .padding([4, 6])
                 .width(120),
@@ -738,7 +738,7 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
                 |choice: &HatchAngleRelChoice| hatch_angle_relative_label(hatch_angle_rel_value(*choice)),
             )
             .on_select(|choice| {
-                Message::Aec(AecMessage::AecPlanManagerOverlayHatchAngleRelativeChanged(
+                crate::app::aec::msg(AecMessage::AecPlanManagerOverlayHatchAngleRelativeChanged(
                     hatch_angle_rel_value(choice),
                 ))
             })
@@ -750,19 +750,19 @@ fn overlay_section_view<'a>(form: &PlanConfigFormState<'a>) -> Element<'a, Messa
             t!("Füllfarbe"),
             form.overlay_fill_color,
             form.overlay_fill_color_picker_open,
-            |v| Message::Aec(AecMessage::AecPlanManagerOverlayFillColorChanged(v)),
-            Message::Aec(AecMessage::AecPlanManagerOverlayFillColorPickerToggle),
-            crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanOverlayFillColor),
+            |v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayFillColorChanged(v)),
+            crate::app::aec::msg(AecMessage::AecPlanManagerOverlayFillColorPickerToggle),
+            crate::app::aec::ui::color_target(AecColorPickTarget::PlanOverlayFillColor),
         ),
         row![
             iced::widget::checkbox(vis.visible_2d)
                 .label(t!("Sichtbar 2D").into_owned())
-                .on_toggle(|v| Message::Aec(AecMessage::AecPlanManagerOverlayLayerVis2d(v)))
+                .on_toggle(|v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayLayerVis2d(v)))
                 .size(13)
                 .text_size(11),
             iced::widget::checkbox(vis.visible_3d)
                 .label(t!("Sichtbar 3D").into_owned())
-                .on_toggle(|v| Message::Aec(AecMessage::AecPlanManagerOverlayLayerVis3d(v)))
+                .on_toggle(|v| crate::app::aec::msg(AecMessage::AecPlanManagerOverlayLayerVis3d(v)))
                 .size(13)
                 .text_size(11),
         ]
@@ -807,20 +807,20 @@ fn phase_filter_section_view<'a>(
         row![
             iced::widget::checkbox(visible_new)
                 .label(t!("Neubau").into_owned())
-                .on_toggle(|checked| Message::Aec(AecMessage::AecPlanManagerPhaseVisibleToggle(PlanPhase::New, checked)))
+                .on_toggle(|checked| crate::app::aec::msg(AecMessage::AecPlanManagerPhaseVisibleToggle(PlanPhase::New, checked)))
                 .size(13)
                 .text_size(11),
             iced::widget::checkbox(visible_demolition)
                 .label(t!("Abbruch").into_owned())
                 .on_toggle(|checked| {
-                    Message::Aec(AecMessage::AecPlanManagerPhaseVisibleToggle(PlanPhase::Demolition, checked))
+                    crate::app::aec::msg(AecMessage::AecPlanManagerPhaseVisibleToggle(PlanPhase::Demolition, checked))
                 })
                 .size(13)
                 .text_size(11),
             iced::widget::checkbox(visible_existing)
                 .label(t!("Bestand").into_owned())
                 .on_toggle(|checked| {
-                    Message::Aec(AecMessage::AecPlanManagerPhaseVisibleToggle(PlanPhase::Existing, checked))
+                    crate::app::aec::msg(AecMessage::AecPlanManagerPhaseVisibleToggle(PlanPhase::Existing, checked))
                 })
                 .size(13)
                 .text_size(11),
@@ -853,18 +853,18 @@ fn phase_style_form_demolition<'a>(editor: StyleEditorFormState<'a>) -> Element<
     style_editor_form(
         t!("Abbruch-Darstellung").into_owned(),
         editor,
-        |v| Message::Aec(AecMessage::AecPlanManagerDemolitionStyleLineTypeChanged(v)),
-        |v| Message::Aec(AecMessage::AecPlanManagerDemolitionStyleLineColorChanged(v)),
-        Message::Aec(AecMessage::AecPlanManagerDemolitionStyleLineColorPickerToggle),
-        crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanDemolitionLineColor),
-        |v| Message::Aec(AecMessage::AecPlanManagerDemolitionStyleHatchPatternChanged(v)),
-        Message::Aec(AecMessage::AecPlanManagerDemolitionStyleHatchPickerToggle),
-        |v| Message::Aec(AecMessage::AecPlanManagerDemolitionStyleHatchColorChanged(v)),
-        Message::Aec(AecMessage::AecPlanManagerDemolitionStyleHatchColorPickerToggle),
-        crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanDemolitionHatchColor),
-        |v| Message::Aec(AecMessage::AecPlanManagerDemolitionStyleFillColorChanged(v)),
-        Message::Aec(AecMessage::AecPlanManagerDemolitionStyleFillColorPickerToggle),
-        crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanDemolitionFillColor),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleLineTypeChanged(v)),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleLineColorChanged(v)),
+        crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleLineColorPickerToggle),
+        crate::app::aec::ui::color_target(AecColorPickTarget::PlanDemolitionLineColor),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleHatchPatternChanged(v)),
+        crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleHatchPickerToggle),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleHatchColorChanged(v)),
+        crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleHatchColorPickerToggle),
+        crate::app::aec::ui::color_target(AecColorPickTarget::PlanDemolitionHatchColor),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleFillColorChanged(v)),
+        crate::app::aec::msg(AecMessage::AecPlanManagerDemolitionStyleFillColorPickerToggle),
+        crate::app::aec::ui::color_target(AecColorPickTarget::PlanDemolitionFillColor),
     )
 }
 
@@ -873,18 +873,18 @@ fn phase_style_form_existing<'a>(editor: StyleEditorFormState<'a>) -> Element<'a
     style_editor_form(
         t!("Bestand-Darstellung").into_owned(),
         editor,
-        |v| Message::Aec(AecMessage::AecPlanManagerExistingStyleLineTypeChanged(v)),
-        |v| Message::Aec(AecMessage::AecPlanManagerExistingStyleLineColorChanged(v)),
-        Message::Aec(AecMessage::AecPlanManagerExistingStyleLineColorPickerToggle),
-        crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanExistingLineColor),
-        |v| Message::Aec(AecMessage::AecPlanManagerExistingStyleHatchPatternChanged(v)),
-        Message::Aec(AecMessage::AecPlanManagerExistingStyleHatchPickerToggle),
-        |v| Message::Aec(AecMessage::AecPlanManagerExistingStyleHatchColorChanged(v)),
-        Message::Aec(AecMessage::AecPlanManagerExistingStyleHatchColorPickerToggle),
-        crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanExistingHatchColor),
-        |v| Message::Aec(AecMessage::AecPlanManagerExistingStyleFillColorChanged(v)),
-        Message::Aec(AecMessage::AecPlanManagerExistingStyleFillColorPickerToggle),
-        crate::app::ColorPickTarget::Aec(AecColorPickTarget::PlanExistingFillColor),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleLineTypeChanged(v)),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleLineColorChanged(v)),
+        crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleLineColorPickerToggle),
+        crate::app::aec::ui::color_target(AecColorPickTarget::PlanExistingLineColor),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleHatchPatternChanged(v)),
+        crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleHatchPickerToggle),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleHatchColorChanged(v)),
+        crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleHatchColorPickerToggle),
+        crate::app::aec::ui::color_target(AecColorPickTarget::PlanExistingHatchColor),
+        |v| crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleFillColorChanged(v)),
+        crate::app::aec::msg(AecMessage::AecPlanManagerExistingStyleFillColorPickerToggle),
+        crate::app::aec::ui::color_target(AecColorPickTarget::PlanExistingFillColor),
     )
 }
 

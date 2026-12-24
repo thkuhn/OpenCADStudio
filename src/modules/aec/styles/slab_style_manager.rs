@@ -8,13 +8,13 @@ use std::collections::HashMap;
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::engine::display_component::SlabComponentSlot;
-use crate::modules::aec::engine::display_component::ComponentRuleSet;
-use crate::modules::aec::engine::library::{combined_slab_style_entries_with_session, load_or_seed};
-use crate::modules::aec::engine::slab_style::{LayerFunction, LayerValue, SlabStyle, SlabStyleLayer};
-use crate::modules::aec::engine::slab_xdata::{layer_function_from_str, layer_function_to_str};
-use crate::modules::aec::engine::style::Style;
-use crate::modules::aec::state::{AecSlabLayerBuffer, AecSlabPreviewMode};
+use crate::app::aec::engine::display_component::SlabComponentSlot;
+use crate::app::aec::engine::display_component::ComponentRuleSet;
+use crate::app::aec::engine::library::{combined_slab_style_entries_with_session, load_or_seed};
+use crate::app::aec::engine::slab_style::{LayerFunction, LayerValue, SlabStyle, SlabStyleLayer};
+use crate::app::aec::engine::slab_xdata::{layer_function_from_str, layer_function_to_str};
+use crate::app::aec::engine::style::Style;
+use crate::app::aec::state::{AecSlabLayerBuffer, AecSlabPreviewMode};
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 
 pub const EDITABLE_SLOTS: &[SlabComponentSlot] = &[
@@ -447,7 +447,7 @@ impl OpenCADStudio {
             let _ = self.aec_slab_style_manager_new();
         }
 
-        self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+        self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
         Task::none()
     }
 
@@ -642,7 +642,7 @@ impl OpenCADStudio {
             .map(|l| l.floor_finish_styles.iter().map(|f| (f.style.id.clone(), f.clone())).collect())
             .unwrap_or_default();
 
-        let resolved = crate::modules::aec::engine::slab_style::resolve_slab_style_layers(
+        let resolved = crate::app::aec::engine::slab_style::resolve_slab_style_layers(
             &dummy,
             Some(&s_map),
             Some(&f_map),
@@ -812,12 +812,12 @@ impl OpenCADStudio {
                     |tab_data| {
                         tab_data
                             .scene
-                            .document
+                            .session.document
                             .entities()
                             .filter_map(|e| {
                                 let handle = e.common().handle;
                                 let slab =
-                                    crate::modules::aec::engine::slab_xdata::slab_from_entity(e)?;
+                                    crate::app::aec::engine::slab_xdata::slab_from_entity(e)?;
                                 if slab.style_id == style.style.id {
                                     Some(handle)
                                 } else {
@@ -872,7 +872,7 @@ impl OpenCADStudio {
                 project.material_wall_style_library.remove_slab_style(&selected_id);
                 if let Some(path) = self.aec.aec_project_explorer_path.clone() {
                     let lib = project.material_wall_style_library.clone();
-                    let _ = crate::modules::aec::engine::project::save_style_library_to_project(
+                    let _ = crate::app::aec::engine::project::save_style_library_to_project(
                         project, &path, lib,
                     );
                 }
@@ -913,9 +913,9 @@ mod tests {
     #[test]
     fn style_default_layers_and_plan_visibility_survive_save_and_reopen() {
         use crate::app::{AecMessage, OpenCADStudio};
-        use crate::modules::aec::engine::display_component::ComponentRuleSet;
-        use crate::modules::aec::engine::library::{build_effective_slab_rule_set, DisplayConfigLibrary};
-        use crate::modules::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
+        use crate::app::aec::engine::display_component::ComponentRuleSet;
+        use crate::app::aec::engine::library::{build_effective_slab_rule_set, DisplayConfigLibrary};
+        use crate::app::aec::engine::plan_view::{DisplayConfig, PlanningStage, ViewType};
 
         let mut app = OpenCADStudio::new_for_test();
         app.automation_op(r#"{"op":"new"}"#);

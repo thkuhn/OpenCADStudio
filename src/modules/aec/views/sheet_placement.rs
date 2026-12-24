@@ -118,10 +118,10 @@ impl CadCommand for PlaceViewCommand {
             PlaceViewPhase::SecondCorner => {
                 if let Some(first) = self.first_corner {
                     let viewport = Self::viewport_from_corners(first, pt, self.scale_denominator);
-                    CmdResult::MviewCreate {
+                    CmdResult::Edit(crate::command::result::DocumentEdit::MviewCreate {
                         viewport,
                         preserve_view: false,
-                    }
+                    })
                 } else {
                     CmdResult::Cancel
                 }
@@ -179,6 +179,6 @@ mod tests {
         assert_eq!(cmd.phase, PlaceViewPhase::SecondCorner);
 
         let res = cmd.on_point(DVec3::new(200.0, 150.0, 0.0));
-        assert!(matches!(res, CmdResult::MviewCreate { .. }));
+        assert!(matches!(res, CmdResult::Edit(crate::command::result::DocumentEdit::MviewCreate { .. })));
     }
 }

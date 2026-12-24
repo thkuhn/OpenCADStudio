@@ -5,12 +5,12 @@
 //! structural slab, floor finish; room stamp later); `style::Style` is an alias
 //! of it. [`StyleKindOps`] gives the style manager a uniform handle.
 
-use crate::modules::aec::engine::library::LibrarySource;
-use crate::modules::aec::engine::material::Material;
-use crate::modules::aec::engine::opening_style::OpeningStyle;
-use crate::modules::aec::engine::section_profile::SectionProfile;
-use crate::modules::aec::engine::slab_style::{FloorFinishStyle, SlabStructuralStyle, SlabStyle};
-use crate::modules::aec::engine::wall_style::WallStyle;
+use crate::app::aec::engine::library::LibrarySource;
+use crate::app::aec::engine::material::Material;
+use crate::app::aec::engine::opening_style::OpeningStyle;
+use crate::app::aec::engine::section_profile::SectionProfile;
+use crate::app::aec::engine::slab_style::{FloorFinishStyle, SlabStructuralStyle, SlabStyle};
+use crate::app::aec::engine::wall_style::WallStyle;
 use serde::{Deserialize, Serialize};
 
 /// Where a style comes from. Precedence: `Default` < `Project` < `Session`.
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn constructors_use_kind_category_constants() {
-        use crate::modules::aec::engine::slab_style::{FloorFinishStyle, SlabStructuralStyle};
+        use crate::app::aec::engine::slab_style::{FloorFinishStyle, SlabStructuralStyle};
         assert_eq!(WallStyle::kind_category(), CATEGORY_WALL);
         let wall = WallStyle {
             style: StyleCommon::new("w", "W", None, CATEGORY_WALL, StyleOrigin::Default),

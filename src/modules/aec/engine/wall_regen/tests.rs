@@ -1,16 +1,16 @@
 use super::*;
-use crate::modules::aec::engine::control_plane::ControlPlaneFacet;
+use crate::app::aec::engine::control_plane::ControlPlaneFacet;
 
 #[test]
 fn opening_grid_uses_style_template_and_preserves_instance_override() {
-    use crate::modules::aec::engine::opening_style::{
+    use crate::app::aec::engine::opening_style::{
         DivisionGrid, OpeningCell, OpeningStyle,
     };
-    use crate::modules::aec::engine::openings::{Opening, OpeningKind};
+    use crate::app::aec::engine::openings::{Opening, OpeningKind};
 
     let mut library = StyleLibrary::default();
     let mut standard = OpeningStyle::standard_window();
-    standard.grid = crate::modules::aec::engine::opening_style::construction_from_division(
+    standard.grid = crate::app::aec::engine::opening_style::construction_from_division(
         &DivisionGrid {
             vertical: vec![0.25, 0.75],
             cells: vec![OpeningCell::default(), OpeningCell::default()],
@@ -23,7 +23,7 @@ fn opening_grid_uses_style_template_and_preserves_instance_override() {
 
     let mut custom = OpeningStyle::standard_window();
     custom.style.id = "custom_window_grid".into();
-    custom.grid = crate::modules::aec::engine::opening_style::construction_from_division(
+    custom.grid = crate::app::aec::engine::opening_style::construction_from_division(
         &DivisionGrid {
             vertical: vec![0.4, 0.6],
             cells: vec![OpeningCell::default(), OpeningCell::default()],
@@ -53,7 +53,7 @@ fn opening_grid_uses_style_template_and_preserves_instance_override() {
     fill_missing_opening_grids(std::slice::from_mut(&mut selected), &library);
     assert_eq!(selected.division_override, Some(custom.grid.clone()));
 
-    let instance_grid = crate::modules::aec::engine::construction_grid::ConstructionGrid::default();
+    let instance_grid = crate::app::aec::engine::construction_grid::ConstructionGrid::default();
     selected.division_override = Some(instance_grid.clone());
     fill_missing_opening_grids(std::slice::from_mut(&mut selected), &library);
     assert_eq!(selected.division_override, Some(instance_grid));

@@ -69,6 +69,24 @@ impl<'a> HostSession<'a> {
         }
     }
 
+    /// The tab's undo stack depth. The write ops read it around a request's
+    /// group: the history drops a group that closed without a change, so a
+    /// request whose items all applied but changed nothing answers
+    /// `undo_step: None` instead of naming a step that does not exist.
+    pub(crate) fn undo_stack_len(&self) -> usize {
+        self.app.tabs[self.tab].history.undo_stack.len()
+    }
+
+    /// Whether the open pending history on this tab holds changes against
+    /// the snapshot it took when it opened — the structure half of the
+    /// step-landing comparison, readable without consuming the scope's
+    /// entity before-images. A write request that joined the open group
+    /// asks this beside its entity probe: its answer names the group's step
+    /// when the group will land one.
+    pub(crate) fn op_pending_holds_changes(&mut self) -> bool {
+        self.app.pending_holds_changes(self.tab)
+    }
+
     pub fn set_dirty(&mut self) {
         self.app.tabs[self.tab].dirty = true;
     }
@@ -78,9 +96,9 @@ impl<'a> HostSession<'a> {
             "CLAYER" => Some(HostSettingValue::Text(
                 self.document().header.current_layer_name.clone(),
             )),
-            "SNAPANG" => Some(HostSettingValue::Number(self.app.snap_angle_deg as f64)),
+            "SNAPANG" => Some(HostSettingValue::Number(self.app.prefs.snap_angle_deg as f64)),
             "CTAB" => Some(HostSettingValue::Text(
-                self.app.tabs[self.tab].scene.current_layout.clone(),
+                self.app.tabs[self.tab].scene.session.current_layout.clone(),
             )),
             "CTEXTSTYLE" => Some(HostSettingValue::Text(
                 self.document().header.current_text_style_name.clone(),
@@ -88,6 +106,35 @@ impl<'a> HostSession<'a> {
             "CELTYPE" => Some(HostSettingValue::Text(
                 self.document().header.current_linetype_name.clone(),
             )),
+            "CANNOSCALE" => Some(HostSettingValue::Text(
+                self.document().header.current_annotation_scale.clone(),
+            )),
+            "CANNOSCALEVALUE" => Some(HostSettingValue::Number(
+                self.document().header.annotation_scale_value,
+            )),
+            "TILEMODE" => Some(HostSettingValue::Number(f64::from(u8::from(
+                self.app.tabs[self.tab].scene.session.current_layout == "Model",
+            )))),
+            // 1 is the paper of a layout; a viewport answers with its own
+            // number (the VIEWPORT's id), the Model tab with the tiled one
+            // that is current (2, 3, … in pane order) – as the CVPORT command.
+            "CVPORT" => Some(HostSettingValue::Number(f64::from(
+                self.app.tabs[self.tab].scene.current_viewport_number(),
+            ))),
+            // The current view: its height in drawing units, its centre, and
+            // the size of the drawing area in pixels (once it has been drawn).
+            "VIEWSIZE" => {
+                let camera = self.app.tabs[self.tab].scene.view_state.camera.borrow();
+                Some(HostSettingValue::Number(2.0 * f64::from(camera.ortho_size())))
+            }
+            "VIEWCTR" => {
+                let t = self.app.tabs[self.tab].scene.view_state.camera.borrow().target;
+                Some(HostSettingValue::Text(format!("{},{},{}", t.x, t.y, t.z)))
+            }
+            "SCREENSIZE" => {
+                let (w, h) = self.app.tabs[self.tab].scene.selection.borrow().view.vp_size;
+                (w > 0.0 && h > 0.0).then(|| HostSettingValue::Text(format!("{w},{h}")))
+            }
             // Every numeric and point variable `getvar` reads; a point comes
             // as "x,y,z".
             other => {
@@ -116,8 +163,8 @@ impl<'a> HostSession<'a> {
                 Ok(HostSettingValue::Text(layer))
             }
             ("SNAPANG", HostSettingValue::Number(angle)) if (angle as f32).is_finite() => {
-                self.app.snap_angle_deg = (angle as f32).rem_euclid(360.0);
-                Ok(HostSettingValue::Number(self.app.snap_angle_deg as f64))
+                self.app.prefs.snap_angle_deg = (angle as f32).rem_euclid(360.0);
+                Ok(HostSettingValue::Number(self.app.prefs.snap_angle_deg as f64))
             }
             ("SNAPANG", HostSettingValue::Number(_)) => {
                 Err("SNAPANG: finite number required".to_owned())

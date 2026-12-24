@@ -3,9 +3,9 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::engine::join_ops;
-use crate::modules::aec::engine::xdata;
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::engine::join_ops;
+use crate::app::aec::engine::xdata;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_junction(&mut self, msg: AecMessage) -> Task<Message> {
@@ -26,7 +26,7 @@ impl OpenCADStudio {
                             .unwrap_or_default();
                     override_data.default_style = Some(style);
                     let style_library =
-                        crate::modules::aec::engine::project::resolve_style_library(
+                        crate::app::aec::engine::project::resolve_style_library(
                             self.aec.aec_project_explorer_file.as_ref(),
                         );
                     let (display_rules, style_substitutions) =
@@ -55,7 +55,7 @@ impl OpenCADStudio {
                 let junction = self.tabs[i].scene.selection.borrow().junction_menu;
                 if let Some((axis_handle, end_index)) = junction {
                                         let style_library =
-                        crate::modules::aec::engine::project::resolve_style_library(
+                        crate::app::aec::engine::project::resolve_style_library(
                             self.aec.aec_project_explorer_file.as_ref(),
                         );
                     let (display_rules, style_substitutions) =
@@ -156,12 +156,12 @@ impl OpenCADStudio {
                 self.aec.aec_junction_editor_pair_wall_b = None;
                 self.aec.aec_junction_editor_pair_layer_b = None;
                 self.aec.aec_junction_editor_pair_style =
-                    crate::modules::aec::engine::join::JoinOverrideStyle::Miter;
+                    crate::app::aec::engine::join::JoinOverrideStyle::Miter;
                 let mut sel = self.tabs[i].scene.selection.borrow_mut();
                 sel.menu.close();
                 sel.junction_menu = None;
                 drop(sel);
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::JunctionEditor));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::JunctionEditor));
                 self.sync_junction_editor_layer_highlight();
                 Task::none()
             }
@@ -209,12 +209,12 @@ impl OpenCADStudio {
             }
 
             AecMessage::AecJunctionEditorAddPair => {
-                use crate::modules::aec::engine::junction_pick::selected_junction_layer_ref;
-                use crate::modules::aec::engine::join::LayerRef;
+                use crate::app::aec::engine::junction_pick::selected_junction_layer_ref;
+                use crate::app::aec::engine::join::LayerRef;
                 if let Some((layer_a_index, layer_a_id)) = self.aec.aec_junction_editor_pair_layer_a.clone() {
                     let i = self.active_tab;
                     let participants = self.aec.aec_junction_editor_target.map(|(h, e)| {
-                        crate::modules::aec::engine::join_ops::walls_at_junction(
+                        crate::app::aec::engine::join_ops::walls_at_junction(
                             &self.tabs[i].scene,
                             h,
                             e,
@@ -246,9 +246,9 @@ impl OpenCADStudio {
                     let layer_b = self.aec.aec_junction_editor_pair_layer_b.clone().map(|(index, id)| {
                         resolve_ref(self.aec.aec_junction_editor_pair_wall_b, index, id)
                     });
-                    crate::modules::aec::engine::join::upsert_layer_pair(
+                    crate::app::aec::engine::join::upsert_layer_pair(
                         &mut self.aec.aec_junction_editor_pairs,
-                        crate::modules::aec::engine::join::LayerPairOverride {
+                        crate::app::aec::engine::join::LayerPairOverride {
                             layer_a: resolve_ref(None, layer_a_index, layer_a_id),
                             layer_b,
                             style: self.aec.aec_junction_editor_pair_style.clone(),
@@ -305,11 +305,11 @@ impl OpenCADStudio {
                     self.aec.aec_junction_editor_gap_from.clone(),
                     self.aec.aec_junction_editor_gap_to.clone(),
                 ) {
-                    use crate::modules::aec::engine::junction_pick::selected_junction_layer_ref;
-                    use crate::modules::aec::engine::join::LayerRef;
+                    use crate::app::aec::engine::junction_pick::selected_junction_layer_ref;
+                    use crate::app::aec::engine::join::LayerRef;
                     let i = self.active_tab;
                     let participants = self.aec.aec_junction_editor_target.map(|(h, e)| {
-                        crate::modules::aec::engine::join_ops::walls_at_junction(
+                        crate::app::aec::engine::join_ops::walls_at_junction(
                             &self.tabs[i].scene,
                             h,
                             e,
@@ -345,9 +345,9 @@ impl OpenCADStudio {
                                 layer_id: None,
                             })
                     };
-                    crate::modules::aec::engine::join::upsert_layer_gap(
+                    crate::app::aec::engine::join::upsert_layer_gap(
                         &mut self.aec.aec_junction_editor_gaps,
-                        crate::modules::aec::engine::join::LayerGapOverride {
+                        crate::app::aec::engine::join::LayerGapOverride {
                             layer: resolve_ref(None, li, lid),
                             from: resolve_ref(self.aec.aec_junction_editor_gap_from_wall, fi, fid),
                             to: resolve_ref(self.aec.aec_junction_editor_gap_to_wall, ti, tid),
@@ -370,13 +370,13 @@ impl OpenCADStudio {
             AecMessage::AecJunctionEditorSave => {
                 if let Some((axis_handle, end_index)) = self.aec.aec_junction_editor_target {
                     let i = self.active_tab;
-                                        let override_data = crate::modules::aec::engine::join::JunctionOverride {
+                                        let override_data = crate::app::aec::engine::join::JunctionOverride {
                         default_style: self.aec.aec_junction_editor_default_style.clone(),
                         layer_pairs: self.aec.aec_junction_editor_pairs.clone(),
                         layer_gaps: self.aec.aec_junction_editor_gaps.clone(),
                     };
                     let style_library =
-                        crate::modules::aec::engine::project::resolve_style_library(
+                        crate::app::aec::engine::project::resolve_style_library(
                             self.aec.aec_project_explorer_file.as_ref(),
                         );
                     let (display_rules, style_substitutions) =
@@ -409,7 +409,7 @@ impl OpenCADStudio {
                 if let Some((axis_handle, end_index)) = self.aec.aec_junction_editor_target {
                     let i = self.active_tab;
                                         let style_library =
-                        crate::modules::aec::engine::project::resolve_style_library(
+                        crate::app::aec::engine::project::resolve_style_library(
                             self.aec.aec_project_explorer_file.as_ref(),
                         );
                     let (display_rules, style_substitutions) =

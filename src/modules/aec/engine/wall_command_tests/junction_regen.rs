@@ -55,7 +55,7 @@ fn vertex_move_cascades_to_full_junction() {
     assert!(touched.contains(&w3));
 
     // Assert peer links are still correct.
-    let peers1 = engine::owner_index::peers_of(&scene.document, w1);
+    let peers1 = engine::owner_index::peers_of(&scene.session.document, w1);
     assert!(peers1.contains(&w2));
     assert!(peers1.contains(&w3));
     assert_eq!(peers1.len(), 2);
@@ -68,12 +68,12 @@ fn vertex_move_cascades_to_full_junction() {
     
     let touched_far = try_auto_join_nearby_walls(&mut scene,  w1,  None,  None,  None);
     
-    let peers1_far = engine::owner_index::peers_of(&scene.document, w1);
+    let peers1_far = engine::owner_index::peers_of(&scene.session.document, w1);
     assert!(peers1_far.is_empty(), "W1 should be unlinked after moving far away");
     assert!(touched_far.contains(&w2));
     assert!(touched_far.contains(&w3));
     
-    let peers2_far = engine::owner_index::peers_of(&scene.document, w2);
+    let peers2_far = engine::owner_index::peers_of(&scene.session.document, w2);
     assert!(!peers2_far.contains(&w1));
     assert!(peers2_far.contains(&w3)); // W2 and W3 still meet at (0.1, 0)
 }
@@ -89,7 +89,7 @@ pub(super) fn wall_contour_points(scene: &Scene, wall_handle: Handle) -> Vec<(f6
 }
 
 pub(super) fn wall_layer_contour_loops(scene: &Scene, wall_handle: Handle) -> Vec<Vec<(f64, f64)>> {
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return Vec::new();
     };
     let Some(wall) = wall_from_entity(entity) else {
@@ -97,7 +97,7 @@ pub(super) fn wall_layer_contour_loops(scene: &Scene, wall_handle: Handle) -> Ve
     };
     let mut loops = Vec::new();
     for h in &wall.derived_handles {
-        let ent = scene.document.get_entity(*h).unwrap();
+        let ent = scene.session.document.get_entity(*h).unwrap();
         if let Some(record) = read_aec_record(ent) {
             if let [XDataValue::String(kind), _, XDataValue::String(role)] = record.values.as_slice() {
                 if kind == "WALL_REP" && role == WALL_REP_ROLE_CONTOUR {
@@ -117,7 +117,7 @@ pub(super) fn wall_layer_contour_loops(scene: &Scene, wall_handle: Handle) -> Ve
 }
 
 pub(super) fn wall_layer_hatch_loops(scene: &Scene, wall_handle: Handle) -> Vec<Vec<(f64, f64)>> {
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return Vec::new();
     };
     let Some(wall) = wall_from_entity(entity) else {
@@ -125,7 +125,7 @@ pub(super) fn wall_layer_hatch_loops(scene: &Scene, wall_handle: Handle) -> Vec<
     };
     let mut loops = Vec::new();
     for h in &wall.derived_handles {
-        let ent = scene.document.get_entity(*h).unwrap();
+        let ent = scene.session.document.get_entity(*h).unwrap();
         if let Some(record) = read_aec_record(ent) {
             if let [XDataValue::String(kind), _, XDataValue::String(role)] = record.values.as_slice() {
                 if kind == "WALL_REP" && role == WALL_REP_ROLE_HATCH {
@@ -158,7 +158,7 @@ pub(super) fn wall_layer_hatch_loops(scene: &Scene, wall_handle: Handle) -> Vec<
 }
 
 pub(super) fn wall_layer_solid_wire_base_points(scene: &Scene, wall_handle: Handle) -> Vec<Vec<(f64, f64)>> {
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return Vec::new();
     };
     let Some(wall) = wall_from_entity(entity) else {
@@ -167,7 +167,7 @@ pub(super) fn wall_layer_solid_wire_base_points(scene: &Scene, wall_handle: Hand
     let base_z = wall.base_origin[2];
     let mut out = Vec::new();
     for h in &wall.derived_handles {
-        let ent = scene.document.get_entity(*h).unwrap();
+        let ent = scene.session.document.get_entity(*h).unwrap();
         if let Some(record) = read_aec_record(ent) {
             if let [XDataValue::String(kind), _, XDataValue::String(role)] = record.values.as_slice() {
                 if kind == "WALL_REP" && role == WALL_REP_ROLE_SOLID {
@@ -206,7 +206,7 @@ pub(super) fn points_bbox_2d(pts: &[(f64, f64)]) -> (f64, f64, f64, f64) {
 }
 
 pub(super) fn wall_contour_loops(scene: &Scene, wall_handle: Handle) -> Vec<Vec<(f64, f64)>> {
-    let Some(entity) = scene.document.get_entity(wall_handle) else {
+    let Some(entity) = scene.session.document.get_entity(wall_handle) else {
         return Vec::new();
     };
     let Some(wall) = wall_from_entity(entity) else {
@@ -214,7 +214,7 @@ pub(super) fn wall_contour_loops(scene: &Scene, wall_handle: Handle) -> Vec<Vec<
     };
     let mut loops = Vec::new();
     for h in &wall.derived_handles {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*h) {
             loops.push(
                 pl.vertices
                     .iter()
@@ -824,13 +824,13 @@ fn l_corner_with_window_keeps_miter_in_2d_and_3d() {
     // Regenerate w1 with its miter preserved.
     regenerate_wall_representation(&mut scene, w1, None).expect("regen w1");
 
-    let wall_rec = wall_from_entity(scene.document.get_entity(w1).unwrap()).unwrap();
+    let wall_rec = wall_from_entity(scene.session.document.get_entity(w1).unwrap()).unwrap();
 
     // Check 2D contours: must have 2 pieces (one from corner to window, one from window to end).
     let mut contours = Vec::new();
     let mut solids = Vec::new();
     for h in &wall_rec.derived_handles {
-        match scene.document.get_entity(*h) {
+        match scene.session.document.get_entity(*h) {
             Some(EntityType::LwPolyline(pl)) => contours.push(pl.clone()),
             Some(EntityType::Solid3D(s3d)) => solids.push(s3d.clone()),
             _ => {}
@@ -889,13 +889,13 @@ fn l_corner_same_material_suppresses_miter_in_2d_contour_while_hatch_stays_close
         None, None, None,
     );
 
-    let wall1 = wall_from_entity(scene.document.get_entity(w1).unwrap()).unwrap();
-    let wall2 = wall_from_entity(scene.document.get_entity(w2).unwrap()).unwrap();
+    let wall1 = wall_from_entity(scene.session.document.get_entity(w1).unwrap()).unwrap();
+    let wall2 = wall_from_entity(scene.session.document.get_entity(w2).unwrap()).unwrap();
 
     let mut w1_contours = Vec::new();
     let mut w1_has_hatch = false;
     for h in &wall1.derived_handles {
-        match scene.document.get_entity(*h) {
+        match scene.session.document.get_entity(*h) {
             Some(EntityType::LwPolyline(pl)) => w1_contours.push(pl.clone()),
             Some(EntityType::Hatch(_)) => w1_has_hatch = true,
             _ => {}
@@ -903,7 +903,7 @@ fn l_corner_same_material_suppresses_miter_in_2d_contour_while_hatch_stays_close
     }
     let mut w2_contours = Vec::new();
     for h in &wall2.derived_handles {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*h) {
             w2_contours.push(pl.clone());
         }
     }
@@ -978,10 +978,10 @@ fn l_corner_different_materials_keeps_miter_boundary_line() {
         None, None, None,
     );
 
-    let wall1 = wall_from_entity(scene.document.get_entity(w1).unwrap()).unwrap();
+    let wall1 = wall_from_entity(scene.session.document.get_entity(w1).unwrap()).unwrap();
     let mut w1_contours = Vec::new();
     for h in &wall1.derived_handles {
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity(*h) {
             w1_contours.push(pl.clone());
         }
     }
@@ -1018,10 +1018,10 @@ fn wall_with_window_3d_cleans_coplanar_seams_while_preserving_reveal_edges() {
 
     regenerate_wall_representation(&mut scene, wall_h, None).expect("regen wall");
 
-    let wall_rec = wall_from_entity(scene.document.get_entity(wall_h).unwrap()).unwrap();
+    let wall_rec = wall_from_entity(scene.session.document.get_entity(wall_h).unwrap()).unwrap();
     let mut solids = Vec::new();
     for h in &wall_rec.derived_handles {
-        if let Some(EntityType::Solid3D(s3d)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::Solid3D(s3d)) = scene.session.document.get_entity(*h) {
             solids.push(s3d.clone());
         }
     }
@@ -1122,10 +1122,10 @@ fn wall_with_arch_window_3d_cleans_coplanar_seams_while_preserving_reveal_edges(
 
     regenerate_wall_representation(&mut scene, wall_h, None).expect("regen wall");
 
-    let wall_rec = wall_from_entity(scene.document.get_entity(wall_h).unwrap()).unwrap();
+    let wall_rec = wall_from_entity(scene.session.document.get_entity(wall_h).unwrap()).unwrap();
     let mut solids = Vec::new();
     for h in &wall_rec.derived_handles {
-        if let Some(EntityType::Solid3D(s3d)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::Solid3D(s3d)) = scene.session.document.get_entity(*h) {
             solids.push(s3d.clone());
         }
     }
@@ -1223,10 +1223,10 @@ fn wall_with_circle_window_3d_cleans_coplanar_seams_while_preserving_reveal_edge
 
     regenerate_wall_representation(&mut scene, wall_h, None).expect("regen wall");
 
-    let wall_rec = wall_from_entity(scene.document.get_entity(wall_h).unwrap()).unwrap();
+    let wall_rec = wall_from_entity(scene.session.document.get_entity(wall_h).unwrap()).unwrap();
     let mut solids = Vec::new();
     for h in &wall_rec.derived_handles {
-        if let Some(EntityType::Solid3D(s3d)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::Solid3D(s3d)) = scene.session.document.get_entity(*h) {
             solids.push(s3d.clone());
         }
     }
@@ -1314,8 +1314,8 @@ fn l_corner_same_material_suppresses_3d_deck_miter_fuge_while_different_material
         None, None, None,
     );
 
-    let wall1 = wall_from_entity(scene.document.get_entity(w1).unwrap()).unwrap();
-    let s1 = wall1.derived_handles.iter().find_map(|h| match scene.document.get_entity(*h) {
+    let wall1 = wall_from_entity(scene.session.document.get_entity(w1).unwrap()).unwrap();
+    let s1 = wall1.derived_handles.iter().find_map(|h| match scene.session.document.get_entity(*h) {
         Some(EntityType::Solid3D(s)) => Some(s.clone()),
         _ => None,
     }).expect("Wall 1 must have 3D solid");
@@ -1389,8 +1389,8 @@ fn l_corner_same_material_suppresses_3d_deck_miter_fuge_while_different_material
         None, None, None,
     );
 
-    let wall3 = wall_from_entity(scene2.document.get_entity(w3).unwrap()).unwrap();
-    let s3 = wall3.derived_handles.iter().find_map(|h| match scene2.document.get_entity(*h) {
+    let wall3 = wall_from_entity(scene2.session.document.get_entity(w3).unwrap()).unwrap();
+    let s3 = wall3.derived_handles.iter().find_map(|h| match scene2.session.document.get_entity(*h) {
         Some(EntityType::Solid3D(s)) => Some(s.clone()),
         _ => None,
     }).expect("Wall 3 must have 3D solid");

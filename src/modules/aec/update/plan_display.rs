@@ -3,7 +3,7 @@
 use iced::Task;
 
 use crate::app::{Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 impl OpenCADStudio {
     pub(crate) fn update_aec_plan_display(&mut self, msg: AecMessage) -> Task<Message> {
@@ -75,13 +75,13 @@ impl OpenCADStudio {
             }
             AecMessage::AecPlanManagerPhaseVisibleToggle(phase, visible) => {
                 match phase {
-                    crate::modules::aec::engine::plan_view::PlanPhase::Existing => {
+                    crate::app::aec::engine::plan_view::PlanPhase::Existing => {
                         self.aec.styles.plan_phase_filter_visible_existing = visible;
                     }
-                    crate::modules::aec::engine::plan_view::PlanPhase::Demolition => {
+                    crate::app::aec::engine::plan_view::PlanPhase::Demolition => {
                         self.aec.styles.plan_phase_filter_visible_demolition = visible;
                     }
-                    crate::modules::aec::engine::plan_view::PlanPhase::New => {
+                    crate::app::aec::engine::plan_view::PlanPhase::New => {
                         self.aec.styles.plan_phase_filter_visible_new = visible;
                     }
                 }

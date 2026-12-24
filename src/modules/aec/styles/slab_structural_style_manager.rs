@@ -6,16 +6,16 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::engine::library::{
+use crate::app::aec::engine::library::{
     combined_slab_structural_style_entries_with_session, load_or_seed,
 };
-use crate::modules::aec::engine::slab_style::{
+use crate::app::aec::engine::slab_style::{
     LayerFunction, SlabStructuralStyle,
 };
-use crate::modules::aec::engine::slab_xdata::layer_function_to_str;
-use crate::modules::aec::engine::style::Style;
-use crate::modules::aec::state::AecSlabLayerBuffer;
-use crate::modules::aec::styles::slab_style_manager::{
+use crate::app::aec::engine::slab_xdata::layer_function_to_str;
+use crate::app::aec::engine::style::Style;
+use crate::app::aec::state::AecSlabLayerBuffer;
+use crate::app::aec::styles::slab_style_manager::{
     buffer_to_layer, layer_to_buffer,
 };
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
@@ -62,7 +62,7 @@ impl OpenCADStudio {
             let _ = self.aec_slab_structural_style_manager_new();
         }
 
-        self.active_modal = Some(crate::app::ModalKind::Aec(
+        self.active_modal = Some(crate::app::aec::ui::modal(
             AecModalKind::Styles,
         ));
         Task::none()
@@ -264,12 +264,12 @@ impl OpenCADStudio {
                     |tab_data| {
                         tab_data
                             .scene
-                            .document
+                            .session.document
                             .entities()
                             .filter_map(|e| {
                                 let handle = e.common().handle;
                                 let slab =
-                                    crate::modules::aec::engine::slab_xdata::slab_from_entity(e)?;
+                                    crate::app::aec::engine::slab_xdata::slab_from_entity(e)?;
                                 if slab.structural_style_id.as_deref() == Some(saved_style.style.id.as_str()) {
                                     Some(handle)
                                 } else {
@@ -341,7 +341,7 @@ impl OpenCADStudio {
                     removed = true;
                     if let Some(path) = self.aec.aec_project_explorer_path.clone() {
                         let lib = project.material_wall_style_library.clone();
-                        let _ = crate::modules::aec::engine::project::save_style_library_to_project(
+                        let _ = crate::app::aec::engine::project::save_style_library_to_project(
                             project, &path, lib,
                         );
                     }

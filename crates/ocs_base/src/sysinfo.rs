@@ -27,6 +27,60 @@ pub fn system_info() -> &'static SystemInfo {
     INFO.get_or_init(read)
 }
 
+/// Physical memory there would be without this program, bytes (0 =
+/// unknown): what is available now plus this program's own working set.
+/// Read again on each call.
+pub fn ram_available_without_us() -> u64 {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let available = read().ram_available;
+        // SAFETY: `PROCESS_MEMORY_COUNTERS` is plain data, `cb` is its size,
+        // and the current-process pseudo handle needs no closing.
+        let own = unsafe {
+            let mut c: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            if K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) != 0 { c.WorkingSetSize as u64 } else { 0 }
+        };
+        if available == 0 { 0 } else { available + own }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        read().ram_available
+    }
+}
+
+/// RSS and (on Windows) private commit, in bytes.
+pub fn process_memory_bytes() -> (Option<u64>, Option<u64>) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: The record is plain data. The pseudo handle remains valid
+        // and the count is the size of the extended record passed to the OS.
+        unsafe {
+            let mut info: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+            info.cb = std::mem::size_of_val(&info) as u32;
+            if K32GetProcessMemoryInfo(GetCurrentProcess(), (&mut info as *mut PROCESS_MEMORY_COUNTERS_EX).cast(), info.cb) != 0 {
+                return (Some(info.WorkingSetSize as u64), Some(info.PrivateUsage as u64));
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        let rss = status.lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))
+            .and_then(|line| line.split_whitespace().next())
+            .and_then(|value| value.parse::<u64>().ok())
+            .map(|kib| kib * 1024);
+        return (rss, None);
+    }
+    (None, None)
+}
+
 /// `16.0 GB`, or `Unknown` for 0.
 pub fn format_bytes(bytes: u64) -> String {
     if bytes == 0 {

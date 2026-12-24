@@ -63,3 +63,4 @@ docs/plugin-template-v2/Cargo.lock
 
 # App backup files
 *.bak
+android/runtime_libs

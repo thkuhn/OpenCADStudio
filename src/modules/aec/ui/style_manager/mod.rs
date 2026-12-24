@@ -67,7 +67,7 @@ pub fn view<'a>(node: StylesNode, parts: Option<StyleParts<'a>>) -> Element<'a, 
 mod tests {
     use super::*;
     use crate::app::{AecMessage, ModalKind, OpenCADStudio};
-    use crate::modules::aec::ui::modal_kind::AecModalKind;
+    use crate::app::aec::ui::modal_kind::AecModalKind;
 
     fn app() -> OpenCADStudio {
         let mut app = OpenCADStudio::new_for_test();
@@ -80,7 +80,7 @@ mod tests {
     }
 
     fn is_styles(app: &OpenCADStudio) -> bool {
-        matches!(app.active_modal, Some(ModalKind::Aec(AecModalKind::Styles)))
+        matches!(crate::app::aec::ui::open_modal(app.active_modal.clone()), Some(AecModalKind::Styles))
     }
 
     #[test]
@@ -206,10 +206,10 @@ mod tests {
     // ---- flow helpers -------------------------------------------------
     // Library file is thread-local under cfg(test) (`engine::library`).
 
-    use crate::modules::aec::engine::library::{self, StyleLibrary};
-    use crate::modules::aec::engine::material::Material;
-    use crate::modules::aec::engine::project::ProjectFile;
-    use crate::modules::aec::engine::slab_style::FloorFinishStyle;
+    use crate::app::aec::engine::library::{self, StyleLibrary};
+    use crate::app::aec::engine::material::Material;
+    use crate::app::aec::engine::project::ProjectFile;
+    use crate::app::aec::engine::slab_style::FloorFinishStyle;
 
     struct TempProject(std::path::PathBuf);
     impl Drop for TempProject {
@@ -255,7 +255,7 @@ mod tests {
     }
 
     fn is_conflict(a: &OpenCADStudio) -> bool {
-        matches!(a.active_modal, Some(ModalKind::Aec(AecModalKind::StyleCopyConflict)))
+        matches!(crate::app::aec::ui::open_modal(a.active_modal.clone()), Some(AecModalKind::StyleCopyConflict))
     }
 
     #[test]
@@ -272,8 +272,8 @@ mod tests {
         // Layer material.
         send(&mut a, AecMessage::AecStylePickerOpen(T::FloorFinishLayerMaterial(0)));
         assert!(matches!(
-            a.active_modal,
-            Some(ModalKind::Aec(AecModalKind::StylePicker { target: T::FloorFinishLayerMaterial(0) }))
+            crate::app::aec::ui::open_modal(a.active_modal.clone()),
+            Some(AecModalKind::StylePicker { target: T::FloorFinishLayerMaterial(0) })
         ));
         assert_eq!(
             a.aec.aec_style_picker_selection.as_deref(),

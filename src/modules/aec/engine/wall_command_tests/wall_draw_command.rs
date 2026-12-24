@@ -18,7 +18,7 @@ fn second_point_commits_a_two_vertex_wall_polyline_with_xdata() {
     ));
 
     match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => {
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => {
             match &entity {
                 EntityType::LwPolyline(pl) => assert_eq!(pl.vertices.len(), 2),
                 _ => panic!("expected a wall polyline"),
@@ -44,7 +44,7 @@ fn third_point_commits_a_second_two_vertex_wall() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let first = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("expected CommitEntity"),
     };
     match first {
@@ -52,7 +52,7 @@ fn third_point_commits_a_second_two_vertex_wall() {
         _ => panic!("expected LwPolyline"),
     }
     match cmd.on_point(DVec3::new(5.0, 3.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => match entity {
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => match entity {
             EntityType::LwPolyline(pl) => assert_eq!(pl.vertices.len(), 2),
             _ => panic!("expected a wall polyline"),
         },
@@ -80,20 +80,20 @@ fn wall_chain_auto_joins_l_corner() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let e1 = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("expected first segment"),
     };
     let h1 = scene.add_entity(e1);
     cmd.on_entities_committed_in_scene(&mut scene, &[h1]);
     let e2 = match cmd.on_point(DVec3::new(5.0, 4.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("expected second segment"),
     };
     let h2 = scene.add_entity(e2);
     cmd.on_entities_committed_in_scene(&mut scene, &[h2]);
 
-    let w1 = wall_from_entity(scene.document.get_entity(h1).unwrap()).unwrap();
-    let w2 = wall_from_entity(scene.document.get_entity(h2).unwrap()).unwrap();
+    let w1 = wall_from_entity(scene.session.document.get_entity(h1).unwrap()).unwrap();
+    let w2 = wall_from_entity(scene.session.document.get_entity(h2).unwrap()).unwrap();
     assert!(!w1.derived_handles.is_empty());
     assert!(!w2.derived_handles.is_empty());
     let a1 = get_wall_vertices(&scene, h1);
@@ -109,17 +109,17 @@ fn two_point_wall_regen_creates_contour_hatch_solid() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let entity = match cmd.on_point(DVec3::new(4.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("expected segment"),
     };
     let handle = scene.add_entity(entity);
     cmd.on_entities_committed_in_scene(&mut scene, &[handle]);
-    let wall = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     let mut saw_contour = false;
     let mut saw_hatch = false;
     let mut saw_solid = false;
     for h in wall.derived_handles {
-        let entity = scene.document.get_entity(h).unwrap();
+        let entity = scene.session.document.get_entity(h).unwrap();
         let record = read_aec_record(entity).expect("display child");
         if let [XDataValue::String(kind), _, XDataValue::String(role)] = record.values.as_slice()
         {
@@ -141,28 +141,28 @@ fn regen_places_2d_components_at_wall_base_z() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let entity = match cmd.on_point(DVec3::new(4.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("expected segment"),
     };
     let handle = scene.add_entity(entity);
     cmd.on_entities_committed_in_scene(&mut scene, &[handle]);
-    let mut wall = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let mut wall = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     wall.base_origin[2] = 3.0;
     let mut record = ExtendedDataRecord::new(AEC_APPID);
     record.values = wall_record_for_wall(&wall);
-    write_aec_record(&mut scene.document, handle, record);
+    write_aec_record(&mut scene.session.document, handle, record);
     regenerate_wall_representation(&mut scene, handle, None).expect("regen");
-    match scene.document.get_entity(handle).unwrap() {
+    match scene.session.document.get_entity(handle).unwrap() {
         EntityType::LwPolyline(pl) => {
             assert!((pl.elevation - 3.0).abs() < 1e-9);
         }
         _ => panic!("expected axis polyline"),
     }
-    let wall = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     let mut saw_contour_z = false;
     let mut saw_hatch_z = false;
     for h in wall.derived_handles {
-        match scene.document.get_entity(h).unwrap() {
+        match scene.session.document.get_entity(h).unwrap() {
             EntityType::LwPolyline(pl) => {
                 assert!((pl.elevation - 3.0).abs() < 1e-9);
                 saw_contour_z = true;
@@ -197,7 +197,7 @@ fn wall_commit_erases_live_preview_axis_and_contour() {
     ];
     cmd.set_live_handles(live_handles.clone());
     let committed = match cmd.on_point(DVec3::new(4.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("expected commit"),
     };
     let handle = scene.add_entity(committed);
@@ -205,12 +205,12 @@ fn wall_commit_erases_live_preview_axis_and_contour() {
     for h in live_handles {
         if h != handle {
             assert!(
-                scene.document.get_entity(h).is_none(),
+                scene.session.document.get_entity(h).is_none(),
                 "live preview {h:?} should be erased"
             );
         }
     }
-    let wall = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     assert!(!wall.derived_handles.is_empty());
 }
 
@@ -219,7 +219,7 @@ fn arc_keyword_toggles_arc_mode_and_produces_a_bulge_segment() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let first = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("expected first segment"),
     };
     match first {
@@ -230,7 +230,7 @@ fn arc_keyword_toggles_arc_mode_and_produces_a_bulge_segment() {
     assert!(matches!(cmd.on_text_input("A"), Some(CmdResult::NeedPoint)));
     assert!(cmd.arc_mode);
     let arc_entity = match cmd.on_point(DVec3::new(10.0, 5.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("expected arc segment"),
     };
     match arc_entity {
@@ -244,7 +244,7 @@ fn arc_keyword_toggles_arc_mode_and_produces_a_bulge_segment() {
     assert!(matches!(cmd.on_text_input("L"), Some(CmdResult::NeedPoint)));
     assert!(!cmd.arc_mode);
     match cmd.on_point(DVec3::new(15.0, 5.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => match entity {
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => match entity {
             EntityType::LwPolyline(pl) => assert_eq!(pl.vertices[0].bulge, 0.0),
             _ => panic!("expected LwPolyline"),
         },
@@ -258,7 +258,7 @@ fn first_segment_in_arc_mode_commits_on_second_click_with_bulge() {
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     assert!(matches!(cmd.on_text_input("ARC"), Some(CmdResult::NeedPoint)));
     match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(EntityType::LwPolyline(pl)) => {
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(EntityType::LwPolyline(pl))) => {
             assert_ne!(pl.vertices[0].bulge, 0.0);
         }
         _ => panic!("expected committed first-segment arc"),
@@ -278,13 +278,13 @@ fn commits_two_vertex_segments_without_picking_a_style() {
     );
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     match cmd.on_point(DVec3::new(4.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(EntityType::LwPolyline(pl)) => {
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(EntityType::LwPolyline(pl))) => {
             assert_eq!(pl.vertices.len(), 2);
         }
         _ => panic!("expected a 2-vertex commit"),
     }
     match cmd.on_point(DVec3::new(4.0, 3.0, 0.0)) {
-        CmdResult::CommitEntity(EntityType::LwPolyline(pl)) => {
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(EntityType::LwPolyline(pl))) => {
             assert_eq!(pl.vertices.len(), 2);
         }
         _ => panic!("expected a second 2-vertex commit"),
@@ -299,28 +299,28 @@ fn third_segment_keeps_first_corner_joined() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let h1 = scene.add_entity(match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("seg 1"),
     });
     cmd.on_entities_committed_in_scene(&mut scene, &[h1]);
     let h2 = scene.add_entity(match cmd.on_point(DVec3::new(5.0, 4.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("seg 2"),
     });
     cmd.on_entities_committed_in_scene(&mut scene, &[h2]);
     let h3 = scene.add_entity(match cmd.on_point(DVec3::new(0.0, 4.0, 0.0)) {
-        CmdResult::CommitEntity(e) => e,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(e)) => e,
         _ => panic!("seg 3"),
     });
     cmd.on_entities_committed_in_scene(&mut scene, &[h3]);
 
-    let peers2 = engine::owner_index::peers_of(&scene.document, h2);
+    let peers2 = engine::owner_index::peers_of(&scene.session.document, h2);
     assert!(
         peers2.contains(&h1) && peers2.contains(&h3),
         "middle wall should stay joined to both neighbors, got {peers2:?}"
     );
     refresh_wall_after_axis_edit(&mut scene, h2, None, None, None);
-    let peers2_after = engine::owner_index::peers_of(&scene.document, h2);
+    let peers2_after = engine::owner_index::peers_of(&scene.session.document, h2);
     assert!(
         peers2_after.contains(&h1) && peers2_after.contains(&h3),
         "regen/edit must not drop either join, got {peers2_after:?}"
@@ -357,7 +357,7 @@ fn enter_after_the_point_chain_finalizes_immediately_with_defaults() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let entity = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("expected segment commit"),
     };
     let wall = wall_from_entity(&entity).expect("committed wall should carry WALL xdata");
@@ -374,7 +374,7 @@ fn live_height_edit_before_enter_finalizes_with_the_edited_value() {
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     cmd.apply_live_property("wall_height", LiveFieldValue::Number(3.5));
     let entity = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("expected segment commit"),
     };
     let wall = wall_from_entity(&entity).expect("committed wall should carry WALL xdata");
@@ -407,7 +407,7 @@ fn aec_room_detects_a_closed_loop_from_interactively_drawn_walls() {
             other => other,
         };
         let entity = match committed {
-            CmdResult::CommitEntity(entity) => entity,
+            CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
             _ => panic!("two points should commit a wall segment"),
         };
         let handle = scene.add_entity(entity);
@@ -419,13 +419,13 @@ fn aec_room_detects_a_closed_loop_from_interactively_drawn_walls() {
     aec_room(&mut scene, &mut command_line);
 
     let room_record = scene
-        .document
+        .session.document
         .entities()
         .filter_map(read_aec_record)
         .find(|r| matches!(r.values.first(), Some(XDataValue::String(k)) if k == "ROOM"))
         .expect("aec_room should have written a ROOM xdata record");
     let area = match room_record.values.get(2) {
-        Some(XDataValue::Real(a)) => *a,
+        Some(XDataValue::Real(a)) => a,
         _ => panic!("ROOM record should carry an area value"),
     };
     assert!(
@@ -445,7 +445,7 @@ fn wall_from_entity_reads_back_a_finalized_wall_record() {
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     cmd.apply_live_property("wall_height", LiveFieldValue::Number(3.5));
     let entity = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("expected second point to commit the wall"),
     };
 
@@ -475,20 +475,20 @@ fn write_wall_height_updates_the_wall_xdata_in_place() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let entity = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("two points should commit a wall segment"),
     };
     let handle = scene.add_entity(entity);
 
     assert!(write_wall_height(&mut scene, handle, 3.2));
 
-    let updated = wall_from_entity(scene.document.get_entity(handle).unwrap())
+    let updated = wall_from_entity(scene.session.document.get_entity(handle).unwrap())
         .expect("entity should still read back as a wall after the edit");
     assert!((updated.height - 3.2).abs() < 1e-9);
     assert!((updated.total_thickness() - DEFAULT_WALL_THICKNESS).abs() < 1e-9);
 
     // The AEC_ROOM segment collector still sees this wall after the edit.
-    let segments = collect_wall_segments(&scene.document);
+    let segments = collect_wall_segments(&scene.session.document);
     assert_eq!(segments.len(), 1);
 }
 
@@ -501,13 +501,13 @@ fn write_wall_hatch_override_sets_updates_and_clears_the_override() {
     let mut cmd = WallCommand::new_with_library(None);
     cmd.on_point(DVec3::new(0.0, 0.0, 0.0));
     let entity = match cmd.on_point(DVec3::new(5.0, 0.0, 0.0)) {
-        CmdResult::CommitEntity(entity) => entity,
+        CmdResult::Edit(crate::command::result::DocumentEdit::CommitEntity(entity)) => entity,
         _ => panic!("two points should commit a wall segment"),
     };
     let handle = scene.add_entity(entity);
 
     // No override set initially.
-    let initial = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let initial = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     assert_eq!(initial.hatch_override, None);
 
     // Setting an override.
@@ -517,7 +517,7 @@ fn write_wall_hatch_override_sets_updates_and_clears_the_override() {
         ..Default::default()
     };
     assert!(write_wall_hatch_override(&mut scene, handle, Some(override_a.clone())));
-    let updated = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let updated = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     assert_eq!(updated.hatch_override, Some(override_a));
     // Unrelated fields untouched.
     assert!((updated.height - DEFAULT_WALL_HEIGHT).abs() < 1e-9);
@@ -529,11 +529,11 @@ fn write_wall_hatch_override_sets_updates_and_clears_the_override() {
         ..Default::default()
     };
     assert!(write_wall_hatch_override(&mut scene, handle, Some(override_b.clone())));
-    let updated2 = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let updated2 = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     assert_eq!(updated2.hatch_override, Some(override_b));
 
     // Clearing the override (checkbox unchecked).
     assert!(write_wall_hatch_override(&mut scene, handle, None));
-    let cleared = wall_from_entity(scene.document.get_entity(handle).unwrap()).unwrap();
+    let cleared = wall_from_entity(scene.session.document.get_entity(handle).unwrap()).unwrap();
     assert_eq!(cleared.hatch_override, None);
 }

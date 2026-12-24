@@ -234,8 +234,24 @@ class Lint(unittest.TestCase):
         (d / "c.json").write_text(clippy_line("src/b.rs", 2, "clippy::len_zero"))
         (d / "fmt.txt").write_text("")
         (d / "changed.txt").write_text("src/a.rs\n")
-        _, out = run_in(d, ["lint", str(d / "c.json"), str(d / "fmt.txt"), str(d / "changed.txt"), "--markdown"])
+        code, out = run_in(d, ["lint", str(d / "c.json"), str(d / "fmt.txt"), str(d / "changed.txt"), "--markdown", "--check"])
+        self.assertEqual(code, 0)
         self.assertIn("None. Thank you", out)
+
+    def test_lint_check_fails_on_touched_warning_or_rustfmt_diff(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "c.json").write_text(clippy_line("src/a.rs", 1, "clippy::len_zero"))
+        (d / "fmt.txt").write_text("")
+        (d / "changed.txt").write_text("src/a.rs\n")
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, _ = run_in(d, ["lint", str(d / "c.json"), str(d / "fmt.txt"), str(d / "changed.txt"), "--markdown", "--check"])
+        self.assertEqual(code, 1)
+
+        (d / "c.json").write_text("")
+        (d / "fmt.txt").write_text("/home/runner/work/x/src/a.rs\n")
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, _ = run_in(d, ["lint", str(d / "c.json"), str(d / "fmt.txt"), str(d / "changed.txt"), "--markdown", "--check"])
+        self.assertEqual(code, 1)
 
 
 def git_repo():
@@ -334,6 +350,196 @@ class TestFunctions(unittest.TestCase):
         self.assertIn("`tests/t.rs`: 2 → 1", out)
 
 
+class PlannedCrates(unittest.TestCase):
+    """Code that moves from src/ into a crate of TARGET.md is still measured."""
+    moved = {
+        "i18n.rs": "fn g() { a.unwrap(); }\nfn h() { unsafe { x() } }\n" + body(200) + "\n" * 3000,
+        "io/a.rs": "fn f() { b.expect(\"x\"); }\n",
+    }
+
+    def test_a_move_into_a_planned_crate_keeps_the_values(self):
+        before = full_tree({f"src/{k}": v for k, v in self.moved.items()})
+        after = full_tree({"src/io/a.rs": self.moved["io/a.rs"], "crates/ocs_base/src/i18n.rs": self.moved["i18n.rs"]})
+        (v0, d0), (v1, d1) = health.measure_source(before), health.measure_source(after)
+        for key in ("large_files", "long_functions", "panic_sites", "panic_sites_file_load", "unsafe_undocumented"):
+            self.assertEqual(v1[key], v0[key], key)
+        self.assertEqual((v1["panic_sites"], v1["unsafe_undocumented"]), (2, 1))
+        self.assertEqual([x["file"] for x in d1["panic_sites"]], ["src/io/a.rs", "crates/ocs_base/src/i18n.rs"])
+        self.assertEqual(list(d1["large_files"]), ["crates/ocs_base/src/i18n.rs"])
+
+    def test_other_workspace_crates_are_not_measured(self):
+        root = full_tree({"src/io/a.rs": "fn f() {}\n", "crates/ocs_solid/src/lib.rs": "fn g() { a.unwrap(); }\n"})
+        self.assertEqual(health.measure_source(root)[0]["panic_sites"], 0)
+
+    def test_file_load_count_follows_io_into_its_crate(self):
+        files = {"io/a.rs": "fn f() { a.unwrap(); }\nfn g() { b.expect(\"x\"); }\n",
+                 "scene/a.rs": "fn h() { c.unwrap(); }\n"}
+        before = full_tree({f"src/{k}": v for k, v in files.items()})
+        after = full_tree({"crates/ocs_io/src/io/a.rs": files["io/a.rs"],
+                           "crates/ocs_render/src/scene/a.rs": files["scene/a.rs"]})
+        for root in (before, after):
+            v = health.measure_source(root)[0]
+            self.assertEqual((v["panic_sites"], v["panic_sites_file_load"]), (3, 2))
+
+    def test_file_load_count_skips_other_modules_of_the_io_crate(self):
+        root = full_tree({"crates/ocs_io/src/lib.rs": "fn f() { a.unwrap(); }\n",
+                          "crates/ocs_io/src/ifc_plan/a.rs": "fn g() { b.unwrap(); }\n",
+                          "crates/ocs_io/src/io/a.rs": "fn h() { c.unwrap(); }\n"})
+        v = health.measure_source(root)[0]
+        self.assertEqual((v["panic_sites"], v["panic_sites_file_load"]), (3, 1))
+
+    def test_message_variants_follow_the_enum_into_its_crate(self):
+        enum = "pub enum Message {\n    Open(String),\n    // Old,\n    Close,\n}\n"
+        root = full_tree({"src/app/mod.rs": "pub struct App;\n", "crates/ocs_ui/src/ui/message.rs": enum})
+        self.assertEqual(health.measure_source(root)[0]["message_variants"], 2)
+
+    def test_message_variants_skip_other_workspace_crates_and_test_code(self):
+        enum = "pub enum Message {\n    Open,\n}\n"
+        root = full_tree({"src/app/mod.rs": enum, "crates/ocs_solid/src/lib.rs": enum,
+                          "src/app/tests.rs": enum, "src/ui/a.rs": "#[cfg(test)]\nmod t {\npub enum Message {\n    X,\n}\n}\n"})
+        self.assertEqual(health.measure_source(root)[0]["message_variants"], 1)
+
+    def test_two_message_enums_give_no_count(self):
+        enum = "pub enum Message {\n    Open,\n}\n"
+        root = full_tree({"src/app/mod.rs": enum, "crates/ocs_ui/src/ui/message.rs": enum})
+        self.assertIsNone(health.measure_source(root)[0]["message_variants"])
+
+    def test_coverage_counts_a_planned_crate_by_the_layer_of_its_module(self):
+        root = full_tree({"src/io/a.rs": "fn i() {}\n", "crates/ocs_base/src/i18n.rs": "fn t() {}\nfn u() {}\n",
+                          "crates/ocs_solid/src/lib.rs": "fn s() {}\n"})
+        text = lcov({str(root / "src/io/a.rs"): {1: 1}, str(root / "crates/ocs_base/src/i18n.rs"): {1: 1, 2: 0},
+                     str(root / "crates/ocs_solid/src/lib.rs"): {1: 0}})
+        v, d = health.coverage_from_lcov(root, text, {"layers": {0, 1, 2, 3, 4}, "exclude": []})
+        self.assertEqual(d["coverage_files"]["crates/ocs_base/src/i18n.rs"],
+                         {"layer": 0, "lines": 2, "covered": 1, "uncovered_lines": [2]})
+        self.assertEqual(set(d["coverage_files"]),
+                         {"src/io/a.rs", "crates/ocs_base/src/i18n.rs", "crates/ocs_solid/src/lib.rs"})
+        self.assertEqual((v["coverage_layer_0"], v["coverage_core"], v["coverage_all"]), (33.3, 50.0, 50.0))
+
+    def test_coverage_counts_every_other_workspace_crate_by_its_layer(self):
+        # The geometry kernels and the plugin API are core (layer 0); the user
+        # profile sits with the root package (layer 6), so it counts in the
+        # whole-workspace figure only. A crate with no layer is not read.
+        files = {"src/io/a.rs": "fn i() {}\n", "crates/ocs_geom/src/lib.rs": "fn g() {}\nfn h() {}\n",
+                 "crates/ocs_plugin_api/src/ipc/client.rs": "fn c() {}\n",
+                 "crates/step-export/src/lib.rs": "fn s() {}\n",
+                 "crates/ocs_prefs/src/lib.rs": "fn p() {}\n", "crates/unplanned/src/lib.rs": "fn u() {}\n"}
+        root = full_tree(files)
+        text = lcov({str(root / "src/io/a.rs"): {1: 1}, str(root / "crates/ocs_geom/src/lib.rs"): {1: 1, 2: 0},
+                     str(root / "crates/ocs_plugin_api/src/ipc/client.rs"): {1: 0},
+                     str(root / "crates/step-export/src/lib.rs"): {1: 1},
+                     str(root / "crates/ocs_prefs/src/lib.rs"): {1: 0},
+                     str(root / "crates/unplanned/src/lib.rs"): {1: 0}})
+        v, d = health.coverage_from_lcov(root, text, {"layers": {0, 1, 2, 3, 4}, "exclude": []})
+        layers = {k: f["layer"] for k, f in d["coverage_files"].items()}
+        self.assertEqual(layers, {"src/io/a.rs": 2, "crates/ocs_geom/src/lib.rs": 0,
+                                  "crates/ocs_plugin_api/src/ipc/client.rs": 0, "crates/step-export/src/lib.rs": 0})
+        self.assertEqual((v["coverage_layer_0"], v["coverage_core"], v["coverage_all"]), (50.0, 60.0, 50.0))
+
+    def test_coverage_counts_a_crate_module_with_no_layer_by_the_crate_layer(self):
+        # ocs_session's modules are its own: none is in arch_check.LAYERS, and
+        # `display` is ocs_model's name there (layer 1), not the session's.
+        root = full_tree({"src/io/a.rs": "fn i() {}\n", "crates/ocs_session/src/lib.rs": "fn r() {}\n",
+                          "crates/ocs_session/src/selection.rs": "fn s() {}\nfn t() {}\n",
+                          "crates/ocs_session/src/display.rs": "fn d() {}\n",
+                          "crates/ocs_commands/src/modules/m.rs": "fn m() {}\n"})
+        text = lcov({str(root / "src/io/a.rs"): {1: 1}, str(root / "crates/ocs_session/src/lib.rs"): {1: 1},
+                     str(root / "crates/ocs_session/src/selection.rs"): {1: 1, 2: 0},
+                     str(root / "crates/ocs_session/src/display.rs"): {1: 1},
+                     str(root / "crates/ocs_commands/src/modules/m.rs"): {1: 0}})
+        v, d = health.coverage_from_lcov(root, text, {"layers": {0, 1, 2, 3, 4}, "exclude": []})
+        layers = {k: f["layer"] for k, f in d["coverage_files"].items()}
+        self.assertEqual(layers, {"src/io/a.rs": 2, "crates/ocs_session/src/lib.rs": 2,
+                                  "crates/ocs_session/src/selection.rs": 2, "crates/ocs_session/src/display.rs": 2,
+                                  "crates/ocs_commands/src/modules/m.rs": 4})
+        self.assertEqual((v["coverage_layer_1"], v["coverage_layer_2"], v["coverage_layer_4"]), (None, 80.0, 0.0))
+
+    def test_churn_and_edited_files_include_a_planned_crate(self):
+        root = git_repo()
+        for n in (1, 2):
+            path = root / "crates/ocs_base/src/i18n.rs"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"fn t() {{ {n}; }}\n")
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "user.name=M", "-c", "user.email=m@example.com", "commit", "-q", "-m", f"i18n {n}"],
+                           cwd=root, check=True, capture_output=True)
+        self.assertEqual(health.churn(root)["crates/ocs_base/src/i18n.rs"], 2)
+        base = full_tree({"src/io/a.rs": "fn f() {}\n", "crates/ocs_base/src/i18n.rs": "fn t() {}\n"})
+        head = full_tree({"src/io/a.rs": "fn f() {}\n", "crates/ocs_base/src/i18n.rs": "fn t() { }\n",
+                          "crates/ocs_solid/src/lib.rs": "fn s() {}\n"})
+        self.assertEqual(health.edited_files(base, head), ["crates/ocs_base/src/i18n.rs"])
+
+    def test_churn_includes_another_workspace_crate(self):
+        # Churn weights the coverage files on the wiki page, so it reads the
+        # same crates as coverage does.
+        root = git_repo()
+        path = root / "crates/ocs_geom/src/lib.rs"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fn g() {}\n")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True, capture_output=True)
+        subprocess.run(["git", "-c", "user.name=M", "-c", "user.email=m@example.com", "commit", "-q", "-m", "geom"],
+                       cwd=root, check=True, capture_output=True)
+        self.assertEqual(health.churn(root)["crates/ocs_geom/src/lib.rs"], 1)
+
+
+class ProcessState(unittest.TestCase):
+    def test_mutable_statics_and_thread_local_blocks(self):
+        v, d = health.measure_source(tree({
+            "app/a.rs": textwrap.dedent("""\
+                static NAMES: &[&str] = &["a"];
+                static ON: AtomicBool = AtomicBool::new(false);
+                pub(crate) static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+                static mut COUNT: u32 = 0;
+                static CONFIG: OnceLock<String> = OnceLock::new();
+                static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new("x").unwrap());
+                fn f() -> &'static str { "static X: Mutex<u8> = 0" }
+                // static Y: AtomicU8 = AtomicU8::new(0);
+                thread_local! {
+                    static A: RefCell<u8> = RefCell::new(0);
+                    static B: Cell<u8> = Cell::new(0);
+                }
+                #[cfg(test)]
+                mod tests {
+                    static T: AtomicU8 = AtomicU8::new(0);
+                    thread_local!(static U: Cell<u8> = Cell::new(0));
+                }
+                """),
+            "scene/b.rs": "fn g() {\n    thread_local!(static DUE: Cell<f64> = const { Cell::new(0.0) });\n}\n"
+                          "thread_local!(\n    static C: Cell<u8> = Cell::new(0)\n);\n"
+                          "static AFTER: AtomicU8 = AtomicU8::new(0);\n",
+        }))
+        self.assertEqual((v["process_statics"], v["thread_local_blocks"]), (5, 3))
+        self.assertEqual([x["name"] for x in d["process_statics"]], ["ON", "LOG", "COUNT", "CONFIG", "AFTER"])
+        self.assertEqual([(x["file"], x["line"]) for x in d["thread_local_blocks"]], [("src/app/a.rs", 9), ("src/scene/b.rs", 2), ("src/scene/b.rs", 4)])
+        self.assertEqual(d["process_state"], {"app": {"statics": 4, "thread_local_blocks": 1},
+                                              "scene": {"statics": 1, "thread_local_blocks": 2}})
+
+    def test_a_new_static_is_listed_and_a_removed_one_thanked(self):
+        base = tree({"app/a.rs": "static ON: AtomicBool = AtomicBool::new(false);\n"})
+        head = tree({"app/a.rs": "fn f() {}\nstatic LOG: Mutex<u8> = Mutex::new(0);\nthread_local! { static A: Cell<u8> = Cell::new(0); }\n"})
+        _, out = run_in(head, ["diff", str(base), "--markdown"])
+        self.assertIn("thread_local! blocks: 0 → 1", out)
+        self.assertIn("New process-wide mutable statics (1)", out)
+        self.assertIn("- `src/app/a.rs:2` `LOG`", out)
+        self.assertIn("New thread_local! blocks (1)", out)
+        _, out = run_in(base, ["diff", str(head), "--markdown"])
+        self.assertIn("Thank you: this pull request improves", out)
+        self.assertIn("thread_local! blocks: 1 → 0", out)
+
+    def test_page_lists_the_state_by_module(self):
+        root = tree({"app/a.rs": "fn f() {}\nstatic ON: AtomicBool = AtomicBool::new(false);\n",
+                     "ui/b.rs": "thread_local! { static A: Cell<u8> = Cell::new(0); }\nstatic L: Mutex<u8> = Mutex::new(0);\n"
+                                "static M: Mutex<u8> = Mutex::new(0);\n"})
+        cur = {"commit": "a" * 40, **dict(zip(("values", "details"), health.measure_source(root)))}
+        goals = json.loads(code_health.GOALS.read_text())
+        page = code_health.render(cur, goals, [], [], "v1")
+        self.assertLess(page.index("## Process-wide state"), page.index("## Thanks"))
+        self.assertIn(f"| `ui` | 2 | 1 | [`src/ui/b.rs:2`]({code_health.BLOB}/{'a' * 40}/src/ui/b.rs#L2) |", page)
+        self.assertIn("| `app` | 1 | 0 |", page)
+        self.assertLess(page.index("| `ui` |"), page.index("| `app` |"))
+        cur = {"commit": "a" * 40, **dict(zip(("values", "details"), health.measure_source(tree({"io/a.rs": "fn f() {}\n"}))))}
+        self.assertNotIn("## Process-wide state", code_health.render(cur, goals, [], [], "v1"))
+
 def lcov(records):
     """lcov text from {path: {line: hits}}."""
     out = []
@@ -342,6 +548,63 @@ def lcov(records):
         out += [f"DA:{n},{c}" for n, c in sorted(lines.items())]
         out.append("end_of_record")
     return "\n".join(out) + "\n"
+
+
+class DirectFileReads(unittest.TestCase):
+    def test_counts_each_read_call_in_production_code(self):
+        v, d = health.measure_source(tree({"app/a.rs": textwrap.dedent("""\
+            fn f(p: &Path) {
+                let a = std::fs::read(p);
+                let b = fs::read_to_string(p);
+                let c = std::fs::File::open(p);
+                let d = image::open(p);
+                let e = ImageReader::open(p);
+                let f = unsafe { Mmap::map(&c) };
+                let g = fs :: read (p);
+                let h = fs::read_dir(p);
+                let i = fs::read_link(p);
+                let j = OpenOptions::new().read(true).open(p);
+                let k = fs::write(p, b"x");
+            }
+            """)}))
+        self.assertEqual(v["direct_file_reads"], 7)
+        self.assertEqual([x["line"] for x in d["direct_file_reads"]], [2, 3, 4, 5, 6, 7, 8])
+        self.assertEqual(d["direct_file_reads"][0], {"file": "src/app/a.rs", "line": 2, "text": "let a = std::fs::read(p);"})
+
+    def test_skips_comments_strings_and_test_code(self):
+        v = values({
+            "app/a.rs": '// fs::read(p)\nconst S: &str = "File::open(p)";\n/// image::open(p)\nfn f() {}\n',
+            "app/tests.rs": "fn t() { fs::read(p); }\n",
+            "app/b.rs": "#[cfg(test)]\nmod t { fn x() { File::open(p); } }\n",
+        })
+        self.assertEqual(v["direct_file_reads"], 0)
+
+    def test_a_new_read_is_listed_and_a_removed_one_thanked(self):
+        base = tree({"app/a.rs": "fn f() {\n    fs::read(p);\n}\n"})
+        head = tree({"app/a.rs": "fn f() {\n    fs::read(p);\n}\nfn g() {\n    File::open(q);\n}\n"})
+        _, out = run_in(head, ["diff", str(base), "--markdown"])
+        self.assertIn("**Made worse**", out)
+        self.assertIn("direct file reads (fs::read, File::open, ...): 1 → 2", out)
+        self.assertIn("New direct file reads (1)", out)
+        self.assertIn("- `src/app/a.rs:5`", out)
+        self.assertNotIn("`src/app/a.rs:2`", out)
+        _, out = run_in(base, ["diff", str(head), "--markdown"])
+        self.assertIn("Thank you: this pull request improves", out)
+        self.assertIn("direct file reads (fs::read, File::open, ...): 2 → 1", out)
+        self.assertNotIn("New direct file reads", out)
+
+    def test_a_moved_read_is_not_new(self):
+        base = tree({"app/a.rs": "fn f() {\n    fs::read(p);\n}\n"})
+        head = tree({"app/a.rs": "\n\nfn f() {\n    fs::read(p);\n}\n"})
+        _, out = run_in(head, ["diff", str(base), "--markdown"])
+        self.assertIn("No change to the source measures.", out)
+        self.assertNotIn("New direct file reads", out)
+
+    def test_annotation_in_github_actions(self):
+        base = tree({"app/a.rs": "fn f() {}\n"})
+        head = tree({"app/a.rs": "fn f() {}\nfn g() { std::fs::read_to_string(p); }\n"})
+        _, out = run_in(head, ["diff", str(base)], github_actions=True)
+        self.assertIn("::warning file=src/app/a.rs,line=2,title=Direct file read::", out)
 
 
 class Coverage(unittest.TestCase):
@@ -391,7 +654,8 @@ class Coverage(unittest.TestCase):
         repo = HERE.parent
         if not (repo / "src").is_dir():
             self.skipTest("not in a full checkout")
-        files = [p.relative_to(repo).as_posix() for p in (repo / "src").rglob("*.rs")]
+        files = [p.relative_to(repo).as_posix()
+                 for base in health.source_roots(repo) for p in (repo / base).rglob("*.rs")]
         for pat in health.coverage_config()["exclude"]:
             self.assertTrue(any(health.excluded(f, [pat]) for f in files), f"{pat} matches nothing")
 
@@ -479,7 +743,7 @@ class Page(unittest.TestCase):
         page = code_health.render(cur, goals, [], [], "v1")
         self.assertLess(page.index("## Crate readiness"), page.index("## Thanks"))
         self.assertIn("| `ocs_base` | `par`, `perf`,", page)
-        self.assertIn("| `ocs_io` | `io`, `ifc_plan` | 1 file | ready |", page)
+        self.assertIn("| `ocs_io` | `io` | 1 file | ready |", page)
         self.assertIn("| `ocs_session` | — | no modules yet | no modules yet |", page)
         self.assertIn("| `ocs_ui` | `ui`, `input` | ready | 1 file |", page)
         self.assertIn(f"- `io -> scene`: 1 file, for example [`src/io/a.rs:2`]({code_health.BLOB}/{'a' * 40}/src/io/a.rs#L2)", page)
@@ -505,8 +769,44 @@ class Page(unittest.TestCase):
         self.assertIn("Move `io::font::load`", tasks)
         self.assertNotIn("command -> ui", tasks)
         self.assertNotIn("filter -> app", tasks)
-        self.assertIn("1 place in `src/io`", tasks)
+        self.assertIn("1 place in the `io` module", tasks)
         self.assertNotIn("src/scene/a.rs", tasks)
+
+    def test_cleanup_tasks_find_io_panics_in_the_io_crate(self):
+        root = full_tree({"crates/ocs_io/src/io/a.rs": "fn f() { a.unwrap(); }\n",
+                          "crates/ocs_io/src/ifc_plan/a.rs": "fn g() { b.unwrap(); }\n"})
+        cur = {"commit": "a" * 40, **dict(zip(("values", "details"), health.measure_source(root)))}
+        tasks = "\n".join(code_health.cleanup_tasks(cur, cur["commit"]))
+        self.assertIn("1 place in the `io` module", tasks)
+        self.assertIn("crates/ocs_io/src/io/a.rs#L1", tasks)
+        self.assertNotIn("ifc_plan", tasks)
+
+    def test_cleanup_tasks_list_file_reads_by_file_most_first(self):
+        root = tree({"app/a.rs": "fn f() { fs::read(p); }\n",
+                     "app/b.rs": "fn g() {}\nfn h() { File::open(p); }\nfn i() { fs::read(q); }\n",
+                     "app/tests.rs": "fn t() { fs::read(p); }\n"})
+        cur = {"commit": "a" * 40, **dict(zip(("values", "details"), health.measure_source(root)))}
+        tasks = code_health.cleanup_tasks(cur, cur["commit"])
+        start = tasks.index("### Move a file read to a worker")
+        self.assertTrue(tasks[start + 2].startswith("3 direct file reads in production code."))
+        self.assertTrue(tasks[start + 4].startswith("- [`src/app/b.rs:2`]("))
+        self.assertTrue(tasks[start + 4].endswith("/src/app/b.rs#L2): 2 reads"))
+        self.assertTrue(tasks[start + 5].endswith("/src/app/a.rs#L1): 1 read"))
+        self.assertEqual(tasks[start + 6], "")
+        self.assertNotIn("tests.rs", "\n".join(tasks))
+
+    def test_cleanup_tasks_show_ten_read_files_and_count_the_rest(self):
+        def tasks(files):
+            root = tree({f"app/f{n:02}.rs": "fn f() { fs::read(p); }\n" for n in range(files)})
+            cur = {"commit": "a" * 40, **dict(zip(("values", "details"), health.measure_source(root)))}
+            return "\n".join(code_health.cleanup_tasks(cur, cur["commit"]))
+        self.assertEqual(tasks(10).count(": 1 read\n"), 10)
+        self.assertNotIn("more file", tasks(10))
+        self.assertEqual(tasks(11).count(": 1 read\n"), 10)
+        self.assertIn("- …and 1 more file (`python3 scripts/health.py measure` lists them all)", tasks(11))
+        self.assertIn("- …and 2 more files (", tasks(12))
+        cur = {"commit": "a" * 40, **dict(zip(("values", "details"), health.measure_source(tree({"app/a.rs": "fn f() {}\n"}))))}
+        self.assertNotIn("Move a file read", "\n".join(code_health.cleanup_tasks(cur, cur["commit"])))
 
     def test_rebuilding_a_release_replaces_its_history_entry(self):
         wiki = Path(tempfile.mkdtemp())
@@ -605,6 +905,54 @@ class Page(unittest.TestCase):
     def test_goals_file_covers_every_source_measure(self):
         ids = {g["id"] for g in json.loads(code_health.GOALS.read_text())["measures"]}
         self.assertTrue(set(health.SOURCE_MEASURES) <= ids)
+
+
+class StringArms(unittest.TestCase):
+    ARMS = textwrap.dedent("""\
+        fn f(cmd: &str, x: u8) -> u8 {
+            match cmd {
+                "ZOOM" | "Z" => 1,
+                "PAN"
+                | "P" => 2,
+                "REGEN" if x > 0 => 3,
+                _ => 0,
+            }
+        }
+        fn g() -> &'static str {
+            // "COMMENT" => 9,
+            let s = "\\"QUOTED\\" => 9";
+            "TEXT"
+        }
+        #[cfg(test)]
+        mod tests {
+            fn t(c: &str) -> u8 {
+                match c {
+                    "TEST" => 1,
+                    _ => 0,
+                }
+            }
+        }
+        """)
+
+    def test_string_arms_are_counted_in_the_command_dispatch_only(self):
+        v, d = health.measure_source(tree({
+            "app/commands/a.rs": self.ARMS,
+            "app/other.rs": "fn h(c: &str) -> u8 {\n    match c {\n        \"ELSEWHERE\" => 1,\n        _ => 0,\n    }\n}\n",
+        }))
+        self.assertEqual(v["string_arms"], 3)
+        self.assertEqual([(x["file"], x["line"]) for x in d["string_arms"]],
+                         [("src/app/commands/a.rs", 3), ("src/app/commands/a.rs", 5), ("src/app/commands/a.rs", 6)])
+
+    def test_a_new_string_arm_is_listed_and_a_removed_one_thanked(self):
+        base = tree({"app/commands/a.rs": "fn f(c: &str) -> u8 {\n    match c {\n        \"A\" => 1,\n        _ => 0,\n    }\n}\n"})
+        head = tree({"app/commands/a.rs": "fn f(c: &str) -> u8 {\n    match c {\n        \"A\" => 1,\n        \"B\" => 2,\n        _ => 0,\n    }\n}\n"})
+        _, out = run_in(head, ["diff", str(base), "--markdown"])
+        self.assertIn("string match arms in src/app/commands: 1 → 2", out)
+        self.assertIn("New string match arms in src/app/commands (1)", out)
+        self.assertIn("- `src/app/commands/a.rs:4`", out)
+        _, out = run_in(base, ["diff", str(head), "--markdown"])
+        self.assertIn("Thank you: this pull request improves", out)
+        self.assertIn("string match arms in src/app/commands: 2 → 1", out)
 
 
 if __name__ == "__main__":

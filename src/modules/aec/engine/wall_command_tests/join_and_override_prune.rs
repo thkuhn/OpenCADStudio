@@ -23,20 +23,20 @@ fn wall_axis_snap_wires_excludes_derived_and_includes_axis() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
 
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL");
     assert!(!wall.derived_handles.is_empty());
 
     // Sanity: the axis lives on the invisible axis layer; its derived
     // contour does not.
     assert_eq!(
-        scene.document.get_entity(wall_handle).unwrap().common().layer,
+        scene.session.document.get_entity(wall_handle).unwrap().common().layer,
         AEC_WALL_AXIS_LAYER
     );
     let derived_handle = wall.derived_handles[0];
     assert_ne!(
         scene
-            .document
+            .session.document
             .get_entity(derived_handle)
             .unwrap()
             .common()
@@ -47,7 +47,7 @@ fn wall_axis_snap_wires_excludes_derived_and_includes_axis() {
     // Simulate the generic (render-shared) wire set: since the axis
     // layer is off, only the derived entity's wire is present there —
     // the axis itself is entirely absent.
-    let derived_entity = scene.document.get_entity(derived_handle).unwrap().clone();
+    let derived_entity = scene.session.document.get_entity(derived_handle).unwrap().clone();
     let raw_wires = std::sync::Arc::new(scene.wires_for_entities(&[derived_entity]));
     assert!(raw_wires
         .iter()
@@ -110,12 +110,12 @@ fn join_two_walls_extends_contours_into_shared_corner() {
     // Wall A's contour (thickness 0.25) should reach past x=6 by (at
     // least close to) wall B's half thickness (0.15), overlapping into
     // wall B's own footprint instead of stopping flush at the corner.
-    let wall_a_v2 = wall_from_entity(scene.document.get_entity(wall_a).unwrap())
+    let wall_a_v2 = wall_from_entity(scene.session.document.get_entity(wall_a).unwrap())
         .expect("wall A should still read back as WALL");
     let max_x = wall_a_v2
         .derived_handles
         .iter()
-        .filter_map(|h| scene.document.get_entity(*h))
+        .filter_map(|h| scene.session.document.get_entity(*h))
         .filter_map(|e| match e {
             EntityType::LwPolyline(pl) => Some(pl),
             _ => None,
@@ -177,12 +177,12 @@ fn join_junction_override_no_extend_keeps_one_layer_un_joined() {
         .expect("the two axes should join as an L-corner");
     assert_eq!(kind, JoinKind::L);
 
-    let wall_a_v2 = wall_from_entity(scene.document.get_entity(wall_a).unwrap())
+    let wall_a_v2 = wall_from_entity(scene.session.document.get_entity(wall_a).unwrap())
         .expect("wall A should still read back as WALL");
     let contour_max_x: Vec<f64> = wall_a_v2
         .derived_handles
         .iter()
-        .filter_map(|h| scene.document.get_entity(*h))
+        .filter_map(|h| scene.session.document.get_entity(*h))
         .filter_map(|e| match e {
             EntityType::LwPolyline(pl) => Some(pl),
             _ => None,
@@ -439,7 +439,7 @@ fn override_referencing_removed_layer_is_cleaned_up_without_crash() {
         .expect("default_style should survive the cleanup");
     assert!(cleaned.layer_pairs.is_empty());
 
-    let wall_a_v2 = wall_from_entity(scene.document.get_entity(wall_a).unwrap())
+    let wall_a_v2 = wall_from_entity(scene.session.document.get_entity(wall_a).unwrap())
         .expect("wall A should still read back as WALL");
     assert!(
         !wall_a_v2.derived_handles.is_empty(),
@@ -556,7 +556,7 @@ fn deleted_wall_at_junction_does_not_panic_remaining_override() {
     assert!(write_junction_override(&mut scene, w1, end_1, &override_data));
 
     // Delete W3 entirely from the document.
-    scene.document.remove_entity(w3);
+    scene.session.document.remove_entity(w3);
 
     // Re-resolving the junction with only the remaining walls must not
     // panic, even though W1's override still references the deleted
@@ -681,17 +681,17 @@ fn invalidated_override_queues_and_surfaces_a_notice() {
 fn regenerate_wall_representation_builds_layers_and_avoids_duplication() {
     let mut scene = Scene::new();
     let wall_handle = add_multi_layer_wall(&mut scene);
-    let before = scene.document.entities().count();
+    let before = scene.session.document.entities().count();
 
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
-    let after_first = scene.document.entities().count();
+    let after_first = scene.session.document.entities().count();
     assert!(
         after_first > before,
         "regeneration should have created new contour/hatch/solid entities"
     );
 
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("wall should still be readable as WALL after regeneration");
     let derived_after_first = wall.derived_handles.clone();
     assert!(!derived_after_first.is_empty());
@@ -700,13 +700,13 @@ fn regenerate_wall_representation_builds_layers_and_avoids_duplication() {
     // entities.
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("second regeneration should also succeed");
-    let after_second = scene.document.entities().count();
+    let after_second = scene.session.document.entities().count();
     assert_eq!(
         after_first, after_second,
         "regenerating twice should not duplicate derived entities"
     );
 
-    let wall2 = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let wall2 = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("wall should still be readable as WALL after second regeneration");
     assert_eq!(wall2.derived_handles.len(), derived_after_first.len());
 }
@@ -730,7 +730,7 @@ fn regenerate_wall_representation_respects_layer_override() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed for a valid two-layer wall");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .expect("should still read back as WALL")
         .derived_handles;
     assert!(!derived.is_empty());
@@ -738,7 +738,7 @@ fn regenerate_wall_representation_respects_layer_override() {
     let mut saw_override_layer = false;
     let mut saw_default_layer = false;
     for h in derived {
-        let e = scene.document.get_entity(h).unwrap();
+        let e = scene.session.document.get_entity(h).unwrap();
         if e.common().layer == "AEC_OVERRIDE_LAYER" {
             saw_override_layer = true;
         } else if e.common().layer == "0" || !e.common().layer.is_empty() {
@@ -753,18 +753,18 @@ fn regenerate_wall_representation_respects_layer_override() {
         saw_default_layer,
         "the non-overridden layer's derived entities should keep using the default layer"
     );
-    assert!(scene.document.layers.contains("AEC_OVERRIDE_LAYER"));
+    assert!(scene.session.document.layers.contains("AEC_OVERRIDE_LAYER"));
 }
 
 #[test]
 fn regenerate_wall_representation_with_rules_none_matches_default_behavior() {
-    use crate::modules::aec::engine::display_component::ComponentRuleSet;
+    use crate::app::aec::engine::display_component::ComponentRuleSet;
 
     let mut scene_plain = Scene::new();
     let wall_plain = add_multi_layer_wall(&mut scene_plain);
     regenerate_wall_representation(&mut scene_plain, wall_plain, None)
         .expect("plain regeneration should succeed");
-    let derived_plain = wall_from_entity(scene_plain.document.get_entity(wall_plain).unwrap())
+    let derived_plain = wall_from_entity(scene_plain.session.document.get_entity(wall_plain).unwrap())
         .unwrap()
         .derived_handles;
 
@@ -772,7 +772,7 @@ fn regenerate_wall_representation_with_rules_none_matches_default_behavior() {
     let wall_none = add_multi_layer_wall(&mut scene_none);
     regenerate_wall_representation_with_rules(&mut scene_none, wall_none, None, None)
         .expect("rules-aware regeneration with None should succeed");
-    let derived_none = wall_from_entity(scene_none.document.get_entity(wall_none).unwrap())
+    let derived_none = wall_from_entity(scene_none.session.document.get_entity(wall_none).unwrap())
         .unwrap()
         .derived_handles;
     assert_eq!(derived_plain.len(), derived_none.len());
@@ -787,7 +787,7 @@ fn regenerate_wall_representation_with_rules_none_matches_default_behavior() {
     None)
     .expect("rules-aware regeneration with default (all-visible) rules should succeed");
     let derived_default =
-        wall_from_entity(scene_default.document.get_entity(wall_default).unwrap())
+        wall_from_entity(scene_default.session.document.get_entity(wall_default).unwrap())
             .unwrap()
             .derived_handles;
     assert_eq!(
@@ -799,7 +799,7 @@ fn regenerate_wall_representation_with_rules_none_matches_default_behavior() {
 
 #[test]
 fn regenerate_wall_representation_with_rules_hides_solid3d_slot() {
-    use crate::modules::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
+    use crate::app::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
 
     let mut scene = Scene::new();
     let wall_handle = add_multi_layer_wall(&mut scene);
@@ -811,7 +811,7 @@ fn regenerate_wall_representation_with_rules_hides_solid3d_slot() {
     regenerate_wall_representation_with_rules(&mut scene, wall_handle, Some(&rules), None)
         .expect("regeneration with Solid3D hidden should still succeed");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .unwrap()
         .derived_handles;
     assert!(!derived.is_empty());
@@ -820,7 +820,7 @@ fn regenerate_wall_representation_with_rules_hides_solid3d_slot() {
     let mut saw_hatch = false;
     let mut saw_solid = false;
     for h in &derived {
-        match scene.document.get_entity(*h) {
+        match scene.session.document.get_entity(*h) {
             Some(EntityType::LwPolyline(_)) => saw_contour = true,
             Some(EntityType::Hatch(_)) => saw_hatch = true,
             Some(EntityType::Solid3D(_)) => saw_solid = true,
@@ -834,7 +834,7 @@ fn regenerate_wall_representation_with_rules_hides_solid3d_slot() {
 
 #[test]
 fn regenerate_wall_representation_with_rules_hides_layers2d_slot() {
-    use crate::modules::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
+    use crate::app::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
 
     let mut scene = Scene::new();
     let wall_handle = add_multi_layer_wall(&mut scene);
@@ -849,7 +849,7 @@ fn regenerate_wall_representation_with_rules_hides_layers2d_slot() {
     regenerate_wall_representation_with_rules(&mut scene, wall_handle, Some(&rules), None)
         .expect("regeneration with 2D contour slots hidden should still succeed");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .unwrap()
         .derived_handles;
     assert!(!derived.is_empty());
@@ -857,7 +857,7 @@ fn regenerate_wall_representation_with_rules_hides_layers2d_slot() {
     let mut saw_contour = false;
     let mut saw_solid = false;
     for h in &derived {
-        match scene.document.get_entity(*h) {
+        match scene.session.document.get_entity(*h) {
             Some(EntityType::LwPolyline(_)) => saw_contour = true,
             Some(EntityType::Solid3D(_)) => saw_solid = true,
             _ => {}
@@ -875,12 +875,12 @@ fn regenerate_wall_representation_with_rules_hides_layers2d_slot() {
 /// `load_or_seed()` inside `regenerate_wall_representation_inner` to see
 /// specific wall styles/materials (Step 3 `StyleSubstitution` tests):
 /// writes `lib`, runs `f`, then restores whatever was on disk before.
-pub(super) fn with_test_library<F: FnOnce()>(lib: &crate::modules::aec::engine::library::StyleLibrary, f: F) {
+pub(super) fn with_test_library<F: FnOnce()>(lib: &crate::app::aec::engine::library::StyleLibrary, f: F) {
     static LIBRARY_TEST_LOCK: Mutex<()> = Mutex::new(());
     let _guard = LIBRARY_TEST_LOCK.lock().unwrap();
-    let path = crate::modules::aec::engine::library::default_library_path();
+    let path = crate::app::aec::engine::library::default_library_path();
     let backup = std::fs::read_to_string(&path).ok();
-    crate::modules::aec::engine::library::save_to_default_path(lib)
+    crate::app::aec::engine::library::save_to_default_path(lib)
         .expect("failed to write test library");
     f();
     match backup {
@@ -895,7 +895,7 @@ pub(super) fn with_test_library<F: FnOnce()>(lib: &crate::modules::aec::engine::
 
 #[test]
 fn component_rule_set_style_override_wins_for_hatch_slot() {
-    use crate::modules::aec::engine::display_component::{
+    use crate::app::aec::engine::display_component::{
         ComponentRuleSet, ComponentStyleOverride, WallComponentSlot,
     };
 
@@ -914,14 +914,14 @@ fn component_rule_set_style_override_wins_for_hatch_slot() {
     regenerate_wall_representation_with_rules(&mut scene, wall_handle, Some(&rules), None)
         .expect("regeneration with a ContourHatch2D style_override should succeed");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .unwrap()
         .derived_handles;
 
     let mut saw_overridden_pattern = false;
     let mut saw_overridden_color = false;
     for h in &derived {
-        if let Some(EntityType::Hatch(hatch)) = scene.document.get_entity(*h) {
+        if let Some(EntityType::Hatch(hatch)) = scene.session.document.get_entity(*h) {
             if hatch.pattern.name == "NET" {
                 saw_overridden_pattern = true;
             }
@@ -951,10 +951,10 @@ fn component_rule_set_style_override_wins_for_hatch_slot() {
 
 #[test]
 fn layer_selection_explicit_filters_contour_and_solid_to_referenced_layers() {
-    use crate::modules::aec::engine::display_component::{
+    use crate::app::aec::engine::display_component::{
         ComponentRuleSet, LayerSelection, WallComponentSlot,
     };
-    use crate::modules::aec::engine::join::LayerRef;
+    use crate::app::aec::engine::join::LayerRef;
 
     let mut scene = Scene::new();
     let wall_handle = add_multi_layer_wall(&mut scene);
@@ -976,7 +976,7 @@ fn layer_selection_explicit_filters_contour_and_solid_to_referenced_layers() {
     regenerate_wall_representation_with_rules(&mut scene, wall_handle, Some(&rules), None)
         .expect("regeneration with an explicit layer_filter should succeed");
 
-    let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+    let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
         .unwrap()
         .derived_handles;
 
@@ -984,7 +984,7 @@ fn layer_selection_explicit_filters_contour_and_solid_to_referenced_layers() {
     let mut solid_count = 0usize;
     let mut hatch_count = 0usize;
     for h in &derived {
-        match scene.document.get_entity(*h) {
+        match scene.session.document.get_entity(*h) {
             Some(EntityType::LwPolyline(_)) => contour_count += 1,
             Some(EntityType::Solid3D(_)) => solid_count += 1,
             Some(EntityType::Hatch(_)) => hatch_count += 1,
@@ -1009,8 +1009,8 @@ fn layer_selection_explicit_filters_contour_and_solid_to_referenced_layers() {
 
 #[test]
 fn style_substitution_swaps_hatch_look_but_keeps_axis_and_thickness() {
-    use crate::modules::aec::engine::library::StyleLibrary;
-    use crate::modules::aec::engine::material::Material;
+    use crate::app::aec::engine::library::StyleLibrary;
+    use crate::app::aec::engine::material::Material;
 
     let source_material = Material::new(
         "SourceMat".to_string(),
@@ -1074,7 +1074,7 @@ fn style_substitution_swaps_hatch_look_but_keeps_axis_and_thickness() {
         }],
     default_profile: None,
     };
-    assert!(crate::modules::aec::engine::display_component::validate_style_substitution(
+    assert!(crate::app::aec::engine::display_component::validate_style_substitution(
         &source_style,
         &target_style
     )
@@ -1114,13 +1114,13 @@ fn style_substitution_swaps_hatch_look_but_keeps_axis_and_thickness() {
 
         let axis_after = get_wall_vertices(&scene, wall_handle);
         assert_eq!(axis_before, axis_after, "axis geometry must stay unchanged");
-        let wall_after = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+        let wall_after = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
             .expect("still a WALL");
         assert!((wall_after.layers[0].thickness - 0.2).abs() < 1e-9);
 
         let mut saw_target_pattern = false;
         for h in &wall_after.derived_handles {
-            if let Some(EntityType::Hatch(hatch)) = scene.document.get_entity(*h) {
+            if let Some(EntityType::Hatch(hatch)) = scene.session.document.get_entity(*h) {
                 if hatch.pattern.name == "ANSI37" {
                     saw_target_pattern = true;
                 }
@@ -1139,11 +1139,11 @@ fn style_substitution_swaps_hatch_look_but_keeps_axis_and_thickness() {
 
 #[test]
 fn detailed_style_override_wins_over_style_substitution() {
-    use crate::modules::aec::engine::display_component::{
+    use crate::app::aec::engine::display_component::{
         ComponentRuleSet, ComponentStyleOverride, WallComponentSlot,
     };
-    use crate::modules::aec::engine::library::StyleLibrary;
-    use crate::modules::aec::engine::material::Material;
+    use crate::app::aec::engine::library::StyleLibrary;
+    use crate::app::aec::engine::material::Material;
 
     let source_material = Material::new(
         "SourceMat2".to_string(),
@@ -1248,13 +1248,13 @@ fn detailed_style_override_wins_over_style_substitution() {
         None)
         .expect("regeneration with both a Detailed override and an applicable substitution should succeed");
 
-        let derived = wall_from_entity(scene.document.get_entity(wall_handle).unwrap())
+        let derived = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap())
             .unwrap()
             .derived_handles;
 
         let mut saw_detailed_pattern = false;
         for h in &derived {
-            if let Some(EntityType::Hatch(hatch)) = scene.document.get_entity(*h) {
+            if let Some(EntityType::Hatch(hatch)) = scene.session.document.get_entity(*h) {
                 assert_eq!(
                     hatch.pattern.name, "NET",
                     "the Detailed style_override must win over the style substitution's target pattern"
@@ -1268,7 +1268,7 @@ fn detailed_style_override_wins_over_style_substitution() {
 
 #[test]
 fn regenerate_wall_representation_with_rules_hides_slot_at_joined_corner() {
-    use crate::modules::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
+    use crate::app::aec::engine::display_component::{ComponentRuleSet, WallComponentSlot};
 
     // Two joined walls sharing a corner via `regenerate_wall_representation_with_corner_and_rules`,
     // confirming the Solid3D override still applies at a mitered/extended corner.
@@ -1301,14 +1301,14 @@ fn regenerate_wall_representation_with_rules_hides_slot_at_joined_corner() {
     None)
     .expect("joined-corner regeneration with Solid3D hidden should still succeed");
 
-    let derived_a = wall_from_entity(scene.document.get_entity(wall_a).unwrap())
+    let derived_a = wall_from_entity(scene.session.document.get_entity(wall_a).unwrap())
         .unwrap()
         .derived_handles;
     assert!(!derived_a.is_empty());
     let mut saw_contour = false;
     let mut saw_solid = false;
     for h in &derived_a {
-        match scene.document.get_entity(*h) {
+        match scene.session.document.get_entity(*h) {
             Some(EntityType::LwPolyline(_)) => saw_contour = true,
             Some(EntityType::Solid3D(_)) => saw_solid = true,
             _ => {}
@@ -1353,24 +1353,24 @@ fn wall_axis_still_detected_by_room_loop_after_regeneration() {
             .expect("regeneration should succeed for every wall segment");
     }
     for h in &handles {
-        let e = scene.document.get_entity(*h).unwrap();
+        let e = scene.session.document.get_entity(*h).unwrap();
         assert_eq!(e.common().layer, AEC_WALL_AXIS_LAYER);
     }
 
     // AEC_ROOM / collect_wall_segments must still see the closed loop.
-    let segments = collect_wall_segments(&scene.document);
+    let segments = collect_wall_segments(&scene.session.document);
     assert_eq!(segments.len(), 4);
 
     let mut command_line = CommandLine::default();
     aec_room(&mut scene, &mut command_line);
     let room_record = scene
-        .document
+        .session.document
         .entities()
         .filter_map(read_aec_record)
         .find(|r| matches!(r.values.first(), Some(XDataValue::String(k)) if k == "ROOM"))
         .expect("aec_room should have written a ROOM xdata record");
     let area = match room_record.values.get(2) {
-        Some(XDataValue::Real(a)) => *a,
+        Some(XDataValue::Real(a)) => a,
         _ => panic!("ROOM record should carry an area value"),
     };
     assert!((area - 12.0).abs() < 1e-6);
@@ -1420,12 +1420,12 @@ fn regenerate_wall_representation_respects_vertical_offsets() {
     regenerate_wall_representation(&mut scene, wall_handle, None)
         .expect("regeneration should succeed");
 
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap()).unwrap();
 
     let mut saw_bottom_z = false;
     let mut saw_top_z = false;
     for h in wall.derived_handles {
-        let e = scene.document.get_entity(h).unwrap();
+        let e = scene.session.document.get_entity(h).unwrap();
         if let EntityType::Solid3D(s3d) = e {
             for wire in &s3d.wires {
                 for pt in &wire.points {
@@ -1468,13 +1468,13 @@ fn wall_regeneration_reflects_updated_layers() {
     // Regenerate again
     regenerate_wall_representation(&mut scene, wall_handle, None).unwrap();
 
-    let wall = wall_from_entity(scene.document.get_entity(wall_handle).unwrap()).unwrap();
+    let wall = wall_from_entity(scene.session.document.get_entity(wall_handle).unwrap()).unwrap();
     assert_eq!(wall.layers[0].thickness, 0.5);
 
     // Check geometry (thickness is reflected in Solid3D width)
     let mut max_y = 0.0;
     for h in wall.derived_handles {
-        let e = scene.document.get_entity(h).unwrap();
+        let e = scene.session.document.get_entity(h).unwrap();
         if let EntityType::Solid3D(s3d) = e {
             for wire in &s3d.wires {
                 for pt in &wire.points {

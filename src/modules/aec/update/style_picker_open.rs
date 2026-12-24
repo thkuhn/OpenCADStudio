@@ -3,7 +3,7 @@
 use iced::Task;
 
 use crate::app::{AecModalKind, Message, OpenCADStudio};
-use crate::modules::aec::message::AecMessage;
+use crate::app::aec::message::AecMessage;
 
 /// Picker target for the style button of the live command panel: slab
 /// drawing lists slab styles, every other command lists wall styles.
@@ -89,7 +89,7 @@ impl OpenCADStudio {
                         .get(index)
                         .map(|l| l.material_id.clone()),
                 };
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker { target }));
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::StylePicker { target }));
                 Task::none()
             }
             AecMessage::AecStylePickerOpenForWallProperties(handles) => {
@@ -101,13 +101,13 @@ impl OpenCADStudio {
                 self.aec.aec_style_picker_selection = handles.first().and_then(|h| {
                     self.tabs[self.active_tab]
                         .scene
-                        .document
+                        .session.document
                         .get_entity(*h)
-                        .and_then(crate::modules::aec::engine::xdata::wall_from_entity)
+                        .and_then(crate::app::aec::engine::xdata::wall_from_entity)
                         .map(|v2| v2.style_id)
                 });
                 self.aec.aec_style_picker_wall_handles = handles;
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker {
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::StylePicker {
                     target: crate::app::StylePickerTarget::WallPropertiesStyle,
                 }));
                 Task::none()
@@ -116,21 +116,21 @@ impl OpenCADStudio {
                 self.aec_refresh_combined_style_library();
                 self.aec.aec_style_picker_filter.clear();
                 self.aec.aec_style_picker_selection = handles.first().and_then(|h| {
-                    let owner = crate::modules::aec::engine::opening_display::resolve_opening_package(
+                    let owner = crate::app::aec::engine::opening_display::resolve_opening_package(
                         &self.tabs[self.active_tab].scene,
                         *h,
                     );
                     self.tabs[self.active_tab]
                         .scene
-                        .document
+                        .session.document
                         .get_entity(owner)
                         .and_then(|e| {
-                            crate::modules::aec::engine::opening_xdata::opening_from_entity(e, owner)
+                            crate::app::aec::engine::opening_xdata::opening_from_entity(e, owner)
                         })
                         .and_then(|o| o.style_id)
                 });
                 self.aec.aec_style_picker_wall_handles = handles;
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker {
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::StylePicker {
                     target: crate::app::StylePickerTarget::OpeningPropertiesStyle,
                 }));
                 Task::none()
@@ -139,19 +139,19 @@ impl OpenCADStudio {
                 self.aec_refresh_combined_style_library();
                 self.aec.aec_style_picker_filter.clear();
                 self.aec.aec_style_picker_selection = handles.first().and_then(|h| {
-                    let owner = crate::modules::aec::engine::slab_package::resolve_slab_package(
+                    let owner = crate::app::aec::engine::slab_package::resolve_slab_package(
                         &self.tabs[self.active_tab].scene,
                         *h,
                     );
                     self.tabs[self.active_tab]
                         .scene
-                        .document
+                        .session.document
                         .get_entity(owner)
-                        .and_then(crate::modules::aec::engine::slab_xdata::slab_from_entity)
+                        .and_then(crate::app::aec::engine::slab_xdata::slab_from_entity)
                         .map(|s| s.style_id)
                 });
                 self.aec.aec_style_picker_wall_handles = handles;
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker {
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::StylePicker {
                     target: crate::app::StylePickerTarget::SlabPropertiesStyle,
                 }));
                 Task::none()
@@ -170,7 +170,7 @@ impl OpenCADStudio {
                     self.aec.aec_style_picker_selection = opening_id;
                     self.aec.aec_style_picker_wall_handles.clear();
                     self.active_modal =
-                        Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker {
+                        Some(crate::app::aec::ui::modal(AecModalKind::StylePicker {
                             target: crate::app::StylePickerTarget::OpeningPropertiesStyle,
                         }));
                     return Task::none();
@@ -191,7 +191,7 @@ impl OpenCADStudio {
                 // Slab drawing has no selected entities: the confirm step
                 // applies the choice to the running command instead.
                 self.aec.aec_style_picker_wall_handles.clear();
-                self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker {
+                self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::StylePicker {
                     target,
                 }));
                 Task::none()
@@ -207,7 +207,7 @@ impl OpenCADStudio {
             AecMessage::AecStylePickerCancel => {
                 // Targets opened from within the Wall Style Manager return
                 // there on cancel, instead of closing the modal entirely.
-                if let Some(crate::app::ModalKind::Aec(AecModalKind::StylePicker { target })) = self.active_modal
+                if let Some(AecModalKind::StylePicker { target }) = crate::app::aec::ui::open_modal(self.active_modal)
                 {
                     if matches!(
                         target,
@@ -215,7 +215,7 @@ impl OpenCADStudio {
                             | crate::app::StylePickerTarget::LayerMaterial(_)
                             | crate::app::StylePickerTarget::LayerOverride(_)
                     ) {
-                        self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+                        self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
                         return Task::none();
                     }
                     if matches!(
@@ -223,7 +223,7 @@ impl OpenCADStudio {
                         crate::app::StylePickerTarget::OpeningStyleParent
                     ) {
                         self.active_modal =
-                            Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+                            Some(crate::app::aec::ui::modal(AecModalKind::Styles));
                         return Task::none();
                     }
                     if matches!(
@@ -233,7 +233,7 @@ impl OpenCADStudio {
                             | crate::app::StylePickerTarget::SlabLayerOverride(_)
                     ) {
                         self.active_modal =
-                            Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+                            Some(crate::app::aec::ui::modal(AecModalKind::Styles));
                         return Task::none();
                     }
                     if matches!(
@@ -242,7 +242,7 @@ impl OpenCADStudio {
                             | crate::app::StylePickerTarget::FloorFinishLayerMaterial(_)
                             | crate::app::StylePickerTarget::FloorFinishLayerOverride(_)
                     ) {
-                        self.active_modal = Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+                        self.active_modal = Some(crate::app::aec::ui::modal(AecModalKind::Styles));
                         return Task::none();
                     }
                     if matches!(
@@ -252,7 +252,7 @@ impl OpenCADStudio {
                             | crate::app::StylePickerTarget::SlabStructuralLayerOverride(_)
                     ) {
                         self.active_modal =
-                            Some(crate::app::ModalKind::Aec(AecModalKind::Styles));
+                            Some(crate::app::aec::ui::modal(AecModalKind::Styles));
                         return Task::none();
                     }
                 }
@@ -283,8 +283,8 @@ mod tests {
 
     #[test]
     fn slab_command_exposes_slab_style_id_not_wall_style() {
-        let cmd = crate::modules::aec::slabs::slab::SlabCommand::new_with_library(Some(
-            crate::modules::aec::engine::library::seed_default_library(),
+        let cmd = crate::app::aec::slabs::slab::SlabCommand::new_with_library(Some(
+            crate::app::aec::engine::library::seed_default_library(),
         ));
         assert!(cmd.live_property_id("wall_style").is_none());
         assert!(cmd.live_property_id("slab_style").is_some());

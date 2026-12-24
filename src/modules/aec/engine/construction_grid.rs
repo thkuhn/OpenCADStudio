@@ -230,7 +230,7 @@ pub struct GridCell {
     pub rows: u32,
     pub fill: CellFill,
     pub operation: Option<LeafOperation>,
-    pub swing: Option<crate::modules::aec::engine::openings::SwingSide>,
+    pub swing: Option<crate::app::aec::engine::openings::SwingSide>,
     pub angle_deg: Option<f64>,
     pub sill: f64,
     pub left: Option<EdgeRule>,
@@ -1520,7 +1520,7 @@ mod tests {
             cells: vec![
                 GridCell {
                     column: 0,
-                    swing: Some(crate::modules::aec::engine::openings::SwingSide::Interior),
+                    swing: Some(crate::app::aec::engine::openings::SwingSide::Interior),
                     angle_deg: Some(45.0),
                     ..GridCell::default()
                 },
@@ -1542,7 +1542,7 @@ mod tests {
         );
         assert!(grid.cells.iter().any(|cell| {
             cell.column == 1
-                && cell.swing == Some(crate::modules::aec::engine::openings::SwingSide::Interior)
+                && cell.swing == Some(crate::app::aec::engine::openings::SwingSide::Interior)
                 && cell.angle_deg == Some(45.0)
         }));
     }

@@ -8,17 +8,17 @@ use iced::widget::{
 use iced::{Border, Element, Fill, Theme};
 
 use crate::app::{AecColorPickTarget, AecMessage, Message};
-use crate::modules::aec::engine::display_component::WallComponentSlot;
-use crate::modules::aec::engine::join::LayerRef;
-use crate::modules::aec::engine::library::{LibrarySource, StyleLibrary};
-use crate::modules::aec::engine::project::ProjectFile;
+use crate::app::aec::engine::display_component::WallComponentSlot;
+use crate::app::aec::engine::join::LayerRef;
+use crate::app::aec::engine::library::{LibrarySource, StyleLibrary};
+use crate::app::aec::engine::project::ProjectFile;
 use crate::t;
 use crate::tr;
-use crate::modules::aec::ui::aec_ui_util::*;
-use crate::modules::aec::engine::style_common::StyleOrigin;
-use crate::modules::aec::ui::style_manager::actions::{self, ActionMessages};
-use crate::modules::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
-use crate::modules::aec::ui::style_manager::StyleParts;
+use crate::app::aec::ui::aec_ui_util::*;
+use crate::app::aec::engine::style_common::StyleOrigin;
+use crate::app::aec::ui::style_manager::actions::{self, ActionMessages};
+use crate::app::aec::ui::style_manager::list::{self, filter_entries, ListEntry, ListSpec};
+use crate::app::aec::ui::style_manager::StyleParts;
 
 const LAYER_COL_REORDER_W: f32 = 74.0;
 const LAYER_COL_MATERIAL_W: f32 = 180.0;
@@ -40,7 +40,7 @@ pub struct WallStyleFormState<'a> {
     pub all_wall_styles: Vec<(&'a str, &'a str)>,
     pub all_materials: Vec<(&'a str, &'a str)>,
     pub all_layer_names: Vec<String>,
-    pub effective_layers: Vec<crate::modules::aec::engine::wall_style::Layer>,
+    pub effective_layers: Vec<crate::app::aec::engine::wall_style::Layer>,
     /// Full ancestor chain (root-first) of display names for the style
     /// being edited, based on the currently selected parent. Empty when the
     /// style has no parent (or none is selected yet).
@@ -51,8 +51,8 @@ pub struct WallStyleFormState<'a> {
     /// already has a stable id.
     pub display_profiles: Option<DisplayProfileFormState<'a>>,
     /// Layers of the preview canvas (thickness + material colour).
-    pub preview_layers: Vec<crate::modules::aec::ui::style_manager::forms::wall_preview::WallPreviewLayer>,
-    pub preview_mode: crate::modules::aec::state::AecWallPreviewMode,
+    pub preview_layers: Vec<crate::app::aec::ui::style_manager::forms::wall_preview::WallPreviewLayer>,
+    pub preview_mode: crate::app::aec::state::AecWallPreviewMode,
     /// Layer whose hatch picker is open.
     pub hatch_picker: Option<usize>,
     /// Layer selected by a preview click (row highlight + focused field).
@@ -94,15 +94,15 @@ pub struct DisplayProfileFormState<'a> {
     /// Pending per-slot style overrides for the selected profile.
     pub slot_overrides: &'a std::collections::HashMap<
         WallComponentSlot,
-        crate::modules::aec::engine::display_component::ComponentStyleOverride,
+        crate::app::aec::engine::display_component::ComponentStyleOverride,
     >,
     /// Shared style-editor buffer state for the open slot (if any).
-    pub slot_style_editor: crate::modules::aec::ui::aec_ui_util::StyleEditorFormState<'a>,
+    pub slot_style_editor: crate::app::aec::ui::aec_ui_util::StyleEditorFormState<'a>,
 }
 
 
 /// Standalone modal content for plan-type display-profile editing
-/// (`ModalKind::Aec(AecModalKind::WallStyleDisplayProfiles)`).
+/// (`crate::app::aec::ui::modal(AecModalKind::WallStyleDisplayProfiles)`).
 pub fn view_display_profiles_window<'a>(
     profiles: DisplayProfileFormState<'a>,
     layers: &'a [crate::app::AecLayerBuffer],
@@ -113,7 +113,7 @@ pub fn view_display_profiles_window<'a>(
             Space::new(),
             button(text(t!("Schließen")).size(11))
                 .padding([5, 12])
-                .on_press(Message::Aec(AecMessage::AecWallStyleManagerDisplayProfilesClose)),
+                .on_press(crate::app::aec::msg(AecMessage::AecWallStyleManagerDisplayProfilesClose)),
         ]
         .spacing(8),
     ]
@@ -130,11 +130,11 @@ pub fn parts<'a>(
     filter: &'a str,
     wall_style_form: WallStyleFormState<'a>,
 ) -> StyleParts<'a> {
-    let entries = crate::modules::aec::engine::library::combined_wall_style_entries_with_session(
+    let entries = crate::app::aec::engine::library::combined_wall_style_entries_with_session(
         project, session,
     );
     let standard_ids: std::collections::HashSet<String> =
-        crate::modules::aec::engine::library::load_or_seed()
+        crate::app::aec::engine::library::load_or_seed()
             .wall_styles
             .into_iter()
             .map(|w| w.style.id)
@@ -177,9 +177,9 @@ pub fn parts<'a>(
             new_label: t!("+ Neuer Wandstil").into_owned(),
             filter,
             selected: selected_id,
-            on_filter: |s| Message::Aec(AecMessage::AecStyleManagerFilter(s)),
-            on_select: |id| Message::Aec(AecMessage::AecStyleManagerSelectWallStyle(id)),
-            on_new: Message::Aec(AecMessage::AecStyleManagerWallStyleNew),
+            on_filter: |s| crate::app::aec::msg(AecMessage::AecStyleManagerFilter(s)),
+            on_select: |id| crate::app::aec::msg(AecMessage::AecStyleManagerSelectWallStyle(id)),
+            on_new: crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleNew),
         },
         &rows,
     );
@@ -202,12 +202,12 @@ pub fn parts<'a>(
     let actions = open.then(|| {
         actions::view(
             ActionMessages {
-                save_apply: Message::Aec(AecMessage::AecStyleManagerWallStyleSaveAndApply),
-                save: Message::Aec(AecMessage::AecStyleManagerWallStyleSave),
-                duplicate: Message::Aec(AecMessage::AecStyleManagerWallStyleDuplicate),
-                delete: Message::Aec(AecMessage::AecStyleManagerWallStyleDelete),
-                to_standard: Message::Aec(AecMessage::AecStyleManagerCopyWallStyleToGlobal),
-                to_project: Message::Aec(AecMessage::AecStyleManagerCopyWallStyleToProject),
+                save_apply: crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleSaveAndApply),
+                save: crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleSave),
+                duplicate: crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleDuplicate),
+                delete: crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleDelete),
+                to_standard: crate::app::aec::msg(AecMessage::AecStyleManagerCopyWallStyleToGlobal),
+                to_project: crate::app::aec::msg(AecMessage::AecStyleManagerCopyWallStyleToProject),
             },
             is_new,
             selected_source.map(StyleOrigin::from),
@@ -262,7 +262,7 @@ fn wall_style_form_view<'a>(wall_style_form: WallStyleFormState<'a>) -> Element<
         row![
             text(t!("Name")).size(10).style(muted).width(100),
             text_input("", wall_style_form.name)
-                .on_input(|v| Message::Aec(AecMessage::AecStyleManagerWallStyleNameChanged(v)))
+                .on_input(|v| crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleNameChanged(v)))
                 .size(11)
                 .padding([4, 6]),
         ]
@@ -277,7 +277,7 @@ fn wall_style_form_view<'a>(wall_style_form: WallStyleFormState<'a>) -> Element<
                 ]
                 .align_y(iced::Center),
             )
-            .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
+            .on_press(crate::app::aec::msg(AecMessage::AecStylePickerOpen(
                 crate::app::StylePickerTarget::WallStyleParent
             )))
             .style(button::subtle)
@@ -313,7 +313,7 @@ fn wall_style_form_view<'a>(wall_style_form: WallStyleFormState<'a>) -> Element<
     }
 
     detail_col = detail_col.push(
-        crate::modules::aec::ui::style_manager::forms::wall_preview::view(
+        crate::app::aec::ui::style_manager::forms::wall_preview::view(
             wall_style_form.preview_layers.clone(),
             wall_style_form.preview_mode,
             wall_style_form.selected_layer,
@@ -325,7 +325,7 @@ fn wall_style_form_view<'a>(wall_style_form: WallStyleFormState<'a>) -> Element<
             text(t!("Layers")).size(10).style(muted),
             Space::new(),
             button(text(t!("Add Layer")).size(10))
-                .on_press(Message::Aec(AecMessage::AecStyleManagerWallStyleLayerAdd))
+                .on_press(crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerAdd))
                 .padding([2, 8]),
         ]
         .spacing(8)
@@ -366,10 +366,10 @@ fn wall_style_form_view<'a>(wall_style_form: WallStyleFormState<'a>) -> Element<
                     .map(|(_, name)| name.to_string())
                     .unwrap_or_else(|| l.material_id.clone());
                 let thick_label = match &l.thickness {
-                    crate::modules::aec::engine::wall_style::LayerValue::Fixed(v) => {
+                    crate::app::aec::engine::wall_style::LayerValue::Fixed(v) => {
                         format!("{:.1}", v * 100.0)
                     }
-                    crate::modules::aec::engine::wall_style::LayerValue::Formula(s) => s.clone(),
+                    crate::app::aec::engine::wall_style::LayerValue::Formula(s) => s.clone(),
                 };
                 row![
                     Space::new().width(LAYER_COL_REORDER_W),
@@ -415,7 +415,7 @@ fn wall_style_form_view<'a>(wall_style_form: WallStyleFormState<'a>) -> Element<
             button(text(t!("Plan-Manager öffnen…")).size(11))
                 .style(button::secondary)
                 .padding([5, 12])
-                .on_press(Message::Aec(AecMessage::AecPlanManagerOpen)),
+                .on_press(crate::app::aec::msg(AecMessage::AecPlanManagerOpen)),
         );
 
     column![detail_col]
@@ -460,11 +460,11 @@ fn layer_row<'a>(
 
     let mut up_button = button(text("▲").size(10)).padding([2, 5]);
     if index > 0 {
-        up_button = up_button.on_press(Message::Aec(AecMessage::AecStyleManagerWallStyleLayerMoveUp(index)));
+        up_button = up_button.on_press(crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerMoveUp(index)));
     }
     let mut down_button = button(text("▼").size(10)).padding([2, 5]);
     if index + 1 < layer_count {
-        down_button = down_button.on_press(Message::Aec(AecMessage::AecStyleManagerWallStyleLayerMoveDown(index)));
+        down_button = down_button.on_press(crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerMoveDown(index)));
     }
 
     let row_widget = row![
@@ -497,7 +497,7 @@ fn layer_row<'a>(
                     .find(|(_, n)| n == &name)
                     .map(|(id, _)| id.clone())
                     .unwrap_or_default();
-                Message::Aec(AecMessage::AecStyleManagerWallStyleLayerMaterialChanged(index, id))
+                crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerMaterialChanged(index, id))
             })
             .text_size(11)
             .width(LAYER_COL_MATERIAL_W)
@@ -508,19 +508,19 @@ fn layer_row<'a>(
             // remain editable and are validated again on save.
             let thickness_invalid = {
                 let parsed =
-                    crate::modules::aec::engine::wall_style::LayerValue::parse_cm_str(&buffer.thickness);
+                    crate::app::aec::engine::wall_style::LayerValue::parse_cm_str(&buffer.thickness);
                 match parsed {
-                    crate::modules::aec::engine::wall_style::LayerValue::Fixed(_) => false,
-                    crate::modules::aec::engine::wall_style::LayerValue::Formula(ref f) => {
-                        let vars = crate::modules::aec::engine::wall_style::wall_vars(1.0);
-                        crate::modules::aec::engine::expr::eval_formula(f, &vars).is_err()
+                    crate::app::aec::engine::wall_style::LayerValue::Fixed(_) => false,
+                    crate::app::aec::engine::wall_style::LayerValue::Formula(ref f) => {
+                        let vars = crate::app::aec::engine::wall_style::wall_vars(1.0);
+                        crate::app::aec::engine::expr::eval_formula(f, &vars).is_err()
                     }
                 }
             };
             let input = text_input("", &buffer.thickness)
                 .id(iced::widget::Id::from(layer_thickness_input_id(index)))
                 .on_input(move |v| {
-                    Message::Aec(AecMessage::AecStyleManagerWallStyleLayerThicknessChanged(index, v))
+                    crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerThicknessChanged(index, v))
                 })
                 .size(11)
                 .width(LAYER_COL_THICKNESS_W);
@@ -531,21 +531,21 @@ fn layer_row<'a>(
             }
         },
         text_input(tr!("aec", "placeholder-axis-offset").as_str(), &buffer.axis_offset)
-            .on_input(move |v| Message::Aec(AecMessage::AecStyleManagerWallStyleLayerAxisOffsetChanged(index, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerAxisOffsetChanged(index, v)))
             .size(11)
             .width(LAYER_COL_GAP_W),
         text_input(tr!("aec", "placeholder-bottom-cm").as_str(), &buffer.bottom_offset)
-            .on_input(move |v| Message::Aec(AecMessage::AecStyleManagerWallStyleLayerBottomOffsetChanged(index, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerBottomOffsetChanged(index, v)))
             .size(11)
             .width(LAYER_COL_OFFSET_W),
         text_input(tr!("aec", "placeholder-top-cm").as_str(), &buffer.top_offset)
-            .on_input(move |v| Message::Aec(AecMessage::AecStyleManagerWallStyleLayerTopOffsetChanged(index, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerTopOffsetChanged(index, v)))
             .size(11)
             .width(LAYER_COL_OFFSET_W),
         pick_list(Some(buffer.function.clone()), functions, |func: &String| {
             func.clone()
         })
-        .on_select(move |func| Message::Aec(AecMessage::AecStyleManagerWallStyleLayerFunctionChanged(index, func)))
+        .on_select(move |func| crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerFunctionChanged(index, func)))
         .text_size(11)
         .width(LAYER_COL_FUNCTION_W),
         {
@@ -562,7 +562,7 @@ fn layer_row<'a>(
                 ]
                 .align_y(iced::Center),
             )
-            .on_press(Message::Aec(AecMessage::AecStylePickerOpen(
+            .on_press(crate::app::aec::msg(AecMessage::AecStylePickerOpen(
                 crate::app::StylePickerTarget::LayerOverride(index),
             )))
             .style(button::subtle)
@@ -570,19 +570,19 @@ fn layer_row<'a>(
             .width(LAYER_COL_OVERRIDE_W)
         },
         text_input(tr!("aec", "placeholder-role").as_str(), &buffer.role_tag)
-            .on_input(move |v| Message::Aec(AecMessage::AecStyleManagerWallStyleLayerRoleTagChanged(index, v)))
+            .on_input(move |v| crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerRoleTagChanged(index, v)))
             .size(11)
             .width(LAYER_COL_ROLE_W),
-        crate::modules::aec::ui::aec_ui_util::hatch_pattern_field(
+        crate::app::aec::ui::aec_ui_util::hatch_pattern_field(
             &buffer.hatch_override,
             hatch_picker_open,
             Some(tr!("aec", "inherit")),
-            Message::Aec(AecMessage::AecStyleManagerWallStyleLayerHatchPickerToggle(index)),
-            move |v| Message::Aec(AecMessage::AecStyleManagerWallStyleLayerHatchSelected(index, v)),
+            crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerHatchPickerToggle(index)),
+            move |v| crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerHatchSelected(index, v)),
         ),
         button(text("✕").size(10))
             .style(button::danger)
-            .on_press(Message::Aec(AecMessage::AecStyleManagerWallStyleLayerRemove(index)))
+            .on_press(crate::app::aec::msg(AecMessage::AecStyleManagerWallStyleLayerRemove(index)))
             .padding([4, 8]),
     ]
     .spacing(8)
@@ -621,7 +621,7 @@ fn component_slot_table_view<'a>(
     slot_visibility: &std::collections::HashMap<WallComponentSlot, bool>,
     slot_overrides: &std::collections::HashMap<
         WallComponentSlot,
-        crate::modules::aec::engine::display_component::ComponentStyleOverride,
+        crate::app::aec::engine::display_component::ComponentStyleOverride,
     >,
 ) -> Element<'a, Message> {
     let mut col = column![].spacing(8);
@@ -684,7 +684,7 @@ fn component_slot_table_view<'a>(
                 row![
                     iced::widget::checkbox(visible)
                         .on_toggle(move |v| {
-                            Message::Aec(AecMessage::AecStyleManagerProfileSlotVisibilityToggle(slot, v))
+                            crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotVisibilityToggle(slot, v))
                         })
                         .size(13),
                     text(label).size(11).width(220),
@@ -692,7 +692,7 @@ fn component_slot_table_view<'a>(
                     button(text(badge_label).size(9))
                         .style(badge_style)
                         .padding([2, 6])
-                        .on_press(Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleOpen(slot))),
+                        .on_press(crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleOpen(slot))),
                 ]
                 .spacing(8)
                 .align_y(iced::Center),
@@ -720,19 +720,19 @@ pub fn display_profiles_section<'a>(
         );
     }
 
-    let default_key = crate::modules::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY;
+    let default_key = crate::app::aec::engine::library::STYLE_DEFAULT_PROFILE_KEY;
     let existing: Vec<String> = profiles.existing_overrides.iter().cloned().collect();
     section = section.push(
-        crate::modules::aec::ui::style_manager::forms::plan_overrides::plan_override_section(
-            crate::modules::aec::ui::style_manager::forms::plan_overrides::PlanOverrideProps {
+        crate::app::aec::ui::style_manager::forms::plan_overrides::plan_override_section(
+            crate::app::aec::ui::style_manager::forms::plan_overrides::PlanOverrideProps {
                 all_names: &profiles.display_config_names,
                 existing: &existing,
                 selected: profiles.selected,
                 default_key,
             },
-            |n| Message::Aec(AecMessage::AecStyleManagerProfileSelect(n)),
-            |n| Message::Aec(AecMessage::AecStyleManagerProfileSelect(n)),
-            |n| Message::Aec(AecMessage::AecStyleManagerProfileRemoveNamed(n)),
+            |n| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSelect(n)),
+            |n| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSelect(n)),
+            |n| crate::app::aec::msg(AecMessage::AecStyleManagerProfileRemoveNamed(n)),
         ),
     );
 
@@ -744,21 +744,21 @@ pub fn display_profiles_section<'a>(
         ));
         if let Some(slot) = profiles.editing_slot {
             section = section.push(Space::new().height(6));
-            section = section.push(crate::modules::aec::ui::aec_ui_util::style_editor_form(
+            section = section.push(crate::app::aec::ui::aec_ui_util::style_editor_form(
                 format!("{} — {}", t!("Stil-Override"), slot_label(slot)),
                 profiles.slot_style_editor,
-                |v| Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleLineTypeChanged(v)),
-                |v| Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleLineColorChanged(v)),
-                Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleLineColorPickerToggle),
-                crate::app::ColorPickTarget::Aec(AecColorPickTarget::WallStyleSlotLineColor),
-                |v| Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleHatchPatternChanged(v)),
-                Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleHatchPickerToggle),
-                |v| Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleHatchColorChanged(v)),
-                Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleHatchColorPickerToggle),
-                crate::app::ColorPickTarget::Aec(AecColorPickTarget::WallStyleSlotHatchColor),
-                |v| Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleFillColorChanged(v)),
-                Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleFillColorPickerToggle),
-                crate::app::ColorPickTarget::Aec(AecColorPickTarget::WallStyleSlotFillColor),
+                |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleLineTypeChanged(v)),
+                |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleLineColorChanged(v)),
+                crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleLineColorPickerToggle),
+                crate::app::aec::ui::color_target(AecColorPickTarget::WallStyleSlotLineColor),
+                |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleHatchPatternChanged(v)),
+                crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleHatchPickerToggle),
+                |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleHatchColorChanged(v)),
+                crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleHatchColorPickerToggle),
+                crate::app::aec::ui::color_target(AecColorPickTarget::WallStyleSlotHatchColor),
+                |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleFillColorChanged(v)),
+                crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleFillColorPickerToggle),
+                crate::app::aec::ui::color_target(AecColorPickTarget::WallStyleSlotFillColor),
             ));
             section = section.push(
                 row![
@@ -766,14 +766,14 @@ pub fn display_profiles_section<'a>(
                     button(text(t!("Übernehmen")).size(11))
                         .style(button::primary)
                         .padding([4, 10])
-                        .on_press(Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleApply)),
+                        .on_press(crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleApply)),
                     button(text(t!("Entfernen")).size(11))
                         .style(button::danger)
                         .padding([4, 10])
-                        .on_press(Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleClear)),
+                        .on_press(crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleClear)),
                     button(text(t!("Schließen")).size(11))
                         .padding([4, 10])
-                        .on_press(Message::Aec(AecMessage::AecStyleManagerProfileSlotStyleClose)),
+                        .on_press(crate::app::aec::msg(AecMessage::AecStyleManagerProfileSlotStyleClose)),
                 ]
                 .spacing(8),
             );
@@ -785,29 +785,29 @@ pub fn display_profiles_section<'a>(
             layers,
             profiles.contour_explicit,
             profiles.contour_selected,
-            |v| Message::Aec(AecMessage::AecStyleManagerProfileContourModeToggle(v)),
-            |v| Message::Aec(AecMessage::AecStyleManagerProfileContourLayerToggle(v)),
+            |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileContourModeToggle(v)),
+            |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileContourLayerToggle(v)),
         ));
         section = section.push(layer_filter_slot_view(
             t!("Schichten für 3D-Gesamtkörper (Solid3D)").into_owned(),
             layers,
             profiles.solid_explicit,
             profiles.solid_selected,
-            |v| Message::Aec(AecMessage::AecStyleManagerProfileSolidModeToggle(v)),
-            |v| Message::Aec(AecMessage::AecStyleManagerProfileSolidLayerToggle(v)),
+            |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSolidModeToggle(v)),
+            |v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileSolidLayerToggle(v)),
         ));
 
         section = section.push(
             row![
                 text(t!("Hatch-Winkel")).size(10).style(muted).width(100),
                 text_input(tr!("aec", "placeholder-hatch-angle").as_str(), profiles.hatch_angle)
-                    .on_input(|v| Message::Aec(AecMessage::AecStyleManagerProfileHatchAngleChanged(v)))
+                    .on_input(|v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileHatchAngleChanged(v)))
                     .size(11)
                     .padding([4, 6])
                     .width(80),
                 iced::widget::checkbox(profiles.hatch_relative)
                     .label(t!("Relativ zur Wand").into_owned())
-                    .on_toggle(|v| Message::Aec(AecMessage::AecStyleManagerProfileHatchRelativeToggle(v)))
+                    .on_toggle(|v| crate::app::aec::msg(AecMessage::AecStyleManagerProfileHatchRelativeToggle(v)))
                     .size(13)
                     .text_size(11),
             ]
@@ -821,11 +821,11 @@ pub fn display_profiles_section<'a>(
                 button(text(t!("Entfernen")).size(11))
                     .style(button::danger)
                     .padding([4, 10])
-                    .on_press(Message::Aec(AecMessage::AecStyleManagerProfileRemove)),
+                    .on_press(crate::app::aec::msg(AecMessage::AecStyleManagerProfileRemove)),
                 button(text(t!("Profil speichern")).size(11))
                     .style(button::primary)
                     .padding([4, 10])
-                    .on_press(Message::Aec(AecMessage::AecStyleManagerProfileSave)),
+                    .on_press(crate::app::aec::msg(AecMessage::AecStyleManagerProfileSave)),
             ]
             .spacing(8),
         );

@@ -68,7 +68,7 @@ pub fn opening_elevation_loops(
             let r_out = w * 0.5;
             let cy = h * 0.5;
             let r_in = (r_out - ft).max(0.01);
-            let n = crate::modules::aec::engine::opening_shape::CIRCLE_CHORD_COUNT.max(16);
+            let n = crate::app::aec::engine::opening_shape::CIRCLE_CHORD_COUNT.max(16);
             let mut outer = Vec::with_capacity(n);
             let mut inner = Vec::with_capacity(n);
             for i in 0..n {
@@ -79,10 +79,10 @@ pub fn opening_elevation_loops(
             (outer, inner)
         }
         OpeningShape::Arch => {
-            let spring = crate::modules::aec::engine::opening_shape::clamp_spring(spring_height, height);
+            let spring = crate::app::aec::engine::opening_shape::clamp_spring(spring_height, height);
             let rise = height - spring;
             let mut outer = vec![(-hw, 0.0), (hw, 0.0), (hw, spring)];
-            let n = crate::modules::aec::engine::opening_shape::ARCH_CHORD_COUNT.max(8);
+            let n = crate::app::aec::engine::opening_shape::ARCH_CHORD_COUNT.max(8);
             if rise > 1e-6 {
                 let chord = width;
                 let radius = chord * chord / (8.0 * rise) + rise * 0.5;
@@ -101,7 +101,7 @@ pub fn opening_elevation_loops(
 
             let in_hw = (hw - ft).max(0.01);
             let in_h = (height - ft).max(bot_in + 0.02);
-            let in_spring = crate::modules::aec::engine::opening_shape::clamp_spring(spring, in_h);
+            let in_spring = crate::app::aec::engine::opening_shape::clamp_spring(spring, in_h);
             let in_rise = in_h - in_spring;
             let mut inner = vec![(-in_hw, bot_in), (in_hw, bot_in), (in_hw, in_spring)];
             if in_rise > 1e-6 {
@@ -123,7 +123,7 @@ pub fn opening_elevation_loops(
             (outer, inner)
         }
         OpeningShape::Triangle(variant) => {
-            let outer_raw = crate::modules::aec::engine::opening_shape::triangle_polygon(variant, width, height);
+            let outer_raw = crate::app::aec::engine::opening_shape::triangle_polygon(variant, width, height);
             let outer: Vec<(f64, f64)> = outer_raw.into_iter().map(|(s, z)| (s - hw, z)).collect();
             let cx = outer.iter().map(|p| p.0).sum::<f64>() / 3.0;
             let cz = outer.iter().map(|p| p.1).sum::<f64>() / 3.0;
@@ -321,8 +321,8 @@ pub fn build_opening_leaf_ring(
     let hw = grown * 0.5;
     let ft = frame_thickness.max(0.02).min(hw * 0.45);
     let hinge_x = match hinge.bearing() {
-        crate::modules::aec::engine::construction_grid::TrackEnd::Start => -hw + ft,
-        crate::modules::aec::engine::construction_grid::TrackEnd::End => hw - ft,
+        crate::app::aec::engine::construction_grid::TrackEnd::Start => -hw + ft,
+        crate::app::aec::engine::construction_grid::TrackEnd::End => hw - ft,
     };
     build_opening_leaf_components_3d(
         grown,
@@ -486,7 +486,7 @@ pub(crate) fn leaf_motion(
     depth_offset: f64,
     pivot_x: f64,
 ) -> LeafMotion {
-    use crate::modules::aec::engine::construction_grid::TrackEnd;
+    use crate::app::aec::engine::construction_grid::TrackEnd;
     let rad = opening_angle_deg.to_radians();
     if rad.abs() <= 1e-6 {
         return LeafMotion::Still;

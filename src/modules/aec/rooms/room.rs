@@ -20,19 +20,19 @@ use crate::command::{
     CadCommand, CmdOption, CmdResult, LiveCommandField, LiveCommandProperties, LiveFieldValue,
     WorkingPlane,
 };
-use crate::modules::aec::engine::geometry::{area, centroid, perimeter, signed_area};
-use crate::modules::aec::engine::loop_detection::{find_all_closed_loops, find_closed_loop_at_point};
-use crate::modules::aec::engine::plan_view::PlanPhase;
-use crate::modules::aec::engine::room::{Room, RoomFinish, RoomFunction};
-use crate::modules::aec::engine::room_package::*;
-use crate::modules::aec::engine::room_regen::{
+use crate::app::aec::engine::geometry::{area, centroid, perimeter, signed_area};
+use crate::app::aec::engine::loop_detection::{find_all_closed_loops, find_closed_loop_at_point};
+use crate::app::aec::engine::plan_view::PlanPhase;
+use crate::app::aec::engine::room::{Room, RoomFinish, RoomFunction};
+use crate::app::aec::engine::room_package::*;
+use crate::app::aec::engine::room_regen::{
     regenerate_room_representation, regenerate_room_representation_with_display, RoomDisplay,
 };
-use crate::modules::aec::engine::room_xdata::{room_from_entity, write_room_record};
-use crate::modules::aec::engine::xdata::{
+use crate::app::aec::engine::room_xdata::{room_from_entity, write_room_record};
+use crate::app::aec::engine::xdata::{
     collect_wall_segments, collect_wall_structural_segments, write_aec_record, AEC_APPID,
 };
-use crate::modules::aec::engine::StyleLibrary;
+use crate::app::aec::engine::StyleLibrary;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -132,7 +132,7 @@ impl RoomCommand {
     }
 
     pub fn new() -> Self {
-        Self::new_with_library(Some(crate::modules::aec::engine::library::load_or_seed()))
+        Self::new_with_library(Some(crate::app::aec::engine::library::load_or_seed()))
     }
 
     pub fn new_with_library(library: Option<StyleLibrary>) -> Self {
@@ -220,7 +220,7 @@ impl RoomCommand {
                     return Some(style.to_room_finishes());
                 }
             }
-            for style in crate::modules::aec::engine::library::seed_floor_finish_styles() {
+            for style in crate::app::aec::engine::library::seed_floor_finish_styles() {
                 if style.style.id == *style_id || style.style.name == *style_id {
                     return Some(style.to_room_finishes());
                 }
@@ -319,7 +319,7 @@ impl RoomCommand {
             room = room.with_ceiling_finish(finishes);
         }
 
-        write_room_record(&mut scene.document, handle, &room);
+        write_room_record(&mut scene.session.document, handle, &room);
         let _ = regenerate_room_representation_with_display(
             scene,
             handle,
@@ -339,7 +339,7 @@ impl RoomCommand {
         scene: &mut Scene,
         handle: Handle,
     ) -> Result<Handle, String> {
-        let Some(entity) = scene.document.get_entity_mut(handle) else {
+        let Some(entity) = scene.session.document.get_entity_mut(handle) else {
             return Err(crate::tf!("Entity {handle} not found.").into_owned());
         };
         let EntityType::LwPolyline(pl) = entity else {
@@ -383,7 +383,7 @@ impl RoomCommand {
             room = room.with_ceiling_finish(finishes);
         }
 
-        write_room_record(&mut scene.document, handle, &room);
+        write_room_record(&mut scene.session.document, handle, &room);
         let _ = regenerate_room_representation_with_display(
             scene,
             handle,
@@ -399,9 +399,9 @@ impl RoomCommand {
 
     /// Auto-detects the closed wall loop around `pt` and creates the room.
     pub fn auto_detect_at_point(&mut self, scene: &mut Scene, pt: (f64, f64)) -> Result<Handle, String> {
-        let structural_segments = collect_wall_structural_segments(&scene.document);
+        let structural_segments = collect_wall_structural_segments(&scene.session.document);
         let loop_pts = find_closed_loop_at_point(&structural_segments, pt, 1e-3).or_else(|| {
-            let baseline_segments = collect_wall_segments(&scene.document);
+            let baseline_segments = collect_wall_segments(&scene.session.document);
             find_closed_loop_at_point(&baseline_segments, pt, 1e-3)
         });
         let Some(loop_pts) = loop_pts else {
@@ -774,8 +774,8 @@ impl CadCommand for RoomCommand {
 /// Legacy one-shot `AEC_ROOM` function (auto-detect or demo room).
 pub fn aec_room(scene: &mut Scene, command_line: &mut CommandLine) {
     let mut cmd = RoomCommand::new();
-    let wall_segments = collect_wall_segments(&scene.document);
-    let (pts, detected) = match crate::modules::aec::engine::find_closed_loop(&wall_segments, 1e-3) {
+    let wall_segments = collect_wall_segments(&scene.session.document);
+    let (pts, detected) = match crate::app::aec::engine::find_closed_loop(&wall_segments, 1e-3) {
         Some(loop_pts) => (loop_pts, true),
         None => (
             vec![(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)],
@@ -834,7 +834,7 @@ mod tests {
         let pts = vec![(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)];
         let handle = cmd.commit_polygon(&mut scene, &pts).expect("commit room");
 
-        let entity = scene.document.get_entity(handle).expect("carrier entity");
+        let entity = scene.session.document.get_entity(handle).expect("carrier entity");
         let room = room_from_entity(entity).expect("room xdata");
         assert_eq!(room.name, "Wohnen & Essen");
         assert_eq!(room.number, "EG-01");
@@ -846,7 +846,7 @@ mod tests {
         // Check stamp display child
         let children = collect_room_display_children(&scene, handle);
         assert!(!children.is_empty(), "must have stamp child entity");
-        let stamp_ent = scene.document.get_entity(children[0]).expect("stamp child");
+        let stamp_ent = scene.session.document.get_entity(children[0]).expect("stamp child");
         let EntityType::MText(mtext) = stamp_ent else {
             panic!("stamp child must be MText");
         };
@@ -866,14 +866,14 @@ mod tests {
         let pts = vec![(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)];
         let handle = cmd.commit_polygon(&mut scene, &pts).expect("commit balcony");
 
-        let entity = scene.document.get_entity(handle).expect("carrier entity");
+        let entity = scene.session.document.get_entity(handle).expect("carrier entity");
         let room = room_from_entity(entity).expect("room xdata");
         assert_eq!(room.factor, 0.5);
         assert!((room.area - 8.0).abs() < 1e-6);
         assert!((room.calculated_area() - 4.0).abs() < 1e-6);
 
         let children = collect_room_display_children(&scene, handle);
-        let stamp_ent = scene.document.get_entity(children[0]).expect("stamp child");
+        let stamp_ent = scene.session.document.get_entity(children[0]).expect("stamp child");
         let EntityType::MText(mtext) = stamp_ent else {
             panic!("stamp child must be MText");
         };
@@ -896,13 +896,13 @@ mod tests {
         assert!(!initial_children.is_empty());
 
         // Simulate vertex move: extend from 4x4 to 5x4 (20 m²)
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity_mut(handle) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity_mut(handle) {
             pl.vertices[1].location.x = 5.0;
             pl.vertices[2].location.x = 5.0;
         }
 
         // 1. Check that room_from_entity immediately calculates the updated area (20 m²)
-        let ent = scene.document.get_entity(handle).unwrap();
+        let ent = scene.session.document.get_entity(handle).unwrap();
         let dynamic_room = room_from_entity(ent).expect("room");
         assert!((dynamic_room.area - 20.0).abs() < 1e-4);
         assert!((dynamic_room.perimeter - 18.0).abs() < 1e-4);
@@ -918,7 +918,7 @@ mod tests {
                 "old children must be erased on regen"
             );
             assert!(
-                scene.document.get_entity(*old_c).is_none(),
+                scene.session.document.get_entity(*old_c).is_none(),
                 "old child must be removed from document"
             );
         }
@@ -927,9 +927,9 @@ mod tests {
         let stamp_h = new_children
             .iter()
             .copied()
-            .find(|h| matches!(scene.document.get_entity(*h), Some(EntityType::MText(_))))
+            .find(|h| matches!(scene.session.document.get_entity(*h), Some(EntityType::MText(_))))
             .expect("stamp entity");
-        let EntityType::MText(mtext) = scene.document.get_entity(stamp_h).unwrap() else {
+        let EntityType::MText(mtext) = scene.session.document.get_entity(stamp_h).unwrap() else {
             panic!("expected mtext");
         };
         assert!(mtext.value.contains("F: 20.00 m²"));
@@ -964,10 +964,10 @@ mod tests {
             pl.add_vertex(LwVertex::new(Vector2::new(a.0, a.1)));
             pl.add_vertex(LwVertex::new(Vector2::new(b.0, b.1)));
             let wall_h = scene.add_entity(EntityType::LwPolyline(pl));
-            let wall = crate::modules::aec::engine::wall::Wall::new("style_wall_24", 2.5, 0);
+            let wall = crate::app::aec::engine::wall::Wall::new("style_wall_24", 2.5, 0);
             let mut record = ExtendedDataRecord::new(AEC_APPID);
-            record.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
-            write_aec_record(&mut scene.document, wall_h, record);
+            record.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
+            write_aec_record(&mut scene.session.document, wall_h, record);
         }
 
         let mut cmd = RoomCommand::new()
@@ -975,7 +975,7 @@ mod tests {
             .with_number("EG-01");
 
         let handle = cmd.auto_detect_at_point(&mut scene, (5.0, 3.0)).expect("auto detect room");
-        let ent = scene.document.get_entity(handle).unwrap();
+        let ent = scene.session.document.get_entity(handle).unwrap();
         let room = room_from_entity(ent).expect("room");
         assert!(
             (room.area - 56.2176).abs() < 1e-2,
@@ -1000,15 +1000,15 @@ mod tests {
             pl.add_vertex(LwVertex::new(Vector2::new(a.0, a.1)));
             pl.add_vertex(LwVertex::new(Vector2::new(b.0, b.1)));
             let wall_h = scene.add_entity(EntityType::LwPolyline(pl));
-            let wall = crate::modules::aec::engine::wall::Wall::new("style_wall_24", 2.5, 0);
+            let wall = crate::app::aec::engine::wall::Wall::new("style_wall_24", 2.5, 0);
             let mut record = ExtendedDataRecord::new(AEC_APPID);
-            record.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
-            write_aec_record(&mut scene.document, wall_h, record);
+            record.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
+            write_aec_record(&mut scene.session.document, wall_h, record);
         }
 
         let mut cmd1 = RoomCommand::new().with_name("Küche").with_number("EG-01");
         let h1 = cmd1.auto_detect_at_point(&mut scene, (2.5, 3.0)).expect("room 1 auto detect");
-        let room1 = room_from_entity(scene.document.get_entity(h1).unwrap()).expect("room1");
+        let room1 = room_from_entity(scene.session.document.get_entity(h1).unwrap()).expect("room1");
         assert!(
             (room1.area - 27.4176).abs() < 1e-2,
             "Expected ~27.42 m² inner structural area for room 1, got {}",
@@ -1017,7 +1017,7 @@ mod tests {
 
         let mut cmd2 = RoomCommand::new().with_name("Wohnen").with_number("EG-02");
         let h2 = cmd2.auto_detect_at_point(&mut scene, (7.5, 3.0)).expect("room 2 auto detect");
-        let room2 = room_from_entity(scene.document.get_entity(h2).unwrap()).expect("room2");
+        let room2 = room_from_entity(scene.session.document.get_entity(h2).unwrap()).expect("room2");
         assert!(
             (room2.area - 27.4176).abs() < 1e-2,
             "Expected ~27.42 m² inner structural area for room 2, got {}",
@@ -1034,34 +1034,34 @@ mod tests {
         pl.add_vertex(LwVertex::new(Vector2::new(0.0, 0.0)));
         pl.add_vertex(LwVertex::new(Vector2::new(10.0, 0.0)));
         let wall_h = scene.add_entity(EntityType::LwPolyline(pl));
-        let mut wall = crate::modules::aec::engine::wall::Wall::new("style_wall_24", 2.5, 0);
-        wall.layers.push(crate::modules::aec::engine::wall::WallLayer {
+        let mut wall = crate::app::aec::engine::wall::Wall::new("style_wall_24", 2.5, 0);
+        wall.layers.push(crate::app::aec::engine::wall::WallLayer {
             material: "Brick".to_string(),
             thickness: 0.24,
             function: "Structural".to_string(),
             ..Default::default()
         });
         let mut record = ExtendedDataRecord::new(AEC_APPID);
-        record.values = crate::modules::aec::engine::xdata::wall_record_for_wall(&wall);
-        write_aec_record(&mut scene.document, wall_h, record);
+        record.values = crate::app::aec::engine::xdata::wall_record_for_wall(&wall);
+        write_aec_record(&mut scene.session.document, wall_h, record);
 
         // Door on this wall at distance 5.0, width 1.0
-        let mut door = crate::modules::aec::engine::openings::Opening::from_kind(
+        let mut door = crate::app::aec::engine::openings::Opening::from_kind(
             Handle::new(100),
             wall_h,
             5.0,
-            crate::modules::aec::engine::openings::OpeningKind::Door,
+            crate::app::aec::engine::openings::OpeningKind::Door,
         );
         door.width = 1.0;
         let door_point = acadrust::entities::Point::at(Vector3::new(5.0, 0.0, 0.0));
         let door_h = scene.add_entity(EntityType::Point(door_point));
         door.handle = door_h;
         write_aec_record(
-            &mut scene.document,
+            &mut scene.session.document,
             door_h,
-            crate::modules::aec::engine::opening_xdata::opening_record(&door),
+            crate::app::aec::engine::opening_xdata::opening_record(&door),
         );
-        crate::modules::aec::engine::owner_index::add_child(&mut scene.document, wall_h, door_h);
+        crate::app::aec::engine::owner_index::add_child(&mut scene.session.document, wall_h, door_h);
 
         // Room on positive side: (0, 0.12) to (10, 0.12) to (10, 5) to (0, 5)
         let room_pts = [(0.0, 0.12), (10.0, 0.12), (10.0, 5.0), (0.0, 5.0)];
@@ -1074,12 +1074,12 @@ mod tests {
         let room_h = cmd.commit_polygon(&mut scene, &room_pts).expect("commit room");
 
         // Verify floor transitions detected
-        let transitions = crate::modules::aec::engine::floor_transition::find_floor_transitions_for_room(
+        let transitions = crate::app::aec::engine::floor_transition::find_floor_transitions_for_room(
             &scene,
             &room_pts,
         );
         assert_eq!(transitions.len(), 1);
-        assert_eq!(transitions[0].kind, crate::modules::aec::engine::openings::OpeningKind::Door);
+        assert_eq!(transitions[0].kind, crate::app::aec::engine::openings::OpeningKind::Door);
         assert!((transitions[0].area - 0.12).abs() < 1e-4);
 
         // Verify child objects (stamp, floor hatch, ceiling hatch, threshold line)
@@ -1087,7 +1087,7 @@ mod tests {
         assert!(children.len() >= 4);
 
         let threshold_exists = children.iter().any(|h| {
-            if let Some(e) = scene.document.get_entity(*h) {
+            if let Some(e) = scene.session.document.get_entity(*h) {
                 e.common().layer == AEC_ROOM_THRESHOLD_LAYER
             } else {
                 false

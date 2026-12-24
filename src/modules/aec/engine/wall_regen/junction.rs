@@ -99,7 +99,7 @@ pub(crate) fn find_other_end_junction_footprints(
     // actually coincident (endpoint or through-span) with this wall's other
     // end. `handles[0]` is always `wall_handle`.
     let mut handles = vec![wall_handle];
-    let candidates = engine::owner_index::peers_of(&scene.document, wall_handle);
+    let candidates = engine::owner_index::peers_of(&scene.session.document, wall_handle);
     for peer in candidates {
         if peer != wall_handle && !handles.contains(&peer) {
             handles.push(peer);

@@ -30,7 +30,7 @@ impl OpenCADStudio {
         i: usize,
         handles: &[acadrust::Handle],
     ) {
-        use crate::modules::aec::engine::{opening_display, opening_xdata, project};
+        use crate::app::aec::engine::{opening_display, opening_xdata, project};
         for &handle in handles {
             let Some(owner) = opening_display::opening_owner_if_any(&self.tabs[i].scene, handle)
             else {
@@ -38,7 +38,7 @@ impl OpenCADStudio {
             };
             let Some(opening) = self.tabs[i]
                 .scene
-                .document
+                .session.document
                 .get_entity(owner)
                 .and_then(|entity| opening_xdata::opening_from_entity(entity, owner))
             else {
@@ -71,24 +71,24 @@ impl OpenCADStudio {
         }
         let scene = &self.tabs[tab].scene;
         let Some(owner) =
-            crate::modules::aec::engine::opening_display::opening_owner_if_any(scene, handle)
+            crate::app::aec::engine::opening_display::opening_owner_if_any(scene, handle)
         else {
             return false;
         };
-        let Some(entity) = scene.document.get_entity(owner) else {
+        let Some(entity) = scene.session.document.get_entity(owner) else {
             return false;
         };
         let Some(mut opening) =
-            crate::modules::aec::engine::opening_xdata::opening_from_entity(entity, owner)
+            crate::app::aec::engine::opening_xdata::opening_from_entity(entity, owner)
         else {
             return false;
         };
-        let wall = crate::modules::aec::engine::wall_package::resolve_wall_package(
+        let wall = crate::app::aec::engine::wall_package::resolve_wall_package(
             scene,
             opening.host_wall,
         );
         let axis: Vec<(f64, f64)> =
-            crate::modules::aec::engine::xdata::get_wall_vertices(scene, wall)
+            crate::app::aec::engine::xdata::get_wall_vertices(scene, wall)
                 .iter()
                 .map(|v| (v.x, v.y))
                 .collect();
@@ -99,45 +99,45 @@ impl OpenCADStudio {
         let world = match apply {
             crate::scene::model::object::GripApply::Absolute(point) => *point,
             crate::scene::model::object::GripApply::Translate(delta) => {
-                let Some(acadrust::EntityType::Point(point)) = scene.document.get_entity(owner)
+                let Some(acadrust::EntityType::Point(point)) = scene.session.document.get_entity(owner)
                 else {
                     return false;
                 };
                 glam::DVec3::new(point.location.x, point.location.y, point.location.z) + *delta
             }
         };
-        crate::modules::aec::engine::opening_display::apply_opening_axis_grip(
+        crate::app::aec::engine::opening_display::apply_opening_axis_grip(
             &axis,
             &mut opening,
             grip_id,
             world,
         );
 
-        crate::modules::aec::engine::opening_xdata::write_opening_instance(
+        crate::app::aec::engine::opening_xdata::write_opening_instance(
             &mut self.tabs[tab].scene,
             &opening,
         );
-        let base_z = crate::modules::aec::engine::opening_display::host_base_z(
+        let base_z = crate::app::aec::engine::opening_display::host_base_z(
             &self.tabs[tab].scene,
             wall,
         );
-        crate::modules::aec::engine::opening_display::sync_opening_point_to_axis(
+        crate::app::aec::engine::opening_display::sync_opening_point_to_axis(
             &mut self.tabs[tab].scene,
             &opening,
             &axis,
             base_z,
         );
 
-        let style_library = crate::modules::aec::engine::project::resolve_style_library(
+        let style_library = crate::app::aec::engine::project::resolve_style_library(
             self.aec.aec_project_explorer_file.as_ref(),
         );
         let (rules, _) =
             self.resolve_active_display_config_wall_rules(tab, Some(opening.host_wall));
-        let thickness = crate::modules::aec::engine::opening_display::host_thickness(
+        let thickness = crate::app::aec::engine::opening_display::host_thickness(
             &self.tabs[tab].scene,
             wall,
         );
-        let preview_wires = crate::modules::aec::engine::opening_display::preview_opening_wires(
+        let preview_wires = crate::app::aec::engine::opening_display::preview_opening_wires(
             &axis,
             thickness,
             &opening,
@@ -163,26 +163,26 @@ impl OpenCADStudio {
         orig_ent: Option<&acadrust::EntityType>,
     ) -> bool {
         let scene = &mut self.tabs[tab].scene;
-        let marker_handle = crate::modules::aec::properties::resolve_section_marker_package(
+        let marker_handle = crate::app::aec::properties::resolve_section_marker_package(
             scene,
             handle,
         )
         .unwrap_or(handle);
 
-        let Some(ent) = scene.document.get_entity(marker_handle) else {
+        let Some(ent) = scene.session.document.get_entity(marker_handle) else {
             return false;
         };
-        let is_marker = crate::modules::aec::views::din1356::read_section_marker(&scene.document, ent).is_some();
+        let is_marker = crate::app::aec::views::din1356::read_section_marker(&scene.session.document, ent).is_some();
         if !is_marker {
             return false;
         }
 
         let orig_marker = orig_ent.and_then(|e| {
-            crate::modules::aec::views::din1356::read_section_marker(&scene.document, e)
+            crate::app::aec::views::din1356::read_section_marker(&scene.session.document, e)
         });
 
-        if let Some(res) = crate::modules::aec::views::din1356::apply_section_marker_grip_pure(
-            &mut scene.document,
+        if let Some(res) = crate::app::aec::views::din1356::apply_section_marker_grip_pure(
+            &mut scene.session.document,
             marker_handle,
             grip_id,
             apply,
@@ -218,24 +218,24 @@ impl OpenCADStudio {
         apply: &crate::scene::model::object::GripApply,
         orig_ent: Option<&acadrust::EntityType>,
     ) -> bool {
-        if grip_id < crate::modules::aec::properties::DERIVED_VIEW_GRIP_BASE {
+        if grip_id < crate::app::aec::properties::DERIVED_VIEW_GRIP_BASE {
             return false;
         }
 
         let scene = &self.tabs[tab].scene;
-        let Some(carrier) = crate::modules::aec::engine::views::carrier::find_view_carrier_owning_handle(&scene.document, handle) else {
+        let Some(carrier) = crate::app::aec::engine::views::carrier::find_view_carrier_owning_handle(&scene.session.document, handle) else {
             return false;
         };
 
-        let Some((viewpoint, _model_view)) = crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(&scene.document, carrier.handle) else {
+        let Some((viewpoint, _model_view)) = crate::app::aec::engine::views::carrier::read_view_carrier_definitions(&scene.session.document, carrier.handle) else {
             return false;
         };
 
-        let Some(entity) = scene.document.get_entity(handle) else {
+        let Some(entity) = scene.session.document.get_entity(handle) else {
             return false;
         };
         let effective_ent = orig_ent.unwrap_or(entity);
-        let Some(meta) = crate::modules::aec::engine::views::carrier::read_derived_primitive_metadata(effective_ent) else {
+        let Some(meta) = crate::app::aec::engine::views::carrier::read_derived_primitive_metadata(effective_ent) else {
             return false;
         };
         let Some(feat) = meta.feature else {
@@ -295,73 +295,73 @@ impl OpenCADStudio {
 
         let unrot_x = cos_r * world_delta.x + sin_r * world_delta.y;
         let unrot_y = -sin_r * world_delta.x + cos_r * world_delta.y;
-        let view_delta = crate::modules::aec::engine::views::Vector2::new(unrot_x / scale, unrot_y / scale);
+        let view_delta = crate::app::aec::engine::views::Vector2::new(unrot_x / scale, unrot_y / scale);
 
         let elem_ref = match meta.element_ref {
             Some(r) => r,
             None => return false,
         };
 
-        let collector = crate::modules::aec::engine::views::scene_collector::SceneGeometryCollector::collect_from_document(
-            &scene.document,
+        let collector = crate::app::aec::engine::views::scene_collector::SceneGeometryCollector::collect_from_document(
+            &scene.session.document,
             elem_ref.model_id,
         );
         let (mut action, direction_hint) = match feat {
-            crate::modules::aec::engine::views::provenance::FeatureKey::WallTop => {
-                (crate::modules::aec::engine::views::provenance::ModelEditAction::SetWallHeight, crate::modules::aec::engine::views::Vector2::new(0.0, 1.0))
+            crate::app::aec::engine::views::provenance::FeatureKey::WallTop => {
+                (crate::app::aec::engine::views::provenance::ModelEditAction::SetWallHeight, crate::app::aec::engine::views::Vector2::new(0.0, 1.0))
             }
-            crate::modules::aec::engine::views::provenance::FeatureKey::WallBase => {
-                (crate::modules::aec::engine::views::provenance::ModelEditAction::ChangeParameter(crate::modules::aec::engine::views::provenance::ModelParameter::WallBaseOffset), crate::modules::aec::engine::views::Vector2::new(0.0, -1.0))
+            crate::app::aec::engine::views::provenance::FeatureKey::WallBase => {
+                (crate::app::aec::engine::views::provenance::ModelEditAction::ChangeParameter(crate::app::aec::engine::views::provenance::ModelParameter::WallBaseOffset), crate::app::aec::engine::views::Vector2::new(0.0, -1.0))
             }
-            crate::modules::aec::engine::views::provenance::FeatureKey::OpeningSill => {
-                (crate::modules::aec::engine::views::provenance::ModelEditAction::SetOpeningSillHeight, crate::modules::aec::engine::views::Vector2::new(0.0, 1.0))
+            crate::app::aec::engine::views::provenance::FeatureKey::OpeningSill => {
+                (crate::app::aec::engine::views::provenance::ModelEditAction::SetOpeningSillHeight, crate::app::aec::engine::views::Vector2::new(0.0, 1.0))
             }
-            crate::modules::aec::engine::views::provenance::FeatureKey::OpeningHead => {
-                (crate::modules::aec::engine::views::provenance::ModelEditAction::ChangeParameter(crate::modules::aec::engine::views::provenance::ModelParameter::OpeningHeadHeight), crate::modules::aec::engine::views::Vector2::new(0.0, 1.0))
+            crate::app::aec::engine::views::provenance::FeatureKey::OpeningHead => {
+                (crate::app::aec::engine::views::provenance::ModelEditAction::ChangeParameter(crate::app::aec::engine::views::provenance::ModelParameter::OpeningHeadHeight), crate::app::aec::engine::views::Vector2::new(0.0, 1.0))
             }
-            crate::modules::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
-            | crate::modules::aec::engine::views::provenance::FeatureKey::OpeningRightJamb => {
-                (crate::modules::aec::engine::views::provenance::ModelEditAction::MoveAlongHost {
+            crate::app::aec::engine::views::provenance::FeatureKey::OpeningLeftJamb
+            | crate::app::aec::engine::views::provenance::FeatureKey::OpeningRightJamb => {
+                (crate::app::aec::engine::views::provenance::ModelEditAction::MoveAlongHost {
                     host: elem_ref,
-                    axis_world: crate::modules::aec::engine::views::Vector3::new(1.0, 0.0, 0.0),
-                }, crate::modules::aec::engine::views::Vector2::new(1.0, 0.0))
+                    axis_world: crate::app::aec::engine::views::Vector3::new(1.0, 0.0, 0.0),
+                }, crate::app::aec::engine::views::Vector2::new(1.0, 0.0))
             }
-            crate::modules::aec::engine::views::provenance::FeatureKey::SlabTop => {
-                (crate::modules::aec::engine::views::provenance::ModelEditAction::SetSlabElevation, crate::modules::aec::engine::views::Vector2::new(0.0, 1.0))
+            crate::app::aec::engine::views::provenance::FeatureKey::SlabTop => {
+                (crate::app::aec::engine::views::provenance::ModelEditAction::SetSlabElevation, crate::app::aec::engine::views::Vector2::new(0.0, 1.0))
             }
-            crate::modules::aec::engine::views::provenance::FeatureKey::SlabBottom => {
-                (crate::modules::aec::engine::views::provenance::ModelEditAction::SetSlabThickness, crate::modules::aec::engine::views::Vector2::new(0.0, -1.0))
+            crate::app::aec::engine::views::provenance::FeatureKey::SlabBottom => {
+                (crate::app::aec::engine::views::provenance::ModelEditAction::SetSlabThickness, crate::app::aec::engine::views::Vector2::new(0.0, -1.0))
             }
             _ => return false,
         };
 
-        if grip_id == crate::modules::aec::properties::DERIVED_VIEW_RESIZE_GRIP_BASE {
-            action = crate::modules::aec::engine::views::provenance::ModelEditAction::ChangeParameter(
-                crate::modules::aec::engine::views::provenance::ModelParameter::OpeningWidth,
+        if grip_id == crate::app::aec::properties::DERIVED_VIEW_RESIZE_GRIP_BASE {
+            action = crate::app::aec::engine::views::provenance::ModelEditAction::ChangeParameter(
+                crate::app::aec::engine::views::provenance::ModelParameter::OpeningWidth,
             );
         }
 
-        let src = crate::modules::aec::engine::views::provenance::SourceReference {
+        let src = crate::app::aec::engine::views::provenance::SourceReference {
             element: elem_ref,
-            xref_source: meta.xref_name.map(|n| crate::modules::aec::engine::views::provenance::XrefSourceRef::identity(n)),
+            xref_source: meta.xref_name.map(|n| crate::app::aec::engine::views::provenance::XrefSourceRef::identity(n)),
             component_id: None,
             feature: Some(feat.clone()),
             display_component_id: None,
         };
 
-        let edit_handle = crate::modules::aec::engine::views::provenance::EditHandle {
+        let edit_handle = crate::app::aec::engine::views::provenance::EditHandle {
             id: format!("grip_{}", meta.index),
-            position: crate::modules::aec::engine::views::Point2::new(0.0, 0.0),
+            position: crate::app::aec::engine::views::Point2::new(0.0, 0.0),
             action,
             direction_hint,
             target_feature: Some(feat),
             source: src,
         };
 
-        let mutation = match crate::modules::aec::engine::views::resolve_handle_drag(
+        let mutation = match crate::app::aec::engine::views::resolve_handle_drag(
             &edit_handle,
             &viewpoint,
-            crate::modules::aec::engine::views::Point2::new(view_delta.x, view_delta.y),
+            crate::app::aec::engine::views::Point2::new(view_delta.x, view_delta.y),
             &collector,
         ) {
             Ok(m) => m,
@@ -393,29 +393,29 @@ impl OpenCADStudio {
         grip_id: usize,
         apply: &crate::scene::model::object::GripApply,
     ) -> bool {
-        if grip_id != crate::modules::aec::properties::CARRIER_GRIP_INSERTION
-            && grip_id != crate::modules::aec::properties::CARRIER_GRIP_CUT_HEIGHT
+        if grip_id != crate::app::aec::properties::CARRIER_GRIP_INSERTION
+            && grip_id != crate::app::aec::properties::CARRIER_GRIP_CUT_HEIGHT
         {
             return false;
         }
 
         let scene = &self.tabs[tab].scene;
-        let handle = crate::modules::aec::engine::views::carrier::resolve_carrier_handle(&scene.document, handle);
-        let Some(entity) = scene.document.get_entity(handle) else {
+        let handle = crate::app::aec::engine::views::carrier::resolve_carrier_handle(&scene.session.document, handle);
+        let Some(entity) = scene.session.document.get_entity(handle) else {
             return false;
         };
-        let Some(carrier) = crate::modules::aec::engine::views::carrier::read_view_carrier(&scene.document, entity) else {
+        let Some(carrier) = crate::app::aec::engine::views::carrier::read_view_carrier(&scene.session.document, entity) else {
             return false;
         };
 
         match grip_id {
-            crate::modules::aec::properties::CARRIER_GRIP_INSERTION => {
+            crate::app::aec::properties::CARRIER_GRIP_INSERTION => {
                 let orig = glam::DVec3::new(carrier.insertion_point.x_m, carrier.insertion_point.y_m, 0.0);
                 let new_pos = match apply {
                     crate::scene::model::object::GripApply::Absolute(pt) => *pt,
                     crate::scene::model::object::GripApply::Translate(delta) => orig + *delta,
                 };
-                let new_ins = crate::modules::aec::engine::views::Point2::new(new_pos.x, new_pos.y);
+                let new_ins = crate::app::aec::engine::views::Point2::new(new_pos.x, new_pos.y);
                 self.aec.aec_pending_carrier_insertion = Some((carrier.handle, new_ins));
 
                 let wire = crate::scene::model::wire_model::WireModel::solid_f64(
@@ -431,15 +431,15 @@ impl OpenCADStudio {
                 self.tabs[tab].dirty = true;
                 true
             }
-            crate::modules::aec::properties::CARRIER_GRIP_CUT_HEIGHT => {
-                let Some((vp, _)) = crate::modules::aec::engine::views::carrier::read_view_carrier_definitions(&scene.document, carrier.handle) else {
+            crate::app::aec::properties::CARRIER_GRIP_CUT_HEIGHT => {
+                let Some((vp, _)) = crate::app::aec::engine::views::carrier::read_view_carrier_definitions(&scene.session.document, carrier.handle) else {
                     return false;
                 };
                 let current_cut_h = match &vp.kind {
-                    crate::modules::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
+                    crate::app::aec::engine::views::viewpoint::ViewKind::FloorPlan { range } => {
                         (vp.z_range.z_min.get() + range.below_cut.get()).clamp(vp.z_range.z_min.get(), vp.z_range.z_max.get())
                     }
-                    crate::modules::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
+                    crate::app::aec::engine::views::viewpoint::ViewKind::ReflectedCeilingPlan { range } => {
                         (vp.z_range.z_max.get() - range.above_cut.get()).clamp(vp.z_range.z_min.get(), vp.z_range.z_max.get())
                     }
                     _ => return false,
@@ -483,11 +483,11 @@ impl OpenCADStudio {
         handle: acadrust::Handle,
     ) {
         let scene = &self.tabs[tab_index].scene;
-        let axis = crate::modules::aec::engine::wall_package::resolve_wall_package(scene, handle);
-        let Some(entity) = scene.document.get_entity(axis) else {
+        let axis = crate::app::aec::engine::wall_package::resolve_wall_package(scene, handle);
+        let Some(entity) = scene.session.document.get_entity(axis) else {
             return;
         };
-        let Some(wall) = crate::modules::aec::engine::xdata::wall_from_entity(entity) else {
+        let Some(wall) = crate::app::aec::engine::xdata::wall_from_entity(entity) else {
             return;
         };
         if !wall.style_id.is_empty() {
@@ -506,23 +506,23 @@ impl OpenCADStudio {
     ) {
         let is_wall = self.tabs[tab]
             .scene
-            .document
+            .session.document
             .get_entity(handle)
             .is_some_and(|e| {
-                crate::modules::aec::engine::wall_regen::wall_thickness_and_height(e).is_some()
+                crate::app::aec::engine::wall_regen::wall_thickness_and_height(e).is_some()
             });
         if !is_wall {
-            let owner = crate::modules::aec::engine::opening_display::opening_owner_if_any(
+            let owner = crate::app::aec::engine::opening_display::opening_owner_if_any(
                 &self.tabs[tab].scene,
                 handle,
             );
             if let Some(owner) = owner {
-                let style_library = crate::modules::aec::engine::project::resolve_style_library(
+                let style_library = crate::app::aec::engine::project::resolve_style_library(
                     self.aec.aec_project_explorer_file.as_ref(),
                 );
                 let (rules, _) =
                     self.resolve_active_display_config_wall_rules(tab, Some(owner));
-                crate::modules::aec::engine::opening_display::sync_opening_from_point_location(
+                crate::app::aec::engine::opening_display::sync_opening_from_point_location(
                     &mut self.tabs[tab].scene,
                     owner,
                     Some(&style_library),
@@ -531,7 +531,7 @@ impl OpenCADStudio {
             }
             return;
         }
-        crate::modules::aec::engine::wall_regen::erase_wall_live_preview_companions(
+        crate::app::aec::engine::wall_regen::erase_wall_live_preview_companions(
             &mut self.tabs[tab].scene,
             handle,
             companions,
@@ -546,11 +546,11 @@ impl OpenCADStudio {
     /// DisplayConfig (`WallComponentKind::Axis` / AxisLine slot).
     fn handle_is_wall_package(&self, tab_index: usize, handle: acadrust::Handle) -> bool {
         let scene = &self.tabs[tab_index].scene;
-        let axis = crate::modules::aec::engine::wall_package::resolve_wall_package(scene, handle);
+        let axis = crate::app::aec::engine::wall_package::resolve_wall_package(scene, handle);
         scene
-            .document
+            .session.document
             .get_entity(axis)
-            .and_then(crate::modules::aec::engine::xdata::wall_from_entity)
+            .and_then(crate::app::aec::engine::xdata::wall_from_entity)
             .is_some()
     }
 
@@ -572,13 +572,13 @@ impl OpenCADStudio {
         if transform_edit
             && tab
                 .scene
-                .selected
+                .session.selection_set.selected
                 .iter()
                 .any(|&h| self.handle_is_wall_package(tab_index, h))
         {
             return true;
         }
-        if let Some(grip) = tab.active_grip() {
+        if let Some(grip) = tab.active_grip.as_ref() {
             if grip
                 .targets
                 .iter()
@@ -593,7 +593,7 @@ impl OpenCADStudio {
     pub(crate) fn sync_wall_axis_layer_for_session(&mut self, tab_index: usize) {
         let keep_visible = self.tab_is_editing_wall_axis(tab_index);
         if keep_visible {
-            crate::modules::aec::engine::wall_regen::set_wall_axis_layer_visible(
+            crate::app::aec::engine::wall_regen::set_wall_axis_layer_visible(
                 &mut self.tabs[tab_index].scene,
                 true,
             );
@@ -604,13 +604,13 @@ impl OpenCADStudio {
         // here would add an unrecorded layer to drawings without walls.
         if !self.tabs[tab_index]
             .scene
-            .document
+            .session.document
             .layers
-            .contains(crate::modules::aec::engine::wall_regen::AEC_WALL_AXIS_LAYER)
+            .contains(crate::app::aec::engine::wall_regen::AEC_WALL_AXIS_LAYER)
         {
             return;
         }
-        let axis_kind = crate::modules::aec::engine::display_component::WallComponentKind::Axis;
+        let axis_kind = crate::app::aec::engine::display_component::WallComponentKind::Axis;
         let (active_name, _) = self.aec_tab_display_state(tab_index);
         let axis_visible = active_name.as_deref().and_then(|name| {
             if let Some(config) = self.aec.aec_plan_library.as_ref().and_then(|lib| lib.find(name))
@@ -623,7 +623,7 @@ impl OpenCADStudio {
                         .unwrap_or(true),
                 );
             }
-            crate::modules::aec::engine::project::resolve_display_config_library(
+            crate::app::aec::engine::project::resolve_display_config_library(
                 self.aec.aec_project_explorer_file.as_ref(),
             )
             .find(name)
@@ -636,7 +636,7 @@ impl OpenCADStudio {
             })
         })
         .unwrap_or(false);
-        crate::modules::aec::engine::wall_regen::set_wall_axis_layer_visible(
+        crate::app::aec::engine::wall_regen::set_wall_axis_layer_visible(
             &mut self.tabs[tab_index].scene,
             axis_visible,
         );

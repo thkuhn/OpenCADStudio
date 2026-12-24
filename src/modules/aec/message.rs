@@ -9,22 +9,22 @@ pub enum AecMessage {
     /// manager modal shell.
     AecMaterialManagerOpen,
     /// Open `AEC_STYLES` at a tree node (aliases of the old commands).
-    AecStylesOpen(crate::modules::aec::ui::style_manager::StylesNode),
+    AecStylesOpen(crate::app::aec::ui::style_manager::StylesNode),
     /// Tree selection inside `AEC_STYLES`.
-    AecStylesSelectNode(crate::modules::aec::ui::style_manager::StylesNode),
+    AecStylesSelectNode(crate::app::aec::ui::style_manager::StylesNode),
     AecSectionProfileManagerOpen,
     AecSectionProfileFilter(String),
     AecSectionProfileSelect(String),
     AecSectionProfileNew,
     AecSectionProfileNameChanged(String),
-    AecSectionProfileShapeChanged(crate::modules::aec::state::AecSectionProfileShape),
+    AecSectionProfileShapeChanged(crate::app::aec::state::AecSectionProfileShape),
     AecSectionProfileDimensionChanged(String, String),
     AecSectionProfilePickFromDrawing,
     AecSectionProfileSave,
     AecSectionProfileDuplicate,
     AecSectionProfileDelete,
     AecOpeningStyleProfileChanged(
-        crate::modules::aec::engine::opening_style::OpeningProfilePart,
+        crate::app::aec::engine::opening_style::OpeningProfilePart,
         Option<String>,
     ),
     /// Open the still-separate editor of a not yet embedded style kind.
@@ -166,15 +166,15 @@ pub enum AecMessage {
     AecOpeningStyleManagerSpringChanged(String),
     AecOpeningStyleManagerHingeChanged(String),
     AecOpeningStyleManagerSwingChanged(String),
-    AecOpeningStyleManagerSetPreviewMode(crate::modules::aec::state::AecOpeningPreviewMode),
-    AecOpeningStyleManagerSetIsometric(crate::modules::aec::state::AecOpeningIsometric),
+    AecOpeningStyleManagerSetPreviewMode(crate::app::aec::state::AecOpeningPreviewMode),
+    AecOpeningStyleManagerSetIsometric(crate::app::aec::state::AecOpeningIsometric),
     /// Zoom and pan x/y for the opening style preview.
     AecOpeningStyleManagerPreviewView(f64, f64, f64),
     AecOpeningStyleManagerSetEditorTab(
-        crate::modules::aec::engine::opening_style::OpeningEditorGroup,
+        crate::app::aec::engine::opening_style::OpeningEditorGroup,
     ),
     AecOpeningStyleManagerComponentEnabledChanged(
-        crate::modules::aec::engine::opening_style::OpeningEditorGroup,
+        crate::app::aec::engine::opening_style::OpeningEditorGroup,
         bool,
     ),
     AecOpeningStyleManagerSlotSourceChanged(usize, String),
@@ -187,7 +187,7 @@ pub enum AecMessage {
     AecOpeningStyleManagerProfileRemove(String),
     /// Preview click: selects the opening component role under the cursor; `None` clears it.
     AecOpeningStyleManagerPreviewSlotSelect(
-        Option<crate::modules::aec::engine::opening_style::OpeningLookRole>,
+        Option<crate::app::aec::engine::opening_style::OpeningLookRole>,
     ),
     AecOpeningStyleManagerSlotVisible(usize, bool),
     /// Absolute part, grid-list or material field. The key is a stable field id.
@@ -221,18 +221,18 @@ pub enum AecMessage {
     AecOpeningStyleManagerFamilyBlockChanged(String, String),
     AecOpeningStyleManagerFamilyPlacementChanged(String, String),
     AecOpeningStyleManagerLookLineTypeChanged(
-        crate::modules::aec::engine::opening_style::OpeningLookRole,
+        crate::app::aec::engine::opening_style::OpeningLookRole,
         String,
     ),
     AecOpeningStyleManagerLookLineColorChanged(
-        crate::modules::aec::engine::opening_style::OpeningLookRole,
+        crate::app::aec::engine::opening_style::OpeningLookRole,
         String,
     ),
     AecOpeningStyleManagerLookColorPickerToggle(
-        crate::modules::aec::engine::opening_style::OpeningLookRole,
+        crate::app::aec::engine::opening_style::OpeningLookRole,
     ),
     AecOpeningStyleManagerLookMaterialClear(
-        crate::modules::aec::engine::opening_style::OpeningLookRole,
+        crate::app::aec::engine::opening_style::OpeningLookRole,
     ),
     AecOpeningStyleManagerSave,
     AecOpeningStyleManagerSaveAndApply,
@@ -265,17 +265,17 @@ pub enum AecMessage {
     AecSlabStyleManagerLayerOverrideChanged(usize, String),
     AecSlabStyleManagerLayerHatchOverrideChanged(usize, String),
     AecSlabStyleManagerLayerRoleTagChanged(usize, String),
-    AecWallStyleManagerSetPreviewMode(crate::modules::aec::state::AecWallPreviewMode),
+    AecWallStyleManagerSetPreviewMode(crate::app::aec::state::AecWallPreviewMode),
     /// Preview click: selects (and focuses) the wall layer row.
     AecWallStyleManagerPreviewLayerSelect(usize),
     /// Preview click: selects a slab layer in the breakdown cards.
     AecSlabStyleManagerPreviewLayerSelect(usize),
-    AecSlabStyleManagerSetPreviewMode(crate::modules::aec::state::AecSlabPreviewMode),
+    AecSlabStyleManagerSetPreviewMode(crate::app::aec::state::AecSlabPreviewMode),
     AecSlabStyleManagerProfileSelect(String),
     /// Removes the named plan type's exception from the slab style form.
     AecSlabStyleManagerProfileRemove(String),
     AecSlabStyleManagerProfileSlotVisibilityToggle(
-        crate::modules::aec::engine::display_component::SlabComponentSlot,
+        crate::app::aec::engine::display_component::SlabComponentSlot,
         bool,
     ),
     AecSlabStyleManagerSave,
@@ -306,7 +306,7 @@ pub enum AecMessage {
     AecSlabStructuralStyleManagerLayerOverrideChanged(usize, String),
     AecSlabStructuralStyleManagerLayerHatchOverrideChanged(usize, String),
     AecSlabStructuralStyleManagerLayerRoleTagChanged(usize, String),
-    AecSlabStructuralStyleManagerSetPreviewMode(crate::modules::aec::state::AecSlabPreviewMode),
+    AecSlabStructuralStyleManagerSetPreviewMode(crate::app::aec::state::AecSlabPreviewMode),
     AecSlabStructuralStyleManagerPreviewLayerSelect(usize),
     AecSlabStructuralStyleManagerSave,
     AecSlabStructuralStyleManagerSaveAndApply,
@@ -336,7 +336,7 @@ pub enum AecMessage {
     AecFloorFinishStyleManagerLayerOverrideChanged(usize, String),
     AecFloorFinishStyleManagerLayerHatchOverrideChanged(usize, String),
     AecFloorFinishStyleManagerLayerRoleTagChanged(usize, String),
-    AecFloorFinishStyleManagerSetPreviewMode(crate::modules::aec::state::AecSlabPreviewMode),
+    AecFloorFinishStyleManagerSetPreviewMode(crate::app::aec::state::AecSlabPreviewMode),
     AecFloorFinishStyleManagerPreviewLayerSelect(usize),
     AecFloorFinishStyleManagerSave,
     AecFloorFinishStyleManagerSaveAndApply,
@@ -365,21 +365,21 @@ pub enum AecMessage {
     /// "Alle Schichten" / "Auswahl" toggle for the `Solid3D` slot.
     AecStyleManagerProfileSolidModeToggle(bool),
     /// A layer checkbox was toggled in the `Contour2D` explicit selection.
-    AecStyleManagerProfileContourLayerToggle(crate::modules::aec::engine::join::LayerRef),
+    AecStyleManagerProfileContourLayerToggle(crate::app::aec::engine::join::LayerRef),
     /// A layer checkbox was toggled in the `Solid3D` explicit selection.
-    AecStyleManagerProfileSolidLayerToggle(crate::modules::aec::engine::join::LayerRef),
+    AecStyleManagerProfileSolidLayerToggle(crate::app::aec::engine::join::LayerRef),
     /// "Relativ zur Wand" checkbox for the profile's hatch-angle override.
     AecStyleManagerProfileHatchRelativeToggle(bool),
     /// Hatch-angle text field for the profile's hatch-angle override.
     AecStyleManagerProfileHatchAngleChanged(String),
     /// Visibility toggle for a specific `WallComponentSlot` (Step 4).
     AecStyleManagerProfileSlotVisibilityToggle(
-        crate::modules::aec::engine::display_component::WallComponentSlot,
+        crate::app::aec::engine::display_component::WallComponentSlot,
         bool,
     ),
     /// Open the per-slot style override editor for `slot`.
     AecStyleManagerProfileSlotStyleOpen(
-        crate::modules::aec::engine::display_component::WallComponentSlot,
+        crate::app::aec::engine::display_component::WallComponentSlot,
     ),
     AecStyleManagerProfileSlotStyleLineTypeChanged(String),
     AecStyleManagerProfileSlotStyleLineColorChanged(String),
@@ -505,9 +505,9 @@ pub enum AecMessage {
     /// Open the DisplayConfig Manager modal.
     AecPlanManagerOpen,
     /// Detail level: how much of the layer build-up the plan kind shows.
-    AecPlanManagerDetailLayersChanged(crate::modules::aec::engine::plan_view::LayerDetail),
+    AecPlanManagerDetailLayersChanged(crate::app::aec::engine::plan_view::LayerDetail),
     /// Detail level: toggle one boolean switch of the plan kind.
-    AecPlanManagerDetailToggle(crate::modules::aec::engine::plan_view::DetailSwitch, bool),
+    AecPlanManagerDetailToggle(crate::app::aec::engine::plan_view::DetailSwitch, bool),
     /// Filter text changed in the DisplayConfig master list.
     AecPlanManagerFilter(String),
     /// A config row was selected in the DisplayConfig Manager.
@@ -525,14 +525,14 @@ pub enum AecMessage {
     /// Scale (informative) field changed in the DisplayConfig edit form.
     AecPlanManagerScaleChanged(String),
     /// Planning stage field changed in the DisplayConfig edit form.
-    AecPlanManagerPlanningStageChanged(crate::modules::aec::engine::plan_view::PlanningStage),
+    AecPlanManagerPlanningStageChanged(crate::app::aec::engine::plan_view::PlanningStage),
     /// View-type field changed in the DisplayConfig edit form.
-    AecPlanManagerViewTypeChanged(crate::modules::aec::engine::plan_view::ViewType),
+    AecPlanManagerViewTypeChanged(crate::app::aec::engine::plan_view::ViewType),
     /// Opening representation level of the current view family. Empty value means inherit.
     AecPlanManagerOpeningLevelChanged(String, String),
     /// Two-stage phase-filter editor, Stage 1: a phase's visibility
     /// checkbox was toggled in the DisplayConfig edit form.
-    AecPlanManagerPhaseVisibleToggle(crate::modules::aec::engine::plan_view::PlanPhase, bool),
+    AecPlanManagerPhaseVisibleToggle(crate::app::aec::engine::plan_view::PlanPhase, bool),
     /// Stage 2: `demolition_style` line-type field changed.
     AecPlanManagerDemolitionStyleLineTypeChanged(String),
     /// Stage 2: `demolition_style` line-color field (hex `"RRGGBB"`) changed.
@@ -568,10 +568,10 @@ pub enum AecMessage {
     /// Stage 2: toggles the `existing_style` fill-color picker dropdown.
     AecPlanManagerExistingStyleFillColorPickerToggle,
     AecPlanManagerRepresentationChanged(
-        crate::modules::aec::engine::display_component::RepresentationMode,
+        crate::app::aec::engine::display_component::RepresentationMode,
     ),
     AecPlanManagerComponentVisibleToggle(
-        crate::modules::aec::engine::display_component::WallComponentKind,
+        crate::app::aec::engine::display_component::WallComponentKind,
         bool,
     ),
     AecPlanManagerOverlayStyleSelect(String),
@@ -611,7 +611,7 @@ pub enum AecMessage {
     AecActiveDisplayConfigSelected(Option<String>),
     /// Status-bar 2D/3D/All. `None` inherits the plan-type default.
     AecRepresentationOverrideSelected(
-        Option<crate::modules::aec::engine::display_component::RepresentationMode>,
+        Option<crate::app::aec::engine::display_component::RepresentationMode>,
     ),
     // ── Wall Junction context menu ──────────────────────────────────────
     /// Toggle the Wall Junction sub-items (Miter/Butt/Außenkante/Automatisch/
@@ -619,7 +619,7 @@ pub enum AecMessage {
     WallJunctionSubmenuToggle,
     /// Set the node-level default join style for the wall junction the
     /// viewport context menu is currently anchored on.
-    WallJunctionOverrideSetStyle(crate::modules::aec::engine::join::JoinOverrideStyle),
+    WallJunctionOverrideSetStyle(crate::app::aec::engine::join::JoinOverrideStyle),
     /// Remove the junction override for the wall junction the viewport
     /// context menu is currently anchored on, restoring automatic resolution.
     WallJunctionOverrideReset,
@@ -631,7 +631,7 @@ pub enum AecMessage {
     /// Close the panel without saving pending edits.
     AecJunctionEditorClose,
     /// Set the pending node-level default style in the panel's edit buffer.
-    AecJunctionEditorSetDefaultStyle(crate::modules::aec::engine::join::JoinOverrideStyle),
+    AecJunctionEditorSetDefaultStyle(crate::app::aec::engine::join::JoinOverrideStyle),
     /// Reset the pending node-level default style back to "Automatisch".
     AecJunctionEditorResetDefaultStyle,
     /// The "add pair" form's `layer_a` choice changed: `(layer index,
@@ -644,13 +644,13 @@ pub enum AecMessage {
     /// material id)` (see `AecJunctionEditorPairLayerAChanged`).
     AecJunctionEditorPairLayerBChanged(usize, String),
     /// The "add pair" form's style choice changed.
-    AecJunctionEditorPairStyleChanged(crate::modules::aec::engine::join::JoinOverrideStyle),
+    AecJunctionEditorPairStyleChanged(crate::app::aec::engine::join::JoinOverrideStyle),
     /// Commit the "add pair" form as a new `LayerPairOverride` in the edit
     /// buffer (not yet persisted — Save writes the whole `JunctionOverride`).
     AecJunctionEditorAddPair,
     /// Change the join style of an existing layer-pair override in the edit
     /// buffer without removing the pair.
-    AecJunctionEditorSetPairStyle(usize, crate::modules::aec::engine::join::JoinOverrideStyle),
+    AecJunctionEditorSetPairStyle(usize, crate::app::aec::engine::join::JoinOverrideStyle),
     /// Remove the layer-pair override at this index from the edit buffer.
     AecJunctionEditorRemovePair(usize),
     AecJunctionEditorGapLayerChanged(usize, String),
@@ -668,7 +668,7 @@ pub enum AecMessage {
     /// Cancel in-drawing layer-pair definition.
     AecJunctionLayerPairPickCancel,
     /// Apply the join style to the pair just picked in the drawing.
-    AecJunctionLayerPairSetStyle(crate::modules::aec::engine::join::JoinOverrideStyle),
+    AecJunctionLayerPairSetStyle(crate::app::aec::engine::join::JoinOverrideStyle),
     AecJunctionLayerGapPickStart(acadrust::Handle, usize),
     /// Remove the entire override for the open junction (same effect as
     /// Step 4's context-menu reset) and close the panel.

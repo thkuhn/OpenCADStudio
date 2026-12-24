@@ -1,19 +1,19 @@
 use super::*;
 use acadrust::entities::LwVertex;
 use acadrust::types::Vector2;
-use crate::modules::aec::engine::library::seed_default_library;
-use crate::modules::aec::engine::opening_style::{
+use crate::app::aec::engine::library::seed_default_library;
+use crate::app::aec::engine::opening_style::{
     DivisionGrid, DivisionLevel, ElevationFrameLevel, OpeningCell,
     OpeningParts, OpeningStyle, PlanFrameLevel, SwingGlyph, DEFAULT_FRAME_THICKNESS,
     SEED_WINDOW_STYLE_ID,
 };
-use crate::modules::aec::engine::opening_xdata::place_wall_opening;
-use crate::modules::aec::engine::openings::{
+use crate::app::aec::engine::opening_xdata::place_wall_opening;
+use crate::app::aec::engine::openings::{
     Opening, OpeningKind, DEFAULT_WINDOW_WIDTH, SwingSide,
 };
-use crate::modules::aec::engine::wall::{Wall, WallJustification, WallLayer};
-use crate::modules::aec::engine::wall_regen::regenerate_wall_representation;
-use crate::modules::aec::engine::xdata::wall_record_for_wall;
+use crate::app::aec::engine::wall::{Wall, WallJustification, WallLayer};
+use crate::app::aec::engine::wall_regen::regenerate_wall_representation;
+use crate::app::aec::engine::xdata::wall_record_for_wall;
 use crate::scene::Scene;
 
 fn params(width: f64, kind: OpeningKind, hinge: LeafOperation) -> OpeningBakeParams {
@@ -198,9 +198,9 @@ fn opening_swing_side_wins_over_style_default() {
 #[test]
 fn flipping_opening_mirrors_grid_cells_relative_to_style() {
     let mut style = OpeningStyle::standard_window();
-    style.grid = crate::modules::aec::engine::construction_grid::division_preset(
+    style.grid = crate::app::aec::engine::construction_grid::division_preset(
         "double",
-        crate::modules::aec::engine::construction_grid::CellFill::Glass,
+        crate::app::aec::engine::construction_grid::CellFill::Glass,
     )
     .unwrap();
     let mut opening = Opening::window(acadrust::Handle::new(1), acadrust::Handle::new(2), 1.2);
@@ -318,8 +318,8 @@ fn grid_bars_3d_are_built_at_primary_and_muntin_positions() {
 
 #[test]
 fn muntin_profile_covers_every_bar_and_an_unknown_id_keeps_local_sizes() {
-    use crate::modules::aec::engine::construction_grid::{CellBar, CellFill, GridCell};
-    use crate::modules::aec::engine::section_profile::{SectionProfile, SectionShape};
+    use crate::app::aec::engine::construction_grid::{CellBar, CellFill, GridCell};
+    use crate::app::aec::engine::section_profile::{SectionProfile, SectionShape};
 
     let mut library = StyleLibrary::empty();
     assert!(library.upsert_section_profile(SectionProfile::new(
@@ -374,9 +374,9 @@ fn muntin_profile_covers_every_bar_and_an_unknown_id_keeps_local_sizes() {
 
 #[test]
 fn stulp_bar_sits_on_the_bearer_and_the_neighbour_edge_stays_empty() {
-    use crate::modules::aec::engine::construction_grid::division_preset;
+    use crate::app::aec::engine::construction_grid::division_preset;
 
-    let grid = division_preset("double", crate::modules::aec::engine::construction_grid::CellFill::Glass)
+    let grid = division_preset("double", crate::app::aec::engine::construction_grid::CellFill::Glass)
         .expect("preset");
     let leaf = resolve_section(None, 0.04, 0.06);
     let paths = bake_grid_elevation_divisions(
@@ -400,7 +400,7 @@ fn stulp_bar_sits_on_the_bearer_and_the_neighbour_edge_stays_empty() {
 
 #[test]
 fn fold_chain_draws_one_schema_per_leaf_and_no_interior_post() {
-    use crate::modules::aec::engine::construction_grid::{
+    use crate::app::aec::engine::construction_grid::{
         CellFill, ConstructionGrid, GridCell, GridTrack, LeafOperation, TrackEnd, TrackMeasure,
         TrackMeeting,
     };
@@ -463,7 +463,7 @@ fn glass_bites_into_the_surrounding_bar_and_stops_at_its_outer_edge() {
 
 #[test]
 fn section_profile_outline_drives_plan_frame_paths_and_hull_dimensions() {
-    use crate::modules::aec::engine::section_profile::{SectionProfile, SectionShape};
+    use crate::app::aec::engine::section_profile::{SectionProfile, SectionShape};
 
     let mut library = StyleLibrary::empty();
     assert!(library.upsert_section_profile(SectionProfile::new(
@@ -506,7 +506,7 @@ fn section_profile_outline_drives_plan_frame_paths_and_hull_dimensions() {
 
     let grid = DivisionGrid {
         vertical: vec![0.5, 0.5],
-        cells: vec![crate::modules::aec::engine::opening_style::OpeningCell::default(); 2],
+        cells: vec![crate::app::aec::engine::opening_style::OpeningCell::default(); 2],
         profile_id: Some("triangle_frame".into()),
         ..DivisionGrid::default()
     };
@@ -650,7 +650,7 @@ fn door_swing_mirrors_with_hinge() {
 
 #[test]
 fn door_swing_direction_interior_vs_exterior_flips_y_deflection() {
-    use crate::modules::aec::engine::openings::SwingSide;
+    use crate::app::aec::engine::openings::SwingSide;
 
     let slots = default_slots_for_kind(OpeningKind::Door);
 
@@ -846,10 +846,10 @@ fn sill_accessory_bounds_meet_the_fixed_frame_face() {
 #[test]
 fn profile_sill_prism_uses_the_section_shape_and_frame_edge_origin() {
     let section = resolve_section(
-        Some(&crate::modules::aec::engine::section_profile::SectionProfile::new(
+        Some(&crate::app::aec::engine::section_profile::SectionProfile::new(
             "triangular-sill",
             "Triangular sill",
-            crate::modules::aec::engine::section_profile::SectionShape::Triangle {
+            crate::app::aec::engine::section_profile::SectionShape::Triangle {
                 base: 0.12,
                 height: 0.035,
             },
@@ -906,7 +906,7 @@ fn child_slots(scene: &Scene, opening: Handle) -> Vec<OpeningComponentSlot> {
         .into_iter()
         .filter_map(|h| {
             scene
-                .document
+                .session.document
                 .get_entity(h)
                 .and_then(opening_rep_slot_from_entity)
         })
@@ -919,9 +919,9 @@ fn opening_label_handle(scene: &Scene, opening: Handle) -> Option<Handle> {
     collect_opening_display_children(scene, opening)
         .into_iter()
         .find(|handle| {
-            matches!(scene.document.get_entity(*handle), Some(EntityType::MText(_)))
+            matches!(scene.session.document.get_entity(*handle), Some(EntityType::MText(_)))
                 && scene
-                    .document
+                    .session.document
                     .get_entity(*handle)
                     .and_then(opening_rep_slot_from_entity)
                     == Some(OpeningComponentSlot::OpeningLabel2D)
@@ -960,7 +960,7 @@ fn disabled_fixed_frame_keeps_glazing_and_removes_frame_children() {
 
 #[test]
 fn division_posts_use_the_grid_layer_and_keep_a_changed_layer_color() {
-    use crate::modules::aec::engine::construction_grid::{
+    use crate::app::aec::engine::construction_grid::{
         ConstructionGrid, GridTrack, TrackMeasure,
     };
 
@@ -999,7 +999,7 @@ fn division_posts_use_the_grid_layer_and_keep_a_changed_layer_color() {
         .copied()
         .filter(|handle| {
             scene
-                .document
+                .session.document
                 .get_entity(*handle)
                 .and_then(opening_rep_slot_from_entity)
                 == Some(OpeningComponentSlot::Division2D)
@@ -1007,7 +1007,7 @@ fn division_posts_use_the_grid_layer_and_keep_a_changed_layer_color() {
         .collect();
     assert!(!posts.is_empty());
     for handle in &posts {
-        let entity = scene.document.get_entity(*handle).expect("post");
+        let entity = scene.session.document.get_entity(*handle).expect("post");
         assert_eq!(entity.as_entity().layer(), AEC_OPENING_GRID_LAYER);
         assert!(matches!(
             entity.as_entity().color(),
@@ -1016,19 +1016,19 @@ fn division_posts_use_the_grid_layer_and_keep_a_changed_layer_color() {
     }
     let glass = children.iter().copied().find(|handle| {
         scene
-            .document
+            .session.document
             .get_entity(*handle)
             .and_then(opening_rep_slot_from_entity)
             == Some(OpeningComponentSlot::Glazing2D)
     });
     let glass = glass.expect("glass");
     assert_ne!(
-        scene.document.get_entity(glass).unwrap().as_entity().layer(),
+        scene.session.document.get_entity(glass).unwrap().as_entity().layer(),
         AEC_OPENING_GRID_LAYER
     );
     assert_eq!(
         scene
-            .document
+            .session.document
             .layers
             .get(AEC_OPENING_GRID_LAYER)
             .expect("grid layer")
@@ -1037,7 +1037,7 @@ fn division_posts_use_the_grid_layer_and_keep_a_changed_layer_color() {
     );
 
     scene
-        .document
+        .session.document
         .layers
         .get_mut(AEC_OPENING_GRID_LAYER)
         .expect("grid layer")
@@ -1045,7 +1045,7 @@ fn division_posts_use_the_grid_layer_and_keep_a_changed_layer_color() {
     regenerate_opening_display(&mut scene, opening, Some(&lib), None);
     assert_eq!(
         scene
-            .document
+            .session.document
             .layers
             .get(AEC_OPENING_GRID_LAYER)
             .expect("grid layer")
@@ -1082,13 +1082,13 @@ fn opening_look_is_written_to_generated_frame_polyline() {
         .into_iter()
         .find(|handle| {
             scene
-                .document
+                .session.document
                 .get_entity(*handle)
                 .and_then(opening_rep_slot_from_entity)
                 == Some(OpeningComponentSlot::Frame2D)
         })
         .expect("frame polyline");
-    let entity = scene.document.get_entity(frame).expect("frame entity");
+    let entity = scene.session.document.get_entity(frame).expect("frame entity");
 
     assert_eq!(entity.common().linetype, "DASHED");
     assert_eq!(entity.common().color, color);
@@ -1099,7 +1099,7 @@ fn opening_material_look_resolves_native_render_material_when_present() {
     let mut scene = Scene::new();
     let wall = add_test_wall(&mut scene);
     let mut lib = seed_default_library();
-    let mut aec_material = crate::modules::aec::engine::material::Material::new(
+    let mut aec_material = crate::app::aec::engine::material::Material::new(
         "wood-look".into(),
         "Oak finish".into(),
         "ANSI31".into(),
@@ -1115,13 +1115,13 @@ fn opening_material_look_resolves_native_render_material_when_present() {
         .expect("seed window style");
     style.looks.fixed_frame.material_id = Some("wood-look".into());
 
-    let material_handle = scene.document.allocate_handle();
+    let material_handle = scene.session.document.allocate_handle();
     let mut native = codec::objects::Material::new();
     native.handle = material_handle;
     native.name = "oak_native".into();
-    scene.document.objects.insert(
+    scene.session.document.objects.insert(
         material_handle,
-        codec::objects::ObjectType::Material(native),
+        codec::objects::ObjectType::Material(Box::new(native)),
     );
 
     let (opening, _) = place_wall_opening(
@@ -1139,14 +1139,14 @@ fn opening_material_look_resolves_native_render_material_when_present() {
         .iter()
         .find(|handle| {
             scene
-                .document
+                .session.document
                 .get_entity(**handle)
                 .and_then(opening_rep_slot_from_entity)
                 == Some(OpeningComponentSlot::Frame2D)
         })
         .copied()
         .expect("frame polyline");
-    let frame_entity = scene.document.get_entity(frame).unwrap();
+    let frame_entity = scene.session.document.get_entity(frame).unwrap();
     assert_eq!(frame_entity.common().linetype, "DASHED");
     assert_eq!(
         frame_entity.common().color,
@@ -1160,15 +1160,15 @@ fn opening_material_look_resolves_native_render_material_when_present() {
     let frame_solid = children
         .into_iter()
         .find(|handle| {
-            matches!(scene.document.get_entity(*handle), Some(EntityType::Solid3D(_)))
+            matches!(scene.session.document.get_entity(*handle), Some(EntityType::Solid3D(_)))
                 && scene
-                    .document
+                    .session.document
                     .get_entity(*handle)
                     .and_then(opening_rep_slot_from_entity)
                     == Some(OpeningComponentSlot::Frame3D)
         })
         .expect("frame solid");
-    let solid = scene.document.get_entity(frame_solid).unwrap();
+    let solid = scene.session.document.get_entity(frame_solid).unwrap();
     assert_eq!(solid.common().material_flags, 3);
     assert_eq!(solid.common().material_handle, Some(material_handle));
 }
@@ -1188,7 +1188,7 @@ fn plan_style_override_wins_over_opening_look() {
     let mut rules = ComponentRuleSet::default();
     rules.style_override.insert(
         OpeningComponentSlot::Frame2D.key().to_string(),
-        crate::modules::aec::engine::display_component::ComponentStyleOverride {
+        crate::app::aec::engine::display_component::ComponentStyleOverride {
             line_type: Some("HIDDEN".into()),
             line_color: Some(override_color),
             ..Default::default()
@@ -1209,13 +1209,13 @@ fn plan_style_override_wins_over_opening_look() {
         .into_iter()
         .find(|handle| {
             scene
-                .document
+                .session.document
                 .get_entity(*handle)
                 .and_then(opening_rep_slot_from_entity)
                 == Some(OpeningComponentSlot::Frame2D)
         })
         .expect("frame polyline");
-    let entity = scene.document.get_entity(frame).expect("frame entity");
+    let entity = scene.session.document.get_entity(frame).expect("frame entity");
 
     assert_eq!(entity.common().linetype, "HIDDEN");
     assert_eq!(entity.common().color, override_color);
@@ -1271,16 +1271,16 @@ fn positive_lintel_height_emits_a_solid3d_child() {
     let lintel = collect_opening_display_children(&scene, opening)
         .into_iter()
         .find(|handle| {
-            matches!(scene.document.get_entity(*handle), Some(EntityType::Solid3D(_)))
+            matches!(scene.session.document.get_entity(*handle), Some(EntityType::Solid3D(_)))
                 && scene
-                    .document
+                    .session.document
                     .get_entity(*handle)
                     .and_then(opening_rep_slot_from_entity)
                     == Some(OpeningComponentSlot::Solid3D)
         })
         .expect("lintel solid");
     assert_eq!(
-        scene.document.get_entity(lintel).unwrap().common().color,
+        scene.session.document.get_entity(lintel).unwrap().common().color,
         lintel_color
     );
 }
@@ -1305,9 +1305,9 @@ fn zero_accessory_dimensions_emit_no_solid3d_child() {
     assert!(!collect_opening_display_children(&scene, opening)
         .into_iter()
         .any(|handle| {
-            matches!(scene.document.get_entity(handle), Some(EntityType::Solid3D(_)))
+            matches!(scene.session.document.get_entity(handle), Some(EntityType::Solid3D(_)))
                 && scene
-                    .document
+                    .session.document
                     .get_entity(handle)
                     .and_then(opening_rep_slot_from_entity)
                     == Some(OpeningComponentSlot::Solid3D)
@@ -1341,9 +1341,9 @@ fn disabled_lintel_emits_no_solid3d_child() {
     assert!(!collect_opening_display_children(&scene, opening)
         .into_iter()
         .any(|handle| {
-            matches!(scene.document.get_entity(handle), Some(EntityType::Solid3D(_)))
+            matches!(scene.session.document.get_entity(handle), Some(EntityType::Solid3D(_)))
                 && scene
-                    .document
+                    .session.document
                     .get_entity(handle)
                     .and_then(opening_rep_slot_from_entity)
                     == Some(OpeningComponentSlot::Solid3D)
@@ -1376,7 +1376,7 @@ fn place_window_emits_opening_rep_children_and_resolves_pick() {
         engine::wall_package::resolve_wall_package(&scene, child),
         child
     );
-    let parsed = opening_from_entity(scene.document.get_entity(opening).unwrap(), opening)
+    let parsed = opening_from_entity(scene.session.document.get_entity(opening).unwrap(), opening)
         .unwrap();
     assert_eq!(parsed.style_id.as_deref(), Some(SEED_WINDOW_STYLE_ID));
     assert!((parsed.width - OpeningStyle::standard_window().default_width).abs() < 1e-12);
@@ -1385,9 +1385,9 @@ fn place_window_emits_opening_rep_children_and_resolves_pick() {
 #[test]
 fn opening_label_keeps_its_native_annotation_scale_after_regeneration() {
     let mut scene = Scene::new();
-    scene.document.header.current_annotation_scale = "1:50".to_string();
+    scene.session.document.header.current_annotation_scale = "1:50".to_string();
     let native_scale = crate::scene::annotative::ensure_scale_object(
-        &mut scene.document,
+        &mut scene.session.document,
         &codec::objects::Scale::new("1:50", 1.0, 50.0),
     );
     let wall = add_test_wall(&mut scene);
@@ -1405,33 +1405,33 @@ fn opening_label_keeps_its_native_annotation_scale_after_regeneration() {
 
     let first_label = opening_label_handle(&scene, opening).expect("first opening label");
     assert!(matches!(
-        scene.document.get_entity(first_label),
+        scene.session.document.get_entity(first_label),
         Some(EntityType::MText(mtext)) if mtext.is_annotative
     ));
     assert_eq!(
-        engine::annotative_label::native_annotation_scale(&scene.document, first_label),
+        engine::annotative_label::native_annotation_scale(&scene.session.document, first_label),
         Some(native_scale)
     );
 
-    scene.document.header.current_annotation_scale = "1:20".to_string();
+    scene.session.document.header.current_annotation_scale = "1:20".to_string();
     let _ = crate::scene::annotative::ensure_scale_object(
-        &mut scene.document,
+        &mut scene.session.document,
         &codec::objects::Scale::new("1:20", 1.0, 20.0),
     );
     regenerate_opening_display(&mut scene, opening, Some(&lib), None);
 
     let second_label = opening_label_handle(&scene, opening).expect("regenerated opening label");
     assert_eq!(
-        engine::annotative_label::native_annotation_scale(&scene.document, second_label),
+        engine::annotative_label::native_annotation_scale(&scene.session.document, second_label),
         Some(native_scale)
     );
     assert!(matches!(
-        scene.document.get_entity(second_label),
+        scene.session.document.get_entity(second_label),
         Some(EntityType::MText(mtext))
             if mtext.is_annotative && (mtext.height - 0.15).abs() < 1.0e-9
     ));
     assert_eq!(
-        crate::scene::annotative::object_scale_memberships(&scene.document, second_label).len(),
+        crate::scene::annotative::object_scale_memberships(&scene.session.document, second_label).len(),
         1
     );
 }
@@ -1471,7 +1471,7 @@ fn legacy_opening_without_style_id_uses_kind_generators() {
         None,
     )
     .expect("place");
-    let parsed = opening_from_entity(scene.document.get_entity(opening).unwrap(), opening)
+    let parsed = opening_from_entity(scene.session.document.get_entity(opening).unwrap(), opening)
         .unwrap();
     assert_eq!(parsed.style_id, None);
     assert!((parsed.width - DEFAULT_WINDOW_WIDTH).abs() < 1e-12);
@@ -1574,7 +1574,7 @@ fn exterior_swing_points_to_the_exterior_edge() {
 
 #[test]
 fn nested_grid_bakes_an_inner_post_and_one_leaf_per_child() {
-    use crate::modules::aec::engine::construction_grid::{
+    use crate::app::aec::engine::construction_grid::{
         CellFill, ConstructionGrid, GridCell, GridTrack, TrackMeasure,
     };
 
@@ -1649,7 +1649,7 @@ fn glazing_line_bites_into_a_rendered_bar_and_stays_flush_without_one() {
 #[test]
 fn leaf_motion_depends_on_leaf_operation() {
     use super::build_3d::{leaf_motion, LeafMotion};
-    use crate::modules::aec::engine::construction_grid::TrackEnd;
+    use crate::app::aec::engine::construction_grid::TrackEnd;
     let m = |op| leaf_motion(op, 1.0, 90.0, 1.0, 2.0, 0.04, 0.0, -0.5);
     assert!(matches!(m(LeafOperation::Turn { side: TrackEnd::Start }), LeafMotion::Turn { axis: 2, .. }));
     assert!(matches!(m(LeafOperation::Tilt), LeafMotion::Turn { axis: 0, .. }));
@@ -1672,7 +1672,7 @@ fn leaf_motion_depends_on_leaf_operation() {
 }
 
 fn fixed_plus_leaf_grid() -> ConstructionGrid {
-    use crate::modules::aec::engine::construction_grid::{CellFill, GridCell, GridTrack, TrackMeasure};
+    use crate::app::aec::engine::construction_grid::{CellFill, GridCell, GridTrack, TrackMeasure};
     let fraction = GridTrack {
         measure: TrackMeasure::Fraction(1.0),
         ..GridTrack::default()

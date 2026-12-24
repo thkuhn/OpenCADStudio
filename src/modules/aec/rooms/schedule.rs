@@ -6,12 +6,12 @@ use acadrust::{EntityType, Handle};
 use glam::DVec3;
 
 use crate::command::{CadCommand, CmdResult, WorkingPlane};
-use crate::modules::aec::engine::room::Room;
-use crate::modules::aec::engine::room_package::{
+use crate::app::aec::engine::room::Room;
+use crate::app::aec::engine::room_package::{
     is_room_schedule, write_room_schedule_tag, AEC_ROOM_SCHEDULE_LAYER,
 };
-use crate::modules::aec::engine::room_xdata::room_from_entity;
-use crate::modules::aec::engine::storey_xdata::linked_storey;
+use crate::app::aec::engine::room_xdata::room_from_entity;
+use crate::app::aec::engine::storey_xdata::linked_storey;
 use crate::modules::{IconKind, ModuleEvent, ToolDef};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
@@ -34,7 +34,7 @@ const SCHEDULE_ROW_HEIGHT: f64 = 0.6;
 /// Collects and sorts all AEC rooms in the document by Storey ID, Number, and Name.
 pub fn collect_all_rooms(scene: &Scene) -> Vec<Room> {
     let mut rooms: Vec<Room> = Vec::new();
-    for entity in scene.document.entities() {
+    for entity in scene.session.document.entities() {
         if let Some(room) = room_from_entity(entity) {
             rooms.push(room);
         }
@@ -123,7 +123,7 @@ pub fn build_room_schedule_table(rooms: &[Room], at: Vector3, storey_name: Optio
 /// Automatically updates all room schedule tables existing in the scene.
 pub fn update_all_room_schedules(scene: &mut Scene) {
     let schedule_handles: Vec<Handle> = scene
-        .document
+        .session.document
         .entities()
         .filter(|e| {
             is_room_schedule(e)
@@ -138,15 +138,15 @@ pub fn update_all_room_schedules(scene: &mut Scene) {
     }
 
     let rooms = collect_all_rooms(scene);
-    let storey_name = linked_storey(&scene.document).map(|(_, storey, _)| storey.name);
+    let storey_name = linked_storey(&scene.session.document).map(|(_, storey, _)| storey.name);
 
     for h in schedule_handles {
-        let pt = match scene.document.get_entity(h) {
+        let pt = match scene.session.document.get_entity(h) {
             Some(EntityType::Table(t)) => t.insertion_point,
             _ => Vector3::ZERO,
         };
         let mut new_table = build_room_schedule_table(&rooms, pt, storey_name.as_deref());
-        if let Some(EntityType::Table(tbl)) = scene.document.get_entity_mut(h) {
+        if let Some(EntityType::Table(tbl)) = scene.session.document.get_entity_mut(h) {
             new_table.common = tbl.common.clone();
             *tbl = Box::new(new_table);
         }
@@ -170,10 +170,10 @@ pub fn aec_room_schedule_at_point_with_stage(
         return None;
     }
 
-    crate::modules::aec::views::title_block::ensure_aec_drawing_properties(scene, active_stage);
+    crate::app::aec::views::title_block::ensure_aec_drawing_properties(scene, active_stage);
 
     scene.ensure_layer(AEC_ROOM_SCHEDULE_LAYER);
-    let storey_name = linked_storey(&scene.document).map(|(_, storey, _)| storey.name);
+    let storey_name = linked_storey(&scene.session.document).map(|(_, storey, _)| storey.name);
     let table = build_room_schedule_table(&rooms, pos, storey_name.as_deref());
     let mut table_entity = EntityType::Table(Box::new(table));
     table_entity.common_mut().layer = AEC_ROOM_SCHEDULE_LAYER.to_string();
@@ -320,11 +320,11 @@ inventory::submit!(crate::command::CommandRegistration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modules::aec::engine::room::RoomFunction;
-    use crate::modules::aec::engine::project::StoreyRef;
-    use crate::modules::aec::engine::room_xdata::write_room_record;
-    use crate::modules::aec::rooms::room::RoomCommand;
-    use crate::modules::aec::engine::storey_xdata::write_storey_link;
+    use crate::app::aec::engine::room::RoomFunction;
+    use crate::app::aec::engine::project::StoreyRef;
+    use crate::app::aec::engine::room_xdata::write_room_record;
+    use crate::app::aec::rooms::room::RoomCommand;
+    use crate::app::aec::engine::storey_xdata::write_storey_link;
     use acadrust::entities::Point;
 
     #[test]
@@ -343,12 +343,12 @@ mod tests {
         let mut scene = Scene::new();
         let room_handle = scene.add_entity(EntityType::Point(Point::at(Vector3::ZERO)));
         let room = Room::from_polygon("Office", &[(0.0, 0.0), (3.0, 0.0), (3.0, 2.0)], 2.8, 9);
-        assert!(write_room_record(&mut scene.document, room_handle, &room));
+        assert!(write_room_record(&mut scene.session.document, room_handle, &room));
         let storey_ref = StoreyRef::new("Upper Floor", 3.0, "upper.dwg");
         write_storey_link(&mut scene, &storey_ref);
 
         let schedule_handle = aec_room_schedule_at_point(&mut scene, Vector3::ZERO).unwrap();
-        let EntityType::Table(table) = scene.document.get_entity(schedule_handle).unwrap() else {
+        let EntityType::Table(table) = scene.session.document.get_entity(schedule_handle).unwrap() else {
             panic!("expected room schedule table");
         };
         assert_eq!(table.cell(1, 11).map(|cell| cell.text_value()), Some("Upper Floor"));
@@ -357,7 +357,7 @@ mod tests {
         refreshed_storey_ref.name = "Renamed Floor".to_string();
         write_storey_link(&mut scene, &refreshed_storey_ref);
         update_all_room_schedules(&mut scene);
-        let EntityType::Table(table) = scene.document.get_entity(schedule_handle).unwrap() else {
+        let EntityType::Table(table) = scene.session.document.get_entity(schedule_handle).unwrap() else {
             panic!("expected room schedule table after refresh");
         };
         assert_eq!(table.cell(1, 11).map(|cell| cell.text_value()), Some("Renamed Floor"));
@@ -384,7 +384,7 @@ mod tests {
             .expect("room 2");
 
         // Insert schedule table at (10, 10, 0)
-        scene.document.summary_info.title = "Wohnhaus".to_string();
+        scene.session.document.summary_info.title = "Wohnhaus".to_string();
         let schedule_handle = aec_room_schedule_at_point_with_stage(
             &mut scene,
             Vector3::new(10.0, 10.0, 0.0),
@@ -392,20 +392,20 @@ mod tests {
         )
         .expect("schedule handle");
         assert!(scene
-            .document
+            .session.document
             .summary_info
             .custom_properties
             .iter()
             .any(|(key, value)| key == "AecProject" && value == "Wohnhaus"));
         assert!(scene
-            .document
+            .session.document
             .summary_info
             .custom_properties
             .iter()
             .any(|(key, value)| key == "AecStage" && value == "Ausführung"));
 
         let table_ent = scene
-            .document
+            .session.document
             .get_entity(schedule_handle)
             .expect("must contain schedule table");
         let EntityType::Table(table) = table_ent else {
@@ -428,17 +428,17 @@ mod tests {
         assert_eq!(table.cell(3, 5).map(|c| c.text_value()), Some("26.00"));
 
         // Now modify room 1 geometry (expand to 6x4 = 24m²) and regenerate
-        if let Some(EntityType::LwPolyline(pl)) = scene.document.get_entity_mut(r1_h) {
+        if let Some(EntityType::LwPolyline(pl)) = scene.session.document.get_entity_mut(r1_h) {
             pl.vertices[1].location.x = 6.0;
             pl.vertices[2].location.x = 6.0;
         }
-        crate::modules::aec::engine::room_regen::regenerate_room_representation(
+        crate::app::aec::engine::room_regen::regenerate_room_representation(
             &mut scene, r1_h, None,
         );
 
         // Schedule table must now be automatically updated to 24m² + 12m² = 36m² gross, 24m² + 6m² = 30m² calc
         let table_ent_updated = scene
-            .document
+            .session.document
             .get_entity(schedule_handle)
             .expect("must contain schedule table");
         let EntityType::Table(table_updated) = table_ent_updated else {

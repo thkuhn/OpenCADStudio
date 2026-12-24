@@ -1,11 +1,11 @@
 use crate::app::OpenCADStudio;
-use crate::modules::aec::engine::display_component::RepresentationMode;
-use crate::modules::aec::engine::library::StyleLibrary;
-use crate::modules::aec::state::AecTabSession;
+use crate::app::aec::engine::display_component::RepresentationMode;
+use crate::app::aec::engine::library::StyleLibrary;
+use crate::app::aec::state::AecTabSession;
 
 impl OpenCADStudio {
     fn aec_tab_session_id(&self, tab_index: usize) -> Option<u64> {
-        self.tabs.get(tab_index).map(|tab| tab.id())
+        self.tabs.get(tab_index).map(|tab| tab.id)
     }
 
     fn aec_prune_tab_session(&mut self, tab_id: u64) {
@@ -50,7 +50,7 @@ impl OpenCADStudio {
         Option<RepresentationMode>,
         RepresentationMode,
     ) {
-        use crate::modules::aec::engine::library::effective_representation;
+        use crate::app::aec::engine::library::effective_representation;
 
         let (active_name, representation_override) = self.aec_tab_display_state(tab_index);
         let plan_names = self
@@ -171,16 +171,16 @@ mod tests {
         app.automation_op(r#"{"op":"new"}"#);
 
         let first = app.active_tab;
-        let first_id = app.tabs[first].id();
+        let first_id = app.tabs[first].id;
         app.aec_set_active_display_config(first, Some("Plan A".into()));
         app.aec_set_representation_override(first, Some(RepresentationMode::TwoD));
         app.aec_set_session_style_library(first, Some(StyleLibrary::empty()));
         app.aec_refresh_combined_style_library();
         assert!(app.aec.aec_session_style_library.is_some());
 
-        let _ = app.update(crate::app::Message::TabNew);
+        let _ = app.update(crate::app::Message::Tab(ocs_ui::ui::messages::TabMsg::New));
         let second = app.active_tab;
-        let second_id = app.tabs[second].id();
+        let second_id = app.tabs[second].id;
         assert_ne!(first_id, second_id);
         assert_eq!(app.aec_tab_display_state(second), (None, None));
         assert!(app.aec.aec_session_style_library.is_none());
@@ -189,7 +189,7 @@ mod tests {
         app.aec_set_representation_override(second, Some(RepresentationMode::ThreeD));
         app.tabs.swap(first, second);
         app.active_tab = first;
-        let _ = app.update(crate::app::Message::TabSwitch(first));
+        let _ = app.update(crate::app::Message::Tab(ocs_ui::ui::messages::TabMsg::Switch(first)));
 
         assert_eq!(
             app.aec_tab_display_state(first),
@@ -201,7 +201,7 @@ mod tests {
         );
         assert!(app.aec.aec_session_style_library.is_none());
 
-        let _ = app.update(crate::app::Message::TabSwitch(second));
+        let _ = app.update(crate::app::Message::Tab(ocs_ui::ui::messages::TabMsg::Switch(second)));
         assert!(app.aec.aec_session_style_library.is_some());
         app.aec_forget_tab_session(second_id);
         assert!(!app.aec.tab_sessions.contains_key(&second_id));
