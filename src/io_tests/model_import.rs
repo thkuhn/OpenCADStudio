@@ -394,7 +394,9 @@ fn damaged_spline_sat_files_never_panic() {
 #[test]
 fn damaged_sat_bodies_survive_mass_properties_and_a_save() {
     use crate::entities::traits::EntityTypeOps;
-    ends_in(120, "the steps after the draw of the damaged files", || {
+    // The run alone takes about 85 s in a debug build; the limit only guards
+    // against a hang, so it leaves room for a loaded machine.
+    ends_in(600, "the steps after the draw of the damaged files", || {
         let (mut cases, mut saved) = (0, 0);
         for text in sat_fixtures().into_iter().chain(spline_sat_fixtures()) {
             for damaged in damaged_copies(&text) {
