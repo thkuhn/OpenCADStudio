@@ -165,9 +165,15 @@ impl OpenCADStudio {
             .iter()
             .filter_map(|handle| self.tabs[i].scene.session.document.get_entity(*handle).cloned())
             .collect();
-        if let Some(command) = self.tabs[i].active_cmd.as_mut() {
+        let mut active_cmd = self.tabs[i].active_cmd.take();
+        if let Some(command) = active_cmd.as_mut() {
+            command.on_entities_committed_in_scene(&mut self.tabs[i].scene, handles);
             if let Some(c) = command.document_feedback_mut() { c.on_entities_committed(&entities) }
+            for msg in crate::app::aec::engine::display_apply::take_pending_override_warnings() {
+                self.command_line.push_info(&msg);
+            }
         }
+        self.tabs[i].active_cmd = active_cmd;
     }
 
     pub(super) fn handle_commit_entities_and_exit(

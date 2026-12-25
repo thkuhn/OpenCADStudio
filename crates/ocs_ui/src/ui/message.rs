@@ -33,6 +33,10 @@ pub enum Message {
     Ext(ExtMsg),
     /// Select an entity and zoom the view to it.
     SelectAndZoomTo(document::Handle),
+    /// A live property of the running command was changed in the panel.
+    ActiveCommandLivePropertyChanged(&'static str, ocs_model::entities::object::LiveFieldValue),
+    ActiveCommandLiveTextInput(&'static str, String),
+    ActiveCommandLiveTextCommit(&'static str),
     /// The civil Create Points menu at the canvas's right edge.
     PointsMenu(crate::ui::points_menu::PointsMenuMsg),
     GraphicAttributes(crate::ui::window::graphic_attributes::GraphicAttributesMsg),

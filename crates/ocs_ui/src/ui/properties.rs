@@ -1064,6 +1064,7 @@ impl PropertiesPanel {
         label: &'a str,
     ) -> Element<'a, Message> {
         match &prop.value {
+            PropValue::Live(value) => self.render_live_row(label, prop.field, value),
             PropValue::Picker { value, handles } => {
                 render_picker_row(label, prop.field, value, handles.clone())
             }
@@ -1244,6 +1245,67 @@ impl PropertiesPanel {
             } => self.render_param_row(*index, name, formula, resolved),
             PropValue::ParamAddRow => render_param_add_row(),
             PropValue::ParamsVisibilityToggle(value) => render_params_visibility_toggle_row(*value),
+        }
+    }
+
+    /// A row backed by the running command's live properties.
+    fn render_live_row<'a>(
+        &'a self,
+        label: &'a str,
+        field: &'static str,
+        value: &'a ocs_model::entities::object::LiveFieldValue,
+    ) -> Element<'a, Message> {
+        use ocs_model::entities::object::LiveFieldValue;
+        match value {
+            LiveFieldValue::Text(text_val) => {
+                let ti = text_input("", text_val)
+                    .on_input(move |v| {
+                        Message::ActiveCommandLivePropertyChanged(field, LiveFieldValue::Text(v))
+                    })
+                    .size(ui_text::UI)
+                    .style(text_input_style)
+                    .padding([3, 6])
+                    .width(Length::Fill);
+                prop_row_widget(label, ti.into())
+            }
+            LiveFieldValue::Number(n) => {
+                let key = FieldKey::Geom(field);
+                let display = self
+                    .edit_buf
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| crate::entities::common::format_length(*n));
+                let active = self.active_field.as_ref() == Some(&key);
+                let ti = text_input("", &display)
+                    .on_input(move |v| Message::ActiveCommandLiveTextInput(field, v))
+                    .on_submit(Message::ActiveCommandLiveTextCommit(field))
+                    .size(ui_text::UI)
+                    .style(text_input_style)
+                    .padding([3, 6])
+                    .width(Length::Fill);
+                prop_row_with_active(label, ti.into(), active)
+            }
+            LiveFieldValue::Picker(current) => render_picker_row_for_active_command(label, current),
+            LiveFieldValue::Choice { selected, options } => {
+                let options_for_select = options.clone();
+                let list = iced::widget::pick_list(
+                    Some(selected.clone()),
+                    options.clone(),
+                    |value: &String| value.clone(),
+                )
+                .on_select(move |chosen: String| {
+                    Message::ActiveCommandLivePropertyChanged(
+                        field,
+                        LiveFieldValue::Choice {
+                            selected: chosen,
+                            options: options_for_select.clone(),
+                        },
+                    )
+                })
+                .text_size(ui_text::UI)
+                .width(Length::Fill);
+                prop_row_widget(label, list.into())
+            }
         }
     }
 
@@ -2531,6 +2593,27 @@ fn full_label_tooltip<'a>(
 
 /// Build a label | widget property row.
 /// A picker row that opens a module's style picker for the given handles.
+fn render_picker_row_for_active_command<'a>(label: &'a str, value: &'a str) -> Element<'a, Message> {
+    let btn = button(
+        row![
+            text(crate::ui::text_util::elide(value, 20)).size(ui_text::UI),
+            iced::widget::Space::new().width(Length::Fill),
+            text("...").size(ui_text::UI),
+        ]
+        .padding([0, 4])
+        .align_y(iced::Alignment::Center),
+    )
+    .on_press_maybe(
+        ocs_base::hooks::picker_open_message("", &[])
+            .and_then(|b| b.downcast::<Message>().ok())
+            .map(|b| *b),
+    )
+    .style(button::subtle)
+    .padding(0)
+    .width(Length::Fill);
+    prop_row_widget(label, btn.into())
+}
+
 fn render_picker_row<'a>(
     label: &'a str,
     field: &'static str,

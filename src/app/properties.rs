@@ -2584,7 +2584,38 @@ impl OpenCADStudio {
         crate::entities::table::set_prop_current_cell(prop_vertex);
         crate::entities::table::set_prop_current_cell_active(prop_vertex_indicator_active);
 
-        let mut new_panel = {
+        let live_props = self.tabs[i]
+            .active_cmd
+            .as_ref()
+            .and_then(|c| c.live_properties());
+        let mut new_panel = if let Some(live_props) = live_props {
+            use crate::scene::model::object::{PropSection, PropValue, Property};
+
+            let props: Vec<Property> = live_props
+                .fields
+                .iter()
+                .map(|f| Property {
+                    label: f.label.clone(),
+                    field: f.field_id,
+                    value: PropValue::Live(f.value.clone()),
+                })
+                .collect();
+            let section = PropSection {
+                title: live_props.title.clone(),
+                props,
+            };
+            ui::PropertiesPanel {
+                sections: vec![section],
+                title: live_props.title,
+                layer_combo: iced::widget::combo_box::State::new(layer_names.clone()),
+                linetype_combo: iced::widget::combo_box::State::new(linetype_items.clone()),
+                lineweight_combo: iced::widget::combo_box::State::new(
+                    ui::properties::lw_options(),
+                ),
+                linetype_items,
+                ..Default::default()
+            }
+        } else {
             // `cur_handles` is already ordered and filtered to live entities
             // above. Reusing it avoids rebuilding that entire selection again.
             let selected_raw: Vec<_> = cur_handles
@@ -5268,6 +5299,7 @@ fn make_sections_read_only(
             }
             PropValue::EditChoice { value, .. } => value.clone(),
             PropValue::Picker { value, .. } => value.clone(),
+            PropValue::Live(_) => String::new(),
             PropValue::EntityRef { display, .. } => display.clone(),
             PropValue::ColorChoice(color) => match color {
                 document::types::Color::None => "None".to_string(),

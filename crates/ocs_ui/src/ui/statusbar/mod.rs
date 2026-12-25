@@ -1,5 +1,6 @@
 //! Bottom status bar — Model/Layout tabs + OSNAP toggle + status info
 
+mod hook_pill;
 pub mod spacemouse;
 pub mod status_menu;
 pub mod statusbar_config;
@@ -62,6 +63,8 @@ pub struct StatusMenuData<'a> {
     pub selection_types: Arc<Vec<String>>,
     pub selection_filter: &'a rustc_hash::FxHashSet<String>,
     pub tooltip_hidden: bool,
+    /// Pills a module describes as data (e.g. project and plan kind).
+    pub hook_pills: Vec<ocs_base::hooks::StatusPill>,
 }
 
 /// Drawing/layout inputs used to build the status bar's layout and scale controls.
@@ -300,7 +303,12 @@ impl StatusBar {
             selection_types,
             selection_filter,
             tooltip_hidden,
+            hook_pills,
         } = menu_data;
+        let hook_elements: Vec<Element<'_, Message>> = hook_pills
+            .into_iter()
+            .map(|pill| hook_pill::view(pill, tooltip_hidden))
+            .collect();
 
         // Leftmost hamburger: opens a dropdown listing Model + every layout, so
         // a layout can be picked directly even when the tab strip is scrolled.
@@ -627,6 +635,9 @@ impl StatusBar {
         }
         if vis(StatusPill::Scale) {
             pills.push(scale_element);
+        }
+        if !is_start {
+            pills.extend(hook_elements);
         }
         if vis(StatusPill::AnnoVisibility) {
             pills.push(tip(

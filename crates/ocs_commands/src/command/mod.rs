@@ -2177,17 +2177,7 @@ pub struct DynSpec {
 
 // ── Trait ─────────────────────────────────────────────────────────────────
 
-/// Value of one editable live-property field.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LiveFieldValue {
-    Text(String),
-    Number(f64),
-    Picker(String),
-    Choice {
-        selected: String,
-        options: Vec<String>,
-    },
-}
+pub use ocs_model::entities::object::LiveFieldValue;
 
 #[derive(Clone, Debug)]
 pub struct LiveCommandField {

@@ -32,9 +32,23 @@ pub enum BlockParameterComponent {
     LookupOutput { column: usize, revision: u64 },
 }
 
+/// Value of one editable live-property field of a running command.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LiveFieldValue {
+    Text(String),
+    Number(f64),
+    Picker(String),
+    Choice {
+        selected: String,
+        options: Vec<String>,
+    },
+}
+
 /// The kind of value held by a property row.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PropValue {
+    /// Editable live property of the running command.
+    Live(LiveFieldValue),
     /// Native numeric reference value, edited independently of its display grip.
     BlockNumber {
         key: BlockParameterKey,

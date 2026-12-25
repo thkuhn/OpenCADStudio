@@ -975,6 +975,10 @@ impl OpenCADStudio {
         self.ribbon
             .show_command(strip_command_prefixes(cmd).unwrap_or(cmd));
 
+        if let Some(t) = crate::app::aec::try_dispatch(self, cmd, i) {
+            return Some(t);
+        }
+
         // A plugin command draws one frame first, naming it, then runs beside
         // the window where it can (#3650).
         let frame_drawn = self.plugins.plugin_frame_drawn;

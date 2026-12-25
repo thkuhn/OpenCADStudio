@@ -4314,6 +4314,7 @@ bg={bg_ms:.1}ms n={view_count}"
                         selection_types,
                         selection_filter: &tab.scene.session.selection_set.selection_filter,
                         tooltip_hidden: self.status_ui.status_menu_tooltip_hidden,
+                        hook_pills: ocs_base::hooks::status_pills(self, self.active_tab),
                     };
                     self.status_bar.view(
                         &self.snapper,

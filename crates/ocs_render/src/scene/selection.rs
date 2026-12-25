@@ -1109,6 +1109,7 @@ impl Scene {
                                 | PropValue::ParamAddRow
                                 | PropValue::Picker { .. }
                                 | PropValue::EntityRef { .. }
+                                | PropValue::Live(_)
                                 | PropValue::ParamsVisibilityToggle(_) => continue,
                             }
                         };
@@ -1315,6 +1316,7 @@ impl Scene {
                     | PropValue::ParamAddRow
                     | PropValue::Picker { .. }
                     | PropValue::EntityRef { .. }
+                    | PropValue::Live(_)
                     | PropValue::ParamsVisibilityToggle(_) => return None,
                 })
             }

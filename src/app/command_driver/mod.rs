@@ -1909,7 +1909,17 @@ impl OpenCADStudio {
         // Rebuild the fields now so the matching box appears immediately
         // and typed digits land in it rather than the command line,
         // instead of waiting for the next cursor move to resync.
+        // A placement command first needs its scene context (e.g. the picked
+        // wall) so the boxes it describes exist right away.
+        self.refresh_command_point_pick_context(i);
         self.sync_dyn_fields();
+        if self.tabs[i]
+            .active_cmd
+            .as_ref()
+            .is_some_and(|c| c.live_properties().is_some())
+        {
+            self.refresh_properties();
+        }
         self.refresh_area_preview(i);
         None
     }

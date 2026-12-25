@@ -28,6 +28,53 @@ impl OpenCADStudio {
                 let _ = self.tabs[i].scene.zoom_to_entities(&[handle]);
                 Task::none()
             }
+            Message::ActiveCommandLivePropertyChanged(field, value) => {
+                let i = self.active_tab;
+                let result = self.tabs[i]
+                    .active_cmd
+                    .as_mut()
+                    .map(|c| c.apply_live_property(field, value));
+                if let Some(r) = result {
+                    let task = self.apply_cmd_result(r);
+                    self.refresh_active_cmd_preview(i);
+                    self.refresh_properties();
+                    return task;
+                }
+                Task::none()
+            }
+            Message::ActiveCommandLiveTextInput(field, value) => {
+                self.tabs[self.active_tab]
+                    .properties
+                    .edit_buf
+                    .insert(crate::ui::properties::FieldKey::Geom(field), value);
+                Task::none()
+            }
+            Message::ActiveCommandLiveTextCommit(field) => {
+                let i = self.active_tab;
+                let Some(raw) = self.tabs[i]
+                    .properties
+                    .edit_buf
+                    .remove(&crate::ui::properties::FieldKey::Geom(field))
+                else {
+                    return Task::none();
+                };
+                let Ok(parsed) = raw.trim().parse::<f64>() else {
+                    return Task::none();
+                };
+                let result = self.tabs[i].active_cmd.as_mut().map(|c| {
+                    c.apply_live_property(
+                        field,
+                        crate::command::LiveFieldValue::Number(parsed),
+                    )
+                });
+                if let Some(r) = result {
+                    let task = self.apply_cmd_result(r);
+                    self.refresh_active_cmd_preview(i);
+                    self.refresh_properties();
+                    return task;
+                }
+                Task::none()
+            }
             Message::SpaceMouse(msg) => self.update_space_mouse(msg),
             Message::Gesture(msg) => self.update_gesture(msg),
             Message::Control(msg) => self.update_control(msg),

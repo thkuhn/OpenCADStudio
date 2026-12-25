@@ -7,7 +7,7 @@ use iced::{Element, Fill};
 use ocs_base::hooks::{StatusPill, StatusRow, StatusRowKind};
 
 use super::{menu_tip, popup_pill, status_menu};
-use crate::app::Message;
+use crate::ui::message::Message;
 
 /// The message an action id stands for, if a hook knows it.
 fn message_for(id: &str) -> Option<Message> {
