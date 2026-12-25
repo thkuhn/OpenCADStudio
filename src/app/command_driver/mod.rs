@@ -1911,13 +1911,15 @@ impl OpenCADStudio {
         // instead of waiting for the next cursor move to resync.
         // A placement command first needs its scene context (e.g. the picked
         // wall) so the boxes it describes exist right away.
-        self.refresh_command_point_pick_context(i);
-        self.sync_dyn_fields();
-        if self.tabs[i]
+        let has_live = self.tabs[i]
             .active_cmd
             .as_ref()
-            .is_some_and(|c| c.live_properties().is_some())
-        {
+            .is_some_and(|c| c.live_properties().is_some());
+        if has_live {
+            self.refresh_command_point_pick_context(i);
+        }
+        self.sync_dyn_fields();
+        if has_live {
             self.refresh_properties();
         }
         self.refresh_area_preview(i);
