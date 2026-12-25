@@ -24,6 +24,7 @@ pub use aec::{
     AecModalKind, AecPendingCopy, AecProjectExplorerDeleteTarget, AecState, AecWallStyleSort,
     StylePickerTarget,
 };
+pub use aec::engine::sample_project::generate_sample_project;
 pub(crate) use ocs_prefs::config;
 #[cfg(not(target_arch = "wasm32"))]
 pub use automation::{export_headless, run_batch, serve};
